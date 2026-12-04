@@ -19,12 +19,13 @@ enum SharingFeature {
     static let fileDrag = "finder-drag-v1"
     static let mouse = "mouse-v1"
     static let keyboard = "keyboard-v1"
+    static let keyboardResume = "keyboard-resume-v1"
     static let gestures = "dock-swipe-v1"
     static let inputChannel = "input-channel-v1"
     static let inputRecovery = "input-recovery-v1"
     static let inputMetrics = "input-metrics-v1"
     static let inputDiagnostics = "input-diagnostics-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics] + (DockSwipeAdapter.available ? [gestures] : []) + [fileDrag, dragImage, returnFileDrag]
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume] + (DockSwipeAdapter.available ? [gestures] : []) + [fileDrag, dragImage, returnFileDrag]
     static let maxPacket = 128 * 1024
 }
 
@@ -148,7 +149,7 @@ enum MouseEndReason: String {
 }
 
 struct MousePacket: Codable {
-    enum Kind: String, Codable { case availability, layout, enter, accepted, input, leave, heartbeat, deny, dropFile, dropReady, returnFile, returnAccepted }
+    enum Kind: String, Codable { case availability, layout, enter, accepted, input, leave, heartbeat, deny, dropFile, dropReady, returnFile, returnAccepted, keyboardReady }
     enum Action: String, Codable { case move, down, up, scroll }
     let kind: Kind
     var token: UUID? = nil
@@ -168,10 +169,16 @@ struct MousePacket: Codable {
     var scrollPhase: Int? = nil
     var momentumPhase: Int? = nil
     var secureInputActive: Bool? = nil
+    // Each Mac chooses a fresh keyboard token after a protected interval.
+    var keyboardOffer: UUID? = nil
+    var keyboardEcho: UUID? = nil
     var preparedImage: Bool? = nil
     var draggedFileName: String? = nil
     var motionSentAt: Double? = nil
     func validate() throws {
+        if kind == .keyboardReady {
+            guard let token, let keyboardOffer, keyboardOffer != token else { throw ClipError.invalid(ui("Invalid keyboard input.")) }
+        } else if keyboardOffer != nil || keyboardEcho != nil { throw ClipError.invalid(ui("Invalid keyboard input.")) }
         if preparedImage != nil && kind != .dropReady { throw ClipError.invalid(ui("Invalid file message.")) }
         if let draggedFileName, (kind != .enter && kind != .returnFile) || !FilePacket.safeName(draggedFileName) { throw ClipError.invalid(ui("Invalid file message.")) }
         if let motionSentAt {

@@ -391,5 +391,6 @@
 
 "Drop over a file attachment field or a Finder folder." = "파일을 첨부할 입력창이나 Finder 폴더에 놓으세요.";
 
+"Mouse only during Secure Input. Type on the Mac with the password field. Keyboard sharing resumes automatically when Secure Input ends on both Macs." = "보안 입력 중에도 마우스를 쓸 수 있어요. 비밀번호는 입력란이 있는 Mac에서 입력하세요. 양쪽 Mac에서 보안 입력이 끝나면 키보드 공유가 자동으로 이어져요.";
 "Mouse only. Enter passwords on the Mac with the password field. Return to your screen and cross again to share the keyboard." = "마우스만 공유 중이에요. 비밀번호는 입력란이 있는 Mac에서 입력하세요. 자기 화면으로 돌아왔다가 다시 넘기면 키보드를 공유할 수 있어요.";
 "Mouse only" = "마우스만 공유";

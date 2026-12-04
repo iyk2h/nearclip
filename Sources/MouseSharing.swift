@@ -38,7 +38,11 @@ final class MouseSharing {
     private(set) var secureInputBlocked = false
     private(set) var remoteSecureInputBlocked = false
     private(set) var pointerOnly = false
+    private var supportsKeyboardResume = false
+    private var localKeyboardOffer: UUID?
+    private var peerKeyboardOffer: UUID?
     var inputPauseMessage: String? {
+        if pointerOnly && supportsKeyboardResume { return ui("Mouse only during Secure Input. Type on the Mac with the password field. Keyboard sharing resumes automatically when Secure Input ends on both Macs.") }
         if pointerOnly { return ui("Mouse only. Enter passwords on the Mac with the password field. Return to your screen and cross again to share the keyboard.") }
         if secureInputBlocked { return ui("Secure Input on this Mac paused input sharing. Finish entering your password or leave the protected app, then move to the edge again.") }
         if remoteSecureInputBlocked { return ui("Secure Input on the other Mac paused input sharing. Finish entering your password there, then move to the edge again.") }
@@ -155,13 +159,14 @@ final class MouseSharing {
         self.local = local; self.native = native
         if native { secureInputEnabled = { IsSecureEventInputEnabled() } }
     }
-    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false) {
+    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false) {
         if self.peer != peer && enabled { try? applyEnabled(false) }
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
         motionCadence = MotionCadence()
         self.supportsFileDrag = supportsFileDrag
         self.supportsReturnFile = supportsFileDrag && supportsReturnFile
+        self.supportsKeyboardResume = supportsKeyboard && supportsKeyboardResume
         keyboardSupported = supportsKeyboard; remoteKeyboardEnabled = false
         gesturesSupported = supportsGestures && DockSwipeAdapter.available
         if native { logger.notice("gesture_capability peer_present=\(peer != nil, privacy: .public) negotiated=\(supportsGestures, privacy: .public) enabled=\(self.gesturesSupported, privacy: .public)") }
@@ -278,16 +283,38 @@ final class MouseSharing {
         emit(MousePacket(kind: .availability, enabled: enabled, keyboardEnabled: enabled && keyboardSupported, secureInputActive: secureInputBlocked))
     }
     private func protectActiveInput() {
+        localKeyboardOffer = nil
+        peerKeyboardOffer = nil
         guard active, !pointerOnly else { return }
-        guard mode != .requesting, draggedFileName == nil, sentGesture == nil, receivedGesture == nil,
-              localHeldKeys.isEmpty, pressedKeys.isEmpty, receivedKeyFlags == 0,
+        guard mode != .requesting, draggedFileName == nil, !returningFile, sentGesture == nil, receivedGesture == nil,
+              supportsKeyboardResume || (localHeldKeys.isEmpty && pressedKeys.isEmpty && receivedKeyFlags == 0),
               controllerButtons.isSubset(of: [0]), pressed.isSubset(of: [0]) else {
             endSession(reason: .secureInput)
             return
         }
-        // Latch until a fresh handoff. A delayed key packet must never revive this token.
         pointerOnly = true
+        localHeldKeys.removeAll()
+        releaseRemoteKeys(token: token)
         pendingX = 0; pendingY = 0; pendingFlags = 0
+    }
+    // Echo each other's fresh offers on the ordered input channel. A key from
+    // before either Mac's pause cannot match the receiver's new keyboard token.
+    private func resumeKeyboard(with packet: MousePacket? = nil) {
+        guard supportsKeyboardResume, pointerOnly, enabled, remoteEnabled, remoteKeyboardEnabled,
+              mode == .controlling || mode == .receiving, let token,
+              !secureInputBlocked, !remoteSecureInputBlocked else { return }
+        let firstOffer = localKeyboardOffer == nil
+        let offer = localKeyboardOffer ?? UUID()
+        localKeyboardOffer = offer
+        let newPeerOffer = packet?.keyboardOffer.map { $0 != peerKeyboardOffer } ?? false
+        if let remote = packet?.keyboardOffer { peerKeyboardOffer = remote }
+        if firstOffer || newPeerOffer {
+            emit(MousePacket(kind: .keyboardReady, token: token, keyboardOffer: offer, keyboardEcho: peerKeyboardOffer))
+        }
+        if packet?.keyboardEcho == offer, localKeyboardOffer == offer, peerKeyboardOffer != nil {
+            pointerOnly = false
+            onChange?()
+        }
     }
     @discardableResult
     private func observeSecureInput() -> Bool {
@@ -304,7 +331,7 @@ final class MouseSharing {
             localHeldKeys = localHeldKeys.filter { native && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
         }
         if native { logger.notice("secure_input changed blocked=\(blocked, privacy: .public)") }
-        advertise(); onChange?()
+        advertise(); resumeKeyboard(); onChange?()
         return blocked
     }
     func receive(_ packet: MousePacket, from sender: String, now: Date = Date()) {
@@ -327,6 +354,7 @@ final class MouseSharing {
             remoteKeyboardEnabled = keyboardSupported && packet.keyboardEnabled == true
             if wasKeyboardEnabled && !remoteKeyboardEnabled { endSession(reason: .disabled, byPeer: true) }
             if !remoteEnabled { endSession(notify: false, reason: .disabled, byPeer: true) }
+            resumeKeyboard()
             onChange?(); return
         }
         if packet.kind == .enter {
@@ -351,6 +379,7 @@ final class MouseSharing {
         guard let token, token == packet.token, enabled else { return }
         observeSecureInput()
         guard self.token == token else { return }
+        if packet.kind == .keyboardReady { resumeKeyboard(with: packet); return }
         if pointerOnly && ![.input, .heartbeat, .leave, .deny].contains(packet.kind) { return }
         lastHeard = now
         switch packet.kind {
@@ -589,6 +618,12 @@ final class MouseSharing {
         }
         if draggedFileName != nil { endSession(reason: .localKeyboard); return false }
         if observeSecureInput() || pointerOnly { return false }
+        if localKeyboardOffer != nil {
+            // A release or repeat from the protected interval belongs to the local Mac.
+            if (action == .up || isRepeat) && !localHeldKeys.contains(keyCode) { return false }
+            if action == .modifiers, let mask = KeyboardPacket.modifierMasks[keyCode],
+               flags & mask == 0 && !localHeldKeys.contains(keyCode) && keyCode != 57 { return false }
+        }
         switch action {
         case .down: localHeldKeys.insert(keyCode)
         case .up: localHeldKeys.remove(keyCode)
@@ -604,7 +639,13 @@ final class MouseSharing {
         guard keyboardActive else { endSession(reason: .localKeyboard); return false }
         flushMove(force: true)
         guard let token, let peer, mode == .controlling, let sendKeyboard else { endSession(reason: .sendFailed); return true }
-        let packet = KeyboardPacket(token: token, action: action, keyCode: keyCode, flags: flags & KeyboardPacket.allowedFlags, isRepeat: isRepeat)
+        guard keyboardActive else { return false } // Flushing movement can observe a new protection interval.
+        var keyFlags = flags & KeyboardPacket.allowedFlags
+        if peerKeyboardOffer != nil {
+            let heldModifiers = localHeldKeys.reduce(UInt64(0)) { $0 | (KeyboardPacket.modifierMasks[$1] ?? 0) }
+            keyFlags &= heldModifiers | 0x210000 // Caps Lock and numeric keypad describe the current event.
+        }
+        let packet = KeyboardPacket(token: peerKeyboardOffer ?? token, action: action, keyCode: keyCode, flags: keyFlags, isRepeat: isRepeat)
         guard (try? packet.validate()) != nil else { endSession(reason: .localKeyboard); return false }
         sendKeyboard(peer, packet) { [weak self] success in
             guard let self, !success, self.token == token else { return }
@@ -613,7 +654,7 @@ final class MouseSharing {
         return true
     }
     func receiveKeyboard(_ packet: KeyboardPacket, from sender: String, now: Date = Date()) {
-        guard draggedFileName == nil, sender == peer, keyboardActive, mode == .receiving, packet.token == token,
+        guard draggedFileName == nil, sender == peer, keyboardActive, mode == .receiving, packet.token == (localKeyboardOffer ?? token),
               (try? packet.validate()) != nil else { return }
         if observeSecureInput() || pointerOnly { return }
         lastHeard = now
@@ -718,9 +759,23 @@ final class MouseSharing {
             post(packet, at: position)
         }
     }
+    private func releaseRemoteKeys(token oldToken: UUID?) {
+        if !pressedKeys.isEmpty || receivedKeyFlags != 0 {
+            onKeysReleased?(pressedKeys)
+            if native, let oldToken {
+                for key in pressedKeys.sorted() {
+                    postKeyboard(KeyboardPacket(token: oldToken, action: KeyboardPacket.modifierMasks[key] == nil ? .up : .modifiers, keyCode: key))
+                }
+                // Clear flags even when only Caps Lock was carried by an event.
+                postKeyboard(KeyboardPacket(token: oldToken, action: .modifiers, keyCode: 55))
+            }
+            pressedKeys = []; receivedKeyFlags = 0
+        }
+    }
     func endSession(notify: Bool = true, fraction: Double? = nil, reason: MouseEndReason = .stopped, byPeer: Bool = false) {
         let old = mode, oldToken = token
         pointerOnly = false
+        localKeyboardOffer = nil; peerKeyboardOffer = nil
         let cursorReturned = returningFile && old == .controlling
         returningFile = false; controllerButtons.removeAll(); releasedReturn = nil
         if let gesture = receivedGesture {
@@ -743,17 +798,7 @@ final class MouseSharing {
         returnArmed = false; returnEdgeSince = nil; lastReturnPush = nil
         cooldown = Date().addingTimeInterval(0.7)
         onEdgeProgress?(nil, side, 0)
-        if !pressedKeys.isEmpty || receivedKeyFlags != 0 {
-            onKeysReleased?(pressedKeys)
-            if native, let oldToken {
-                for key in pressedKeys.sorted() {
-                    postKeyboard(KeyboardPacket(token: oldToken, action: KeyboardPacket.modifierMasks[key] == nil ? .up : .modifiers, keyCode: key))
-                }
-                // Clear flags even when only Caps Lock was carried by an event.
-                postKeyboard(KeyboardPacket(token: oldToken, action: .modifiers, keyCode: 55))
-            }
-            pressedKeys = []; receivedKeyFlags = 0
-        }
+        releaseRemoteKeys(token: oldToken)
         if !pressed.isEmpty {
             onRelease?(pressed)
             if native { for button in pressed { post(MousePacket(kind: .input, token: oldToken, action: .up, button: button), at: position) } }
