@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 55
+
+Keep the shared pointer on the other Mac while you enter a password locally. Keyboard sharing resumes automatically after Secure Input ends on both Macs. Update both Macs for automatic resume.
+
 ## 0.4.4 build 54
 
 Drag a Finder movie over a chat attachment field to see the drop target before release. The original travels on the file channel after release. Update the receiving Mac.

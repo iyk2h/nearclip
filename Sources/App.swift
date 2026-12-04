@@ -1549,7 +1549,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                               supportsKeyboard: next?.features.contains(SharingFeature.keyboard) == true,
                               supportsGestures: next?.features.contains(SharingFeature.gestures) == true,
                               supportsFileDrag: next?.features.isSuperset(of: [SharingFeature.files, SharingFeature.fileDrag]) == true,
-                              supportsReturnFile: next?.features.contains(SharingFeature.returnFileDrag) == true)
+                              supportsReturnFile: next?.features.contains(SharingFeature.returnFileDrag) == true,
+                              supportsKeyboardResume: next?.features.contains(SharingFeature.keyboardResume) == true)
             }
         }
         updateSharingUI()
