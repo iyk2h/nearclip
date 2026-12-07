@@ -2,7 +2,7 @@
 
 Copy on one Mac. Paste on the other. NearClip is a free, ad-free app that connects two Macs on the same local network, even if they use different Apple accounts. Move the pointer across the screen edge to keep typing on the other Mac, or send a file and choose where to save it.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build63/NearClip-0.4.4-build63-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build64/NearClip-0.4.4-build64-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
 ![NearClip demo showing text copied between Macs, a pointer crossing the screen edge, and file selection](docs/media/nearclip-connected.gif)
 
@@ -28,7 +28,7 @@ Copy on one Mac. Paste on the other. NearClip is a free, ad-free app that connec
 | Drag a video into a chat (receiver build 54) | Drag one movie file from Finder across the shared edge and release over an attachment field. The receiving Mac shows a file icon during the drag. NearClip streams files up to 2 GiB after release. The chat app sets its own attachment limit. |
 | Bring a file back (build 48 on both Macs) | While controlling the other Mac, drag a file back across the shared edge. Keep the button down until you reach a Finder folder or an attachment field on your Mac, then release. The original file and your clipboard stay in place. |
 | Change the language | In build 36 and later, open **Settings → Language**, choose English or Korean, then quit and reopen NearClip. English is the default. |
-| Update NearClip | Choose **Check for Updates** from the menu bar on each Mac. Install the update and relaunch. |
+| Update NearClip | Turn on **Settings → Install updates when idle** once on each Mac. NearClip downloads updates in the background. It restarts after five idle minutes when sharing and transfers are inactive. Connected Macs must both support the idle check (build 64 or later). To install sooner, choose **Check for Updates**. |
 
 NearClip sends data directly between paired Macs over an encrypted connection. It keeps no clipboard history. Send File asks the recipient where to save. Cross-screen drops use the input-sharing permissions on both Macs. Input sharing and [trackpad gestures](docs/GESTURES.md) are beta features.
 

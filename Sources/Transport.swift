@@ -128,6 +128,8 @@ final class PeerLink {
     private(set) var features: Set<String> = []
     private(set) var peerOSMajor: Int?
     var onFeature: ((PeerLink, FeaturePacket) -> Void)?
+    private var clipboardFrameInFlight = false
+    var transferringClipboard: Bool { preparingClipboard || clipboardFrameInFlight || pendingClip != nil }
     private var preparingClipboard = false
     private var pendingClip: ClipMessage?
     private var lastReceived = Date()
@@ -605,9 +607,10 @@ final class PeerLink {
                 switch result {
                 case .success(let frame):
                     cipher.commitClipboard()
+                    self.clipboardFrameInFlight = true
                     self.connection.send(content: frame, completion: .contentProcessed { [weak self] error in
                         guard let self, !self.closed else { return }
-                        self.sending = false
+                        self.clipboardFrameInFlight = false; self.sending = false
                         if error != nil { self.close(.networkFailure) } else { self.flush() }
                     })
                 case .failure: self.sending = false; self.close(.invalidFrame)
@@ -696,6 +699,7 @@ final class LocalTransport {
     var onListening: ((NWEndpoint.Port) -> Void)?
     var clockProvider: (() -> UInt64)?
     var onClock: ((UInt64) -> Void)?
+    var transferringClipboard: Bool { links.values.contains { $0.transferringClipboard } }
     var separateInputPeerCount: Int { links.values.filter(\.hasSeparateInput).count }
     var peerCount: Int { links.values.filter(\.ready).count }
 

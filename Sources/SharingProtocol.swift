@@ -29,7 +29,8 @@ enum SharingFeature {
     static let inputRecovery = "input-recovery-v1"
     static let inputMetrics = "input-metrics-v1"
     static let inputDiagnostics = "input-diagnostics-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard]
+    static let idleUpdate = "idle-update-v1"
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, idleUpdate]
     static let maxPacket = 128 * 1024
 }
 
@@ -39,10 +40,11 @@ struct FeaturePacket: Codable {
     var keyboard: KeyboardPacket? = nil
     var gesture: DockSwipePacket? = nil
     var dragImage: FilePacket? = nil
-    var usesInputChannel: Bool { file == nil && dragImage == nil }
-    var feature: String { dragImage != nil ? SharingFeature.dragImage : gesture != nil ? SharingFeature.gestures : file != nil ? SharingFeature.files : keyboard != nil ? SharingFeature.keyboard : SharingFeature.mouse }
+    var idleUpdate: IdleUpdateQuery? = nil
+    var usesInputChannel: Bool { file == nil && dragImage == nil && idleUpdate == nil }
+    var feature: String { idleUpdate != nil ? SharingFeature.idleUpdate : dragImage != nil ? SharingFeature.dragImage : gesture != nil ? SharingFeature.gestures : file != nil ? SharingFeature.files : keyboard != nil ? SharingFeature.keyboard : SharingFeature.mouse }
     func validate() throws {
-        guard [dragImage != nil, file != nil, mouse != nil, keyboard != nil, gesture != nil].filter({ $0 }).count == 1 else { throw ClipError.invalid(ui("Invalid sharing message.")) }
+        guard [idleUpdate != nil, dragImage != nil, file != nil, mouse != nil, keyboard != nil, gesture != nil].filter({ $0 }).count == 1 else { throw ClipError.invalid(ui("Invalid sharing message.")) }
         if let dragImage {
             try dragImage.validate()
             if dragImage.kind == .offer, !FilePacket.canPrepareImage(name: dragImage.name, size: dragImage.size) {

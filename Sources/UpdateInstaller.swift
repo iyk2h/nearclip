@@ -46,3 +46,79 @@ enum UpdateInstaller {
         }
     }
 }
+
+// A private pipe connects this process to the verified updater it launches.
+// R means Sparkle has staged a signed update; I permits that helper to relaunch.
+final class IdleUpdateInstaller {
+    private var attempt: UUID?
+    private var process: Process?
+    private var command: FileHandle?
+    private(set) var ready = false
+    var running: Bool { attempt != nil }
+    var onReady: (() -> Void)?
+    var onFinish: ((Bool) -> Void)?
+
+    func start() {
+        guard !running else { return }
+        let id = UUID()
+        attempt = id
+        DispatchQueue.global(qos: .utility).async {
+            let result = Result { try UpdateInstaller.verifiedHelper() }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.attempt == id else { return }
+                do {
+                    let helper = try result.get()
+                    guard NSRunningApplication.runningApplications(withBundleIdentifier: "dev.nearclip.updater").allSatisfy({
+                        $0.bundleURL?.standardizedFileURL != helper.standardizedFileURL
+                    }) else { self.finish(id, success: false); return }
+                    let task = Process(), input = Pipe(), output = Pipe()
+                    task.executableURL = helper.appendingPathComponent("Contents/MacOS/NearClipUpdater")
+                    task.arguments = ["--automatic", "-AppleLanguages", "(\(AppLanguage.current))"]
+                    task.standardInput = input
+                    task.standardOutput = output
+                    let reader = output.fileHandleForReading
+                    reader.readabilityHandler = { handle in
+                        let data = handle.availableData
+                        if data.isEmpty { handle.readabilityHandler = nil; return }
+                        guard data.contains(0x52) else { return }
+                        DispatchQueue.main.async {
+                            guard self.attempt == id else { return }
+                            self.ready = true
+                            self.onReady?()
+                        }
+                    }
+                    task.terminationHandler = { task in
+                        reader.readabilityHandler = nil
+                        DispatchQueue.main.async { self.finish(id, success: task.terminationStatus == 0) }
+                    }
+                    let writer = input.fileHandleForWriting
+                    _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+                    do { try task.run() } catch { reader.readabilityHandler = nil; throw error }
+                    self.process = task
+                    self.command = writer
+                } catch { self.finish(id, success: false) }
+            }
+        }
+    }
+
+    func install() -> Bool {
+        guard ready, let command, process?.isRunning == true else { return false }
+        do { try command.write(contentsOf: Data([0x49])); return true }
+        catch { return false }
+    }
+
+    func cancel(hostQuitting: Bool = false) {
+        if !hostQuitting { try? command?.write(contentsOf: Data([0x43])) }
+        attempt = nil
+        ready = false
+        try? command?.close()
+        command = nil
+        process = nil
+    }
+
+    private func finish(_ id: UUID, success: Bool) {
+        guard attempt == id else { return }
+        cancel(hostQuitting: true)
+        onFinish?(success)
+    }
+}

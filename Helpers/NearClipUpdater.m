@@ -2,6 +2,7 @@
 #import <Security/Security.h>
 #import <Sparkle/Sparkle.h>
 #import <os/log.h>
+#import <unistd.h>
 
 static BOOL retryableUpdateError(NSError *error) {
     // Never turn a validation/signing failure into a retry shortcut.
@@ -18,10 +19,16 @@ static BOOL retryableUpdateError(NSError *error) {
 }
 
 @interface NearClipUserDriver : SPUStandardUserDriver
+@property(nonatomic) BOOL background;
 @property(nonatomic, copy) void (^requestRetry)(void);
 @end
 @implementation NearClipUserDriver
+- (void)showUpdateFoundWithAppcastItem:(SUAppcastItem *)item state:(SPUUserUpdateState *)state reply:(void (^)(SPUUserUpdateChoice))reply {
+    if (self.background) { reply(SPUUserUpdateChoiceDismiss); return; }
+    [super showUpdateFoundWithAppcastItem:item state:state reply:reply];
+}
 - (void)showUpdaterError:(NSError *)error acknowledgement:(void (^)(void))acknowledgement {
+    if (self.background) { acknowledgement(); return; }
     if (!retryableUpdateError(error)) { [super showUpdaterError:error acknowledgement:acknowledgement]; return; }
     [self dismissUpdateInstallation];
     NSAlert *alert = [NSAlert new];
@@ -64,6 +71,10 @@ done:
 @interface UpdaterDelegate : NSObject <NSApplicationDelegate, SPUUpdaterDelegate>
 @property(nonatomic, strong) SPUUpdater *updater;
 @property(nonatomic, strong) NSBundle *host;
+@property(nonatomic) BOOL automatic;
+@property(nonatomic) BOOL committed;
+@property(nonatomic, strong) dispatch_source_t commands;
+@property(nonatomic, copy) void (^installWhenIdle)(void);
 @property(nonatomic) BOOL probe;
 @property(nonatomic) BOOL found;
 @property(nonatomic) BOOL retryRequested;
@@ -74,7 +85,8 @@ done:
     (void)notification;
     NSArray *args = NSProcessInfo.processInfo.arguments;
     self.probe = [args containsObject:@"--probe"];
-    BOOL diagnostic = self.probe || [args containsObject:@"--configuration-check"] || [args containsObject:@"--error-policy-check"];
+    self.automatic = [args containsObject:@"--automatic"];
+    BOOL diagnostic = self.automatic || self.probe || [args containsObject:@"--configuration-check"] || [args containsObject:@"--error-policy-check"];
     [NSApp setActivationPolicy:diagnostic ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyAccessory];
     // The only target is the signed app containing this helper. No arbitrary
     // target paths, executable commands, or update URLs are accepted.
@@ -107,6 +119,7 @@ done:
         printf("PASS: retry permits transient installation failure and rejects nested signature failures and cancellation.\n"); exit(0);
     }
     NearClipUserDriver *driver = [[NearClipUserDriver alloc] initWithHostBundle:self.host delegate:nil];
+    driver.background = self.automatic;
     __weak typeof(self) weakSelf = self;
     driver.requestRetry = ^{ weakSelf.retryRequested = YES; };
     self.updater = [[SPUUpdater alloc] initWithHostBundle:self.host applicationBundle:self.host userDriver:driver delegate:self];
@@ -115,8 +128,34 @@ done:
         if (!diagnostic) { NSAlert *alert = [NSAlert alertWithError:error]; [alert runModal]; }
         fprintf(stderr, "FAIL: updater could not start.\n"); exit(2);
     }
-    if (self.probe) [self.updater checkForUpdateInformation];
+    if (self.automatic) {
+        if (!self.updater.automaticallyDownloadsUpdates) exit(3);
+        self.commands = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, STDIN_FILENO, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(self.commands, ^{
+            char command;
+            ssize_t count = read(STDIN_FILENO, &command, 1);
+            if (count <= 0) {
+                dispatch_source_cancel(weakSelf.commands);
+                if (!weakSelf.committed) [NSApp terminate:nil];
+            } else if (command == 'C') {
+                [NSApp terminate:nil];
+            } else if (command == 'I' && weakSelf.installWhenIdle && weakSelf.updater.automaticallyDownloadsUpdates) {
+                weakSelf.committed = YES;
+                weakSelf.installWhenIdle();
+            }
+        });
+        dispatch_resume(self.commands);
+        self.cycleStarted = NSProcessInfo.processInfo.systemUptime;
+        [self.updater checkForUpdatesInBackground];
+    } else if (self.probe) [self.updater checkForUpdateInformation];
     else { self.cycleStarted = NSProcessInfo.processInfo.systemUptime; [NSApp activateIgnoringOtherApps:YES]; [self.updater checkForUpdates]; }
+}
+- (BOOL)updater:(SPUUpdater *)updater willInstallUpdateOnQuit:(SUAppcastItem *)item immediateInstallationBlock:(void (^)(void))handler {
+    (void)updater; (void)item;
+    if (!self.automatic) return NO;
+    self.installWhenIdle = handler;
+    fputc('R', stdout); fflush(stdout);
+    return YES;
 }
 - (NSString *)feedURLStringForUpdater:(SPUUpdater *)updater {
     (void)updater;
@@ -158,6 +197,10 @@ done:
         if (self.found && !error) { printf("PASS: authenticated update available.\n"); exit(0); }
         if (error && error.code != SUNoUpdateError) { fprintf(stderr, "FAIL: update feed rejected (%ld).\n", (long)error.code); exit(2); }
         printf("PASS: no newer eligible update.\n"); exit(1);
+    }
+    if (self.automatic) {
+        BOOL noUpdate = [error.domain isEqualToString:SUSparkleErrorDomain] && error.code == SUNoUpdateError;
+        exit(noUpdate || (!error && (self.committed || !self.found)) ? 0 : 3);
     }
     if (self.retryRequested) {
         self.retryRequested = NO; self.found = NO;

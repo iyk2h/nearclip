@@ -53,6 +53,23 @@ func connectionHealthTests() throws {
 }
 
 func updateReleaseTests() throws {
+    var gate = IdleUpdateGate(now: 100)
+    let peer = UUID(), other = UUID()
+    try Check.that(!gate.locallyReady(now: 399, idleSeconds: 600, busy: false), "a disconnection starts a fresh local idle interval")
+    try Check.that(!gate.locallyReady(now: 400, idleSeconds: 299, busy: false) && !gate.locallyReady(now: 400, idleSeconds: 301, busy: true), "local activity or a transfer defers a staged update")
+    try Check.that(gate.locallyReady(now: 400, idleSeconds: 300, busy: false) && gate.peerAllowsRestart(nil, count: 0, now: 400), "a standalone idle Mac can install without a peer")
+    let query = gate.request(peer: peer, now: 400)
+    let frame = try FeaturePacket(idleUpdate: query).encoded()
+    let decoded = try FeaturePacket.decode(frame)
+    try Check.that(decoded.idleUpdate?.id == query.id && decoded.idleUpdate?.idle == nil && !decoded.usesInputChannel && decoded.feature == SharingFeature.idleUpdate, "idle queries are negotiated on the authenticated bulk channel")
+    try Check.rejects("idle messages cannot carry an input command") { try FeaturePacket(mouse: MousePacket(kind: .availability, enabled: true), idleUpdate: query).validate() }
+    let yes = IdleUpdateQuery(id: query.id, idle: true)
+    try Check.that(!gate.receive(yes, peer: other, now: 401) && !gate.peerAllowsRestart(peer, count: 1, now: 401), "a different connection cannot grant a restart")
+    try Check.that(gate.receive(yes, peer: peer, now: 401) && gate.peerAllowsRestart(peer, count: 1, now: 401), "a fresh matching reply permits one connected idle peer")
+    try Check.that(!gate.receive(yes, peer: peer, now: 402) && !gate.peerAllowsRestart(peer, count: 2, now: 402) && !gate.peerAllowsRestart(peer, count: 1, now: 404), "replayed or stale replies and multiple connected peers cannot authorize a restart")
+    let finalQuery = gate.request(peer: peer, now: 405)
+    try Check.that(!gate.receive(IdleUpdateQuery(id: finalQuery.id, idle: false), peer: peer, now: 406) && !gate.peerAllowsRestart(peer, count: 1, now: 406), "activity just before application termination cancels the earlier grant")
+    try Check.that(!gate.locallyReady(now: 406, idleSeconds: 0, busy: false), "new local input also vetoes an approved restart")
     func release(_ tag: String, draft: Bool = false, beta: Bool = false, host: String = "github.com") -> [String: Any] {
         ["tag_name": tag, "html_url": "https://\(host)/iyk2h/nearclip/releases/tag/\(tag)", "draft": draft, "prerelease": beta,
          "assets": [["name": "NearClip-0.4.4-macOS.dmg", "browser_download_url": "https://github.com/iyk2h/nearclip/releases/download/\(tag)/NearClip-0.4.4-macOS.dmg"]]]

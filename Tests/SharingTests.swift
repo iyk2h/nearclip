@@ -659,12 +659,20 @@ func featureNetworkTests() throws {
     let fa = FileTransfer(), fb = FileTransfer()
     defer { fa.stop(); fb.stop(); a.stop(); b.stop() }
     var features: Set<String> = [], done = false, inputDuringFile = false, gestureDuringFile = false, inputSent = false
+    let idleID = UUID()
+    var peerIdle: Bool?
     b.onListening = { a.connectLoopback(port: $0, expected: idB) }
     a.onPeerDetails = { features = $0.first?.features ?? [] }
     fa.send = { peer, packet, reply in a.sendFeature(FeaturePacket(file: packet), to: peer, completion: reply) }
     fb.send = { peer, packet, reply in b.sendFeature(FeaturePacket(file: packet), to: peer, completion: reply) }
-    a.onFeature = { peer, packet in if let file = packet.file { fa.receive(file, from: peer) } }
+    a.onFeature = { peer, packet in
+        if let file = packet.file { fa.receive(file, from: peer) }
+        if let query = packet.idleUpdate, query.id == idleID { peerIdle = query.idle }
+    }
     b.onFeature = { peer, packet in
+        if let query = packet.idleUpdate, query.idle == nil {
+            b.sendFeature(FeaturePacket(idleUpdate: IdleUpdateQuery(id: query.id, idle: !fb.busy)), to: peer)
+        }
         if let file = packet.file {
             fb.receive(file, from: peer)
             if file.kind == .chunk && !inputSent {
@@ -679,6 +687,10 @@ func featureNetworkTests() throws {
     fa.onComplete = { _ in done = true }
     a.start(); b.start(); waitFor({ a.peerCount == 1 && b.peerCount == 1 })
     try Check.that(features.isSuperset(of: [SharingFeature.files, SharingFeature.mouse, SharingFeature.fileDrag]), "authenticated ready negotiates file and mouse capabilities")
+    try Check.that(features.contains(SharingFeature.idleUpdate), "authenticated peers negotiate idle checks on the existing connection")
+    a.sendFeature(FeaturePacket(idleUpdate: IdleUpdateQuery(id: idleID)), to: idB)
+    waitFor { peerIdle != nil }
+    try Check.that(peerIdle == true, "idle query and matching answer cross the separate encrypted bulk socket")
     try fa.offer(url: source, to: idB); waitFor({ done }, seconds: 10)
     try Check.that(done && (try Data(contentsOf: destination)) == data, "real encrypted TCP streams files through background I/O workers")
     try Check.that(inputDuringFile && gestureDuringFile, "mouse and gesture input arrive during an 8 MiB streamed file before completion")
