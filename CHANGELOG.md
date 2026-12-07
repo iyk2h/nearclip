@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 60
+
+Preserve the original function-key flag on arrow keys when keyboard sharing resumes after you leave a password field. This fixes a case where macOS could miss Control–Left Arrow or Control–Right Arrow for switching desktops. Update both Macs to use the fix in both directions.
+
 ## 0.4.4 build 59
 
 Press **⌘Esc** on the controlling Mac to bring the pointer back. Sharing stays on. Move across the shared edge to start controlling the other Mac again.

@@ -238,7 +238,42 @@ func secureDockSwipeTests() throws {
     try Check.that(legacy.gestures.isEmpty && legacy.b.mode == .receiving, "unnegotiated protected swipe cannot be injected")
 }
 
+func arrowShortcutTests() throws {
+    let f = try InputFixture(keyboardResume: true)
+    try f.enter()
+    let arrowAttributes: CGEventFlags = [.maskNumericPad, .maskSecondaryFn]
+    for resumed in [false, true] {
+        if resumed {
+            f.b.secureInputEnabled = { true }; f.b.tick(now: f.now); try f.pump()
+            f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
+        }
+        for (modifierCode, modifier) in [(59, CGEventFlags.maskControl), (62, .maskControl), (55, .maskCommand)] {
+            let flags = modifier.union(arrowAttributes)
+            _ = f.a.localKey(action: .modifiers, keyCode: modifierCode, flags: modifier.rawValue)
+            for code in 123...126 {
+                for action in [KeyboardPacket.Action.down, .up] {
+                    _ = f.a.localKey(action: action, keyCode: code, flags: flags.rawValue)
+                    try f.pump()
+                    guard let received = f.keys.last, let event = MouseSharing.makeKeyboardEvent(received) else {
+                        throw ClipError.invalid("Missing arrow event")
+                    }
+                    try Check.that(received.keyCode == code && received.action == action && event.flags == flags,
+                                   "arrow preserves its original modifier and key attributes (resumed=\(resumed), code=\(code))")
+                }
+            }
+            _ = f.a.localKey(action: .modifiers, keyCode: modifierCode)
+            try f.pump()
+        }
+        if resumed {
+            _ = f.a.localKey(action: .down, keyCode: 0, flags: CGEventFlags.maskSecondaryFn.rawValue)
+            try f.pump()
+            try Check.that(f.keys.last?.flags == 0, "ordinary typing still drops an unobserved Fn after resume")
+        }
+    }
+}
+
 func inputBoundaryTests() throws {
+    try arrowShortcutTests()
     try browserKeyboardTests()
     try secureDockSwipeTests()
     try securePointerEntryTests()
