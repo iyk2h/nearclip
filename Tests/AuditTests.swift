@@ -10,7 +10,7 @@ final class InputFixture {
     var gestures: [DockSwipePacket] = []
     var keys: [KeyboardPacket] = []
     var now = Date().addingTimeInterval(3)
-    init(keyboardResume: Bool = false) throws {
+    init(keyboardResume: Bool = false, securePointerEntry: Bool = false) throws {
         a.displays = { [CGRect(x: 0, y: 0, width: 1000, height: 600)] }; b.displays = a.displays
         a.send = { [weak self] _, p, reply in self?.queue.append((true, FeaturePacket(mouse: p))); reply(true) }
         b.send = { [weak self] _, p, reply in self?.queue.append((false, FeaturePacket(mouse: p))); reply(true) }
@@ -19,8 +19,8 @@ final class InputFixture {
         b.onInput = { [weak self] p, _ in self?.inputs.append(p) }
         b.onGesture = { [weak self] p in self?.gestures.append(p) }
         b.onKeyboardInput = { [weak self] p in self?.keys.append(p) }
-        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume)
-        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume)
+        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry)
+        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry)
         try pump(); a.setSide(.right); try pump()
         try a.setEnabled(true); try b.setEnabled(true); try pump()
     }
@@ -102,7 +102,59 @@ func keyboardResumeTests() throws {
     }
 }
 
+func securePointerEntryTests() throws {
+    for reverse in [false, true] {
+        for (sourceSecure, targetSecure) in [(true, false), (false, true), (true, true)] {
+            let f = try InputFixture(keyboardResume: true, securePointerEntry: true)
+            let source = reverse ? f.b : f.a, target = reverse ? f.a : f.b
+            let sourceID = reverse ? "B" : "A"
+            var input: [MousePacket] = [], keys: [KeyboardPacket] = []
+            target.onInput = { packet, _ in input.append(packet) }
+            target.onKeyboardInput = { keys.append($0) }
+            source.sendKeyboard = { _, packet, reply in f.queue.append((!reverse, FeaturePacket(keyboard: packet))); reply(true) }
+            defer { source.sendKeyboard = nil }
+            source.secureInputEnabled = { sourceSecure }; target.secureInputEnabled = { targetSecure }
+            source.tick(now: f.now); target.tick(now: f.now); try f.pump()
+            let edge = CGPoint(x: reverse ? 0 : 999, y: 300), dx = reverse ? -2.0 : 2.0
+            _ = source.localMove(point: edge, dx: dx, dy: 0, now: f.now)
+            _ = source.localMove(point: edge, dx: dx, dy: 0, now: f.now.addingTimeInterval(0.2))
+            try f.pump()
+            try Check.that(source.mode == .controlling && target.mode == .receiving && source.pointerOnly && target.pointerOnly,
+                           "cross into an already protected session in either direction")
+            _ = source.localMove(point: edge, dx: dx * 3, dy: 5, flags: 0x20000, now: f.now.addingTimeInterval(0.3))
+            _ = source.localButton(action: .down, button: 0); _ = source.localButton(action: .up, button: 0)
+            try f.pump()
+            try Check.that(input.map(\.action) == [.move, .down, .up] && input.first?.dy == 5 && input.first?.flags == 0,
+                           "movement and primary clicks reach the protected peer")
+            guard let token = input.first?.token else { throw ClipError.invalid("Missing pointer token") }
+            _ = source.localKey(action: .down, keyCode: 12)
+            target.receiveKeyboard(KeyboardPacket(token: token, action: .down, keyCode: 0), from: sourceID)
+            try f.pump()
+            try Check.that(keys.isEmpty, "protected pointer handoff rejects keyboard input")
+            source.secureInputEnabled = { false }; target.secureInputEnabled = { false }
+            source.tick(now: f.now); target.tick(now: f.now); try f.pump()
+            _ = source.localKey(action: .down, keyCode: 19); _ = source.localKey(action: .up, keyCode: 19)
+            try f.pump()
+            try Check.that(keys.map(\.keyCode) == [19, 19] && keys.first?.token != token, "typing resumes in place with a fresh token")
+        }
+    }
+    let f = try InputFixture(keyboardResume: true, securePointerEntry: true)
+    for t in [0.0, 0.2] { _ = f.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: f.now.addingTimeInterval(t)) }
+    f.a.secureInputEnabled = { true }; f.a.tick(now: f.now)
+    try f.pump()
+    try Check.that(f.a.pointerOnly && f.b.pointerOnly && f.a.mode == .controlling, "protection starting during handoff still allows acceptance")
+    let old = try InputFixture(keyboardResume: true)
+    old.b.secureInputEnabled = { true }; old.b.tick(now: old.now); try old.pump()
+    for t in [0.0, 0.2] { _ = old.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: old.now.addingTimeInterval(t)) }
+    try old.pump()
+    try Check.that(old.a.mode == .local && old.b.mode == .local, "build 55 peers keep their existing protected-entry policy")
+    try Check.rejects("protected handoffs exclude a file payload") {
+        try MousePacket(kind: .enter, token: UUID(), side: .left, fraction: 0.5, pointerOnlyEntry: true, draggedFileName: "test.png").validate()
+    }
+}
+
 func inputBoundaryTests() throws {
+    try securePointerEntryTests()
     try keyboardResumeTests()
     for action in [MousePacket.Action.move, .down, .scroll] {
         let f = try InputFixture(); try f.enter(); let token = try f.token()

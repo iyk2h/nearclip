@@ -19,13 +19,14 @@ enum SharingFeature {
     static let fileDrag = "finder-drag-v1"
     static let mouse = "mouse-v1"
     static let keyboard = "keyboard-v1"
+    static let securePointerEntry = "secure-pointer-entry-v1"
     static let keyboardResume = "keyboard-resume-v1"
     static let gestures = "dock-swipe-v1"
     static let inputChannel = "input-channel-v1"
     static let inputRecovery = "input-recovery-v1"
     static let inputMetrics = "input-metrics-v1"
     static let inputDiagnostics = "input-diagnostics-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume] + (DockSwipeAdapter.available ? [gestures] : []) + [fileDrag, dragImage, returnFileDrag]
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures] : []) + [fileDrag, dragImage, returnFileDrag]
     static let maxPacket = 128 * 1024
 }
 
@@ -172,10 +173,14 @@ struct MousePacket: Codable {
     // Each Mac chooses a fresh keyboard token after a protected interval.
     var keyboardOffer: UUID? = nil
     var keyboardEcho: UUID? = nil
+    var pointerOnlyEntry: Bool? = nil
     var preparedImage: Bool? = nil
     var draggedFileName: String? = nil
     var motionSentAt: Double? = nil
     func validate() throws {
+        if pointerOnlyEntry != nil && !([.enter, .accepted].contains(kind) && pointerOnlyEntry == true && draggedFileName == nil) {
+            throw ClipError.invalid(ui("Invalid mouse input."))
+        }
         if kind == .keyboardReady {
             guard let token, let keyboardOffer, keyboardOffer != token else { throw ClipError.invalid(ui("Invalid keyboard input.")) }
         } else if keyboardOffer != nil || keyboardEcho != nil { throw ClipError.invalid(ui("Invalid keyboard input.")) }

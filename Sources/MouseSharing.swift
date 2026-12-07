@@ -38,12 +38,15 @@ final class MouseSharing {
     private(set) var secureInputBlocked = false
     private(set) var remoteSecureInputBlocked = false
     private(set) var pointerOnly = false
+    private var supportsSecurePointerEntry = false
+    var protectedPointerAvailable: Bool { supportsSecurePointerEntry && (secureInputBlocked || remoteSecureInputBlocked) }
     private var supportsKeyboardResume = false
     private var localKeyboardOffer: UUID?
     private var peerKeyboardOffer: UUID?
     var inputPauseMessage: String? {
         if pointerOnly && supportsKeyboardResume { return ui("Mouse only during Secure Input. Type on the Mac with the password field. Keyboard sharing resumes automatically when Secure Input ends on both Macs.") }
         if pointerOnly { return ui("Mouse only. Enter passwords on the Mac with the password field. Return to your screen and cross again to share the keyboard.") }
+        if protectedPointerAvailable { return secureInputBlocked ? ui("Secure Input on this Mac. Move the pointer across the edge as usual. Type passwords on this Mac.") : ui("Secure Input on the other Mac. Move the pointer across the edge as usual. Type passwords on that Mac.") }
         if secureInputBlocked { return ui("Secure Input on this Mac paused input sharing. Finish entering your password or leave the protected app, then move to the edge again.") }
         if remoteSecureInputBlocked { return ui("Secure Input on the other Mac paused input sharing. Finish entering your password there, then move to the edge again.") }
         return nil
@@ -159,7 +162,7 @@ final class MouseSharing {
         self.local = local; self.native = native
         if native { secureInputEnabled = { IsSecureEventInputEnabled() } }
     }
-    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false) {
+    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false, supportsSecurePointerEntry: Bool = false) {
         if self.peer != peer && enabled { try? applyEnabled(false) }
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
@@ -167,6 +170,7 @@ final class MouseSharing {
         self.supportsFileDrag = supportsFileDrag
         self.supportsReturnFile = supportsFileDrag && supportsReturnFile
         self.supportsKeyboardResume = supportsKeyboard && supportsKeyboardResume
+        self.supportsSecurePointerEntry = self.supportsKeyboardResume && supportsSecurePointerEntry
         keyboardSupported = supportsKeyboard; remoteKeyboardEnabled = false
         gesturesSupported = supportsGestures && DockSwipeAdapter.available
         if native { logger.notice("gesture_capability peer_present=\(peer != nil, privacy: .public) negotiated=\(supportsGestures, privacy: .public) enabled=\(self.gesturesSupported, privacy: .public)") }
@@ -286,7 +290,7 @@ final class MouseSharing {
         localKeyboardOffer = nil
         peerKeyboardOffer = nil
         guard active, !pointerOnly else { return }
-        guard mode != .requesting, draggedFileName == nil, !returningFile, sentGesture == nil, receivedGesture == nil,
+        guard mode != .requesting || supportsSecurePointerEntry, draggedFileName == nil, !returningFile, sentGesture == nil, receivedGesture == nil,
               supportsKeyboardResume || (localHeldKeys.isEmpty && pressedKeys.isEmpty && receivedKeyFlags == 0),
               controllerButtons.isSubset(of: [0]), pressed.isSubset(of: [0]) else {
             endSession(reason: .secureInput)
@@ -358,7 +362,9 @@ final class MouseSharing {
             onChange?(); return
         }
         if packet.kind == .enter {
-            if observeSecureInput() || remoteSecureInputBlocked {
+            observeSecureInput()
+            let protectedEntry = secureInputBlocked || remoteSecureInputBlocked || packet.pointerOnlyEntry == true
+            if protectedEntry && (!supportsSecurePointerEntry || packet.draggedFileName != nil) {
                 emit(MousePacket(kind: .leave, token: packet.token, endReason: MouseEndReason.secureInput.rawValue)); return
             }
             guard enabled, remoteEnabled, mode == .local, now >= cooldown, packet.draggedFileName == nil || supportsFileDrag,
@@ -369,23 +375,30 @@ final class MouseSharing {
             releasedReturn = nil
             draggedFileName = packet.draggedFileName
             token = packet.token; mode = .receiving; position = point; entryRect = rect; entrySide = side
+            if protectedEntry { protectActiveInput() }
             beganControl()
             returnArmed = false; returnEdgeSince = nil; lastReturnPush = nil
             lastEndReason = nil
             lastHeard = now; lastBeat = .distantPast
             if native { CGWarpMouseCursorPosition(point) }
-            emit(MousePacket(kind: .accepted, token: token)); onChange?(); return
+            emit(MousePacket(kind: .accepted, token: token, pointerOnlyEntry: pointerOnly ? true : nil))
+            resumeKeyboard(); onChange?(); return
         }
         guard let token, token == packet.token, enabled else { return }
         observeSecureInput()
         guard self.token == token else { return }
         if packet.kind == .keyboardReady { resumeKeyboard(with: packet); return }
-        if pointerOnly && ![.input, .heartbeat, .leave, .deny].contains(packet.kind) { return }
+        if pointerOnly && ![.accepted, .input, .heartbeat, .leave, .deny].contains(packet.kind) { return }
         lastHeard = now
         switch packet.kind {
         case .accepted:
             guard mode == .requesting else { return }
+            if packet.pointerOnlyEntry == true {
+                guard supportsSecurePointerEntry, draggedFileName == nil else { endSession(reason: .secureInput); return }
+                protectActiveInput()
+            }
             mode = .controlling; lastBeat = .distantPast
+            resumeKeyboard()
             beganControl()
             if native {
                 let id = CGMainDisplayID()
@@ -454,8 +467,9 @@ final class MouseSharing {
     // Return true only while local mouse events must be suppressed.
     func localMove(point: CGPoint, dx: Double, dy: Double, flags: UInt64 = 0, buttonsDown: Bool = false, now: Date = Date()) -> Bool {
         guard enabled else { return false }
-        if observeSecureInput() && !pointerOnly { return false }
-        let flags = pointerOnly ? 0 : flags
+        observeSecureInput()
+        if secureInputBlocked && !pointerOnly && !protectedPointerAvailable { return false }
+        let flags = pointerOnly || protectedPointerAvailable ? 0 : flags
         if mode == .receiving {
             // A position-only event is not evidence of local input. In particular,
             // it must not undo a newly accepted handoff with no physical motion.
@@ -482,7 +496,7 @@ final class MouseSharing {
             if abs(point.x - edge) > 8 || (buttonsDown && draggedFileName == nil) { endSession(reason: .handoffCancelled) }
             return false
         }
-        guard mode == .local, remoteEnabled, !remoteSecureInputBlocked, peer != nil, !buttonsDown, localHeldKeys.isEmpty, flags == 0, now >= cooldown,
+        guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || protectedPointerAvailable, flags == 0, now >= cooldown,
               let rect = ScreenGeometry.exit(at: point, deltaX: dx, side: side, displays: displays()) else {
             if edgeSince != nil { onEdgeProgress?(nil, side, 0) }
             edgeSince = nil; return false
@@ -529,9 +543,11 @@ final class MouseSharing {
         origin = ScreenGeometry.clamp(point, to: rect, inset: 24); originRect = rect
         releasedReturn = nil
         token = UUID(); mode = .requesting; edgeSince = nil; lastHeard = now; lastEndReason = nil
+        if protectedPointerAvailable { protectActiveInput() }
         updateTimer()
         if native { logger.notice("control_request") }
-        emit(MousePacket(kind: .enter, token: token, side: side.opposite, fraction: ScreenGeometry.fraction(point.y, in: rect), draggedFileName: draggedFileName))
+        emit(MousePacket(kind: .enter, token: token, side: side.opposite, fraction: ScreenGeometry.fraction(point.y, in: rect),
+                         pointerOnlyEntry: pointerOnly ? true : nil, draggedFileName: draggedFileName))
         onChange?()
     }
     func localButton(action: MousePacket.Action, button: Int, clicks: Int = 1, flags: UInt64 = 0, at point: CGPoint? = nil) -> Bool {

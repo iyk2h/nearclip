@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 56
+
+Move the pointer across the shared edge and left-click even if a password field was already open on either Mac. Update both Macs. Passwords stay on the Mac where you type them.
+
 ## 0.4.4 build 55
 
 Keep the shared pointer on the other Mac while you enter a password locally. Keyboard sharing resumes automatically after Secure Input ends on both Macs. Update both Macs for automatic resume.

@@ -274,6 +274,8 @@
 "Secure Input active. Type directly on the affected Mac." = "macOS 보안 입력 활성화 · 해당 Mac에서 직접 입력하세요";
 "Secure Input on the other Mac" = "상대 Mac의 보안 입력";
 "Secure Input on the other Mac paused input sharing. Finish entering your password there, then move to the edge again." = "상대 Mac의 보안 입력으로 일시 중지됐어요. 상대에서 암호 입력을 마치거나 보안 입력을 사용하는 앱에서 빠져나오면 다시 넘길 수 있어요.";
+"Secure Input on this Mac. Move the pointer across the edge as usual. Type passwords on this Mac." = "이 Mac에서 보안 입력 중이에요. 평소처럼 포인터를 화면 가장자리로 넘기세요. 비밀번호는 이 Mac에서 입력하세요.";
+"Secure Input on the other Mac. Move the pointer across the edge as usual. Type passwords on that Mac." = "상대 Mac에서 보안 입력 중이에요. 평소처럼 포인터를 화면 가장자리로 넘기세요. 비밀번호는 상대 Mac에서 입력하세요.";
 "Secure Input on this Mac" = "이 Mac의 보안 입력";
 "Secure Input on this Mac paused input sharing. Finish entering your password or leave the protected app, then move to the edge again." = "이 Mac의 보안 입력으로 일시 중지됐어요. 암호 입력을 마치거나 보안 입력을 사용하는 앱에서 빠져나오세요. 해제되면 다시 넘길 수 있어요.";
 "Select All" = "전체 선택";
