@@ -734,7 +734,10 @@ final class MouseSharing {
         var keyFlags = flags & KeyboardPacket.allowedFlags
         if peerKeyboardOffer != nil {
             let heldModifiers = localHeldKeys.reduce(UInt64(0)) { $0 | (KeyboardPacket.modifierMasks[$1] ?? 0) }
-            keyFlags &= heldModifiers | 0x210000 // Caps Lock and numeric keypad describe the current event.
+            var eventAttributes: CGEventFlags = [.maskAlphaShift, .maskNumericPad]
+            // macOS can mark an arrow as a function key without a physical Fn press.
+            if (kVK_LeftArrow...kVK_UpArrow).contains(keyCode) { eventAttributes.insert(.maskSecondaryFn) }
+            keyFlags &= heldModifiers | eventAttributes.rawValue
         }
         let packet = KeyboardPacket(token: peerKeyboardOffer ?? token, action: action, keyCode: keyCode, flags: keyFlags, isRepeat: isRepeat)
         guard (try? packet.validate()) != nil else { endSession(reason: .localKeyboard); return false }
