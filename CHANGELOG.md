@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 64
+
+Enable **Settings → Install updates when idle** on each Mac to download updates in the background. NearClip checks that both connected Macs have been idle for five minutes and waits for sharing and file transfers to finish before restarting. A disconnected Mac can update on its own. Install build 64 on each Mac to get started.
+
 ## 0.4.4 build 63
 
 Mouse and keyboard sharing now keeps your choice when macOS times out input capture. NearClip releases held input and restores capture for the same Mac when permissions allow. A delayed latency check gets a second chance before NearClip reconnects. Update both Macs so either side can recover.

@@ -34,6 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var updateButton: NSButton!
     private var updateDownloadButton: NSButton!
     private var autoUpdateToggle: NSButton!
+    private var idleInstallToggle: NSButton!
+    private let idleInstaller = IdleUpdateInstaller()
+    private var idleInstallTimer: Timer?
+    private var idleGate = IdleUpdateGate(now: ProcessInfo.processInfo.systemUptime)
+    private var idlePeerCount = 0
+    private var automaticRestartRequested = false
+    private var quitQuery: UUID?
     private var updateMenu: NSMenuItem?
     private var fileButton: NSButton!
     private var fileCancel: NSButton!
@@ -196,7 +203,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 sync.onActivity = { [weak self] text in self?.lastActivity = text; self?.refresh() }
             }
             sync?.preventAppleRelay = preventAppleRelay
-            configureSharing(); makeMenu(); makeWindow(); applyPreviewState(); refresh(); showWindow()
+            configureSharing(); makeMenu(); makeWindow(); applyPreviewState(); refresh()
+            let lastIdleRestart = UserDefaults.standard.double(forKey: "idleUpdateRelaunchTime")
+            let sinceRestart = Date().timeIntervalSince1970 - lastIdleRestart
+            if !preview { UserDefaults.standard.removeObject(forKey: "idleUpdateRelaunchTime") }
+            if !preview && (0...120).contains(sinceRestart) {
+                NSApp.setActivationPolicy(.accessory)
+            } else { showWindow() }
             if preview {
                 if CommandLine.arguments.contains("--lifecycle-smoke") {
                     DispatchQueue.main.async { self.lifecycleSmoke() }
@@ -238,6 +251,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     func applicationWillTerminate(_ notification: Notification) {
         terminating = true
+        idleInstallTimer?.invalidate(); idleInstaller.cancel(hostQuitting: true)
         progressDelay?.invalidate(); updateTimer?.invalidate(); updateChecker.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default().removeObserver(self)
@@ -491,6 +505,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         updateDownloadButton = button(ui("Update and Restart…"), action: #selector(downloadUpdate)); updateDownloadButton.isHidden = true
         autoUpdateToggle = NSButton(checkboxWithTitle: ui("Check for updates daily"), target: self, action: #selector(toggleAutomaticUpdates))
         autoUpdateToggle.state = (UserDefaults.standard.object(forKey: "automaticUpdateChecks") as? Bool ?? true) ? .on : .off
+        idleInstallToggle = NSButton(checkboxWithTitle: ui("Install updates when idle"), target: self, action: #selector(toggleIdleInstall))
+        idleInstallToggle.state = UserDefaults.standard.bool(forKey: "SUAutomaticallyUpdate") && autoUpdateToggle.state == .on ? .on : .off
         updateLabel.font = .systemFont(ofSize: 11); updateLabel.textColor = .secondaryLabelColor; updateLabel.maximumNumberOfLines = 3
         let language = NSPopUpButton()
         language.addItems(withTitles: ["English", "한국어"])
@@ -502,9 +518,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         settingsContent = column([
             row([label(ui("Language"), size: 14, weight: .semibold), language]),
             label(ui("Changes take effect the next time you open NearClip."), size: 11, color: .secondaryLabelColor),
-            separator(), label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, updateLabel,
+            separator(), label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, idleInstallToggle, updateLabel,
             row([updateButton, updateDownloadButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]),
-            label(ui("Installing an update restarts NearClip and keeps your pairing. Update each Mac separately."), size: 11, color: .secondaryLabelColor),
+            label(ui("Turn this on once on each Mac. NearClip downloads updates in the background and restarts after five idle minutes on both connected Macs."), size: 11, color: .secondaryLabelColor),
             separator(), label(ui("Connection Diagnostics"), size: 14, weight: .semibold), peerVersionLabel, healthLabel,
             row([button(ui("Reconnect"), action: #selector(retry)), button(ui("Universal Control Guide"), action: #selector(universalControlHelp)), flexible(NSView())]),
             label(ui("Round-trip time measures the input connection. NearClip keeps the last 60 samples in memory."), size: 11, color: .secondaryLabelColor),
@@ -682,6 +698,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             }
             transport.onFeature = { [weak self] peer, packet in
                 guard let self, peer == self.featurePeer?.device else { return }
+                if let query = packet.idleUpdate { self.receiveIdleQuery(query, from: peer); return }
                 if let image = packet.dragImage {
                     if image.kind == .offer && (!self.enabled || !self.mouse.isReceivingDrop(image.id) || self.mouse.draggedFileName != image.name || self.preparedDrop != nil) {
                         self.transport?.sendFeature(FeaturePacket(dragImage: FilePacket(kind: .cancel, id: image.id)), to: peer)
@@ -1140,7 +1157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func about() {
         NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "NearClip", .applicationVersion: version, .credits: NSAttributedString(string: ui("Share a clipboard, files, mouse, and keyboard between Macs. MIT License."))])
     }
-    @objc private func quit() { NSApp.terminate(nil) }
+    @objc private func quit() { automaticRestartRequested = false; NSApp.terminate(nil) }
     @objc private func help() {
         let dialog = NSAlert(); dialog.messageText = ui("Connect two Macs")
         dialog.informativeText = ui("Open NearClip on both Macs and join the same network. Choose Connect and compare the six digits. If they match, confirm on both Macs. Copy text or an image, then paste it on the other Mac.\n\nAllow Local Network and paste access when prompted. You can change permissions in System Settings. Guest networks may block connections between devices.\n\nClipboard items can be up to 20 MiB. Images can contain up to 40 million pixels. To share something copied before connecting or while paused, choose Send Now. Items marked private by password managers are skipped.")
@@ -1536,6 +1553,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let parentChanged = previous?.connection != next?.connection
         let inputChanged = parentChanged || previous?.inputReady != next?.inputReady || previous?.inputSession != next?.inputSession
         featurePeer = next
+        if parentChanged || idlePeerCount != peers.count {
+            idleGate = IdleUpdateGate(now: ProcessInfo.processInfo.systemUptime)
+            idlePeerCount = peers.count
+        }
         if inputChanged { lastFileDropID = nil; discardPreparedDrop(); preparingImageID = nil; dragImages.disconnected(); appDrop = nil; fileDestination = nil; approvedDropDirectory = nil }
         if parentChanged { files.disconnected() }
         if inputChanged {
@@ -1574,6 +1595,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func configureUpdates() {
         guard !preview else { return }
+        idleInstaller.onReady = { [weak self] in
+            guard let self else { return }
+            self.updateLabel.stringValue = ui("Update ready. Waiting for idle time.")
+            self.idleInstallTimer?.invalidate()
+            let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.checkIdleForUpdate() }
+            self.idleInstallTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+            self.checkIdleForUpdate()
+        }
+        idleInstaller.onFinish = { [weak self] success in
+            guard let self else { return }
+            self.idleInstallTimer?.invalidate(); self.idleInstallTimer = nil
+            self.automaticRestartRequested = false
+            if !success { self.updateLabel.stringValue = ui("Automatic update paused. Choose Check for Updates to continue.") }
+        }
         let timer = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in self?.automaticUpdateCheck() }
         updateTimer = timer; RunLoop.main.add(timer, forMode: .common)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.automaticUpdateCheck() }
@@ -1587,11 +1623,113 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         guard !preview else { return }
         UserDefaults.standard.set(autoUpdateToggle.state == .on, forKey: "automaticUpdateChecks")
         if autoUpdateToggle.state == .on { automaticUpdateCheck() }
+        else { idleInstallToggle.state = .off; toggleIdleInstall() }
     }
+    private var idleInstallEnabled: Bool {
+        UserDefaults.standard.bool(forKey: "SUAutomaticallyUpdate") &&
+        (UserDefaults.standard.object(forKey: "automaticUpdateChecks") as? Bool ?? true)
+    }
+    @objc private func toggleIdleInstall() {
+        guard !preview else { return }
+        let enabled = idleInstallToggle.state == .on
+        UserDefaults.standard.set(enabled, forKey: "SUAutomaticallyUpdate")
+        if enabled {
+            autoUpdateToggle.state = .on
+            UserDefaults.standard.set(true, forKey: "automaticUpdateChecks")
+            performUpdateCheck()
+        } else {
+            idleInstallTimer?.invalidate(); idleInstallTimer = nil
+            let wasStaged = idleInstaller.ready
+            idleInstaller.cancel()
+            if quitQuery != nil { finishQuitCheck(false) }
+            updateLabel.stringValue = wasStaged ? ui("Automatic restarts are off. The prepared update may install when you quit.") : ui("Check for updates and install the latest beta here.")
+        }
+    }
+    private var updateWorkInProgress: Bool {
+        mouse?.active == true || files.busy || dragImages.busy || draggingFile != nil ||
+        heldDrop != nil || preparedDrop != nil || preparingImageID != nil || receivePanel != nil ||
+        verificationAlert != nil || pairing?.busy == true || NSApp.modalWindow != nil || window?.attachedSheet != nil ||
+        sync?.isIdle == false || transport?.transferringClipboard == true
+    }
+    private func locallyIdle(at now: TimeInterval) -> Bool {
+        let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)
+        return idleGate.locallyReady(now: now, idleSeconds: seconds, busy: updateWorkInProgress)
+    }
+    private func checkIdleForUpdate() {
+        guard idleInstaller.ready, idleInstallEnabled, !terminating else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if quitQuery != nil || automaticRestartRequested { return }
+        guard locallyIdle(at: now) else { return }
+        if idlePeerCount == 0 { beginIdleRestart(); return }
+        guard let peer = featurePeer, peer.inputReady, peer.features.contains(SharingFeature.idleUpdate) else { return }
+        let request = idleGate.request(peer: peer.connection, now: now)
+        transport?.sendFeature(FeaturePacket(idleUpdate: request), to: peer.device)
+    }
+    private func receiveIdleQuery(_ query: IdleUpdateQuery, from sender: String) {
+        guard let peer = featurePeer, sender == peer.device, peer.features.contains(SharingFeature.idleUpdate) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if query.idle == nil {
+            let idle = !terminating && peer.inputReady && locallyIdle(at: now)
+            transport?.sendFeature(FeaturePacket(idleUpdate: IdleUpdateQuery(id: query.id, idle: idle)), to: sender)
+        } else {
+            let granted = idleGate.receive(query, peer: peer.connection, now: now)
+            if quitQuery == query.id { finishQuitCheck(granted && canRestartForUpdate(at: now)) }
+            else if granted && quitQuery == nil { beginIdleRestart() }
+        }
+    }
+    private func canRestartForUpdate(at now: TimeInterval) -> Bool {
+        idleInstallEnabled && !terminating && locallyIdle(at: now) && featurePeer?.inputReady != false &&
+        idleGate.peerAllowsRestart(featurePeer?.connection, count: idlePeerCount, now: now)
+    }
+    private func beginIdleRestart() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard canRestartForUpdate(at: now), idleInstaller.install() else { return }
+        automaticRestartRequested = true
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard automaticRestartRequested else { return .terminateNow }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard idleInstallEnabled, locallyIdle(at: now) else {
+            automaticRestartRequested = false
+            return .terminateCancel
+        }
+        if idlePeerCount == 0 {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "idleUpdateRelaunchTime")
+            return .terminateNow
+        }
+        guard let peer = featurePeer, peer.inputReady, peer.features.contains(SharingFeature.idleUpdate) else {
+            automaticRestartRequested = false
+            return .terminateCancel
+        }
+        // Input may resume while Sparkle is preparing the quit event.
+        let query = idleGate.request(peer: peer.connection, now: now)
+        quitQuery = query.id
+        transport?.sendFeature(FeaturePacket(idleUpdate: query), to: peer.device)
+        DispatchQueue.main.asyncAfter(deadline: .now() + IdleUpdateGate.replyLifetime) { [weak self] in
+            if self?.quitQuery == query.id { self?.finishQuitCheck(false) }
+        }
+        return .terminateLater
+    }
+    private func finishQuitCheck(_ approved: Bool) {
+        quitQuery = nil
+        if approved { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "idleUpdateRelaunchTime") }
+        else { automaticRestartRequested = false }
+        NSApp.reply(toApplicationShouldTerminate: approved)
+    }
+
     @objc private func checkUpdates() { openUpdater() }
     private func openUpdater() {
         guard !preview, !terminating else { return }
         guard !files.busy else { alert(ui("Finish or cancel the file transfer before updating.")); return }
+        if idleInstaller.running {
+            if idleInstaller.ready {
+                automaticRestartRequested = false
+                _ = idleInstaller.install()
+            } else {
+                updateLabel.stringValue = ui("Preparing the update in the background…")
+            }
+            return
+        }
         updateButton.isEnabled = false; updateDownloadButton.isEnabled = false
         updateLabel.stringValue = ui("Opening the update window…")
         UpdateInstaller.open { [weak self] error in
@@ -1614,6 +1752,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 if let release, let latest = release.version {
                     if AppVersion.current < latest {
                         self.updateDownload = release.downloadURL
+                        if self.idleInstallEnabled { self.idleInstaller.start() }
                         self.updateLabel.stringValue = ui("%1$@ is available. Update both Macs.", "\(latest.label)")
                     } else if latest < AppVersion.current { self.updateLabel.stringValue = ui("This build is newer than the public release.") }
                     else { self.updateLabel.stringValue = ui("You have the latest public release.") }

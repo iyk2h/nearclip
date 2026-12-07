@@ -60,3 +60,45 @@ final class UpdateChecker: NSObject, URLSessionTaskDelegate {
         completionHandler(nil) // A moved repository must be reviewed in an app update.
     }
 }
+
+// Only a fresh answer from the current authenticated connection can authorize
+// an automatic restart. The peer never chooses the update or starts an install.
+struct IdleUpdateQuery: Codable {
+    let id: UUID
+    var idle: Bool? = nil
+}
+
+struct IdleUpdateGate {
+    static let quietPeriod: TimeInterval = 300
+    static let replyLifetime: TimeInterval = 3
+    private var topologyChanged: TimeInterval
+    private var pending: (id: UUID, peer: UUID, time: TimeInterval)?
+    private var approval: (peer: UUID, time: TimeInterval)?
+
+    init(now: TimeInterval) { topologyChanged = now }
+
+    func locallyReady(now: TimeInterval, idleSeconds: TimeInterval, busy: Bool) -> Bool {
+        !busy && idleSeconds.isFinite && idleSeconds >= Self.quietPeriod && now - topologyChanged >= Self.quietPeriod
+    }
+
+    mutating func request(peer: UUID, now: TimeInterval) -> IdleUpdateQuery {
+        let query = IdleUpdateQuery(id: UUID())
+        pending = (query.id, peer, now)
+        approval = nil
+        return query
+    }
+
+    mutating func receive(_ reply: IdleUpdateQuery, peer: UUID, now: TimeInterval) -> Bool {
+        guard let pending, pending.peer == peer, reply.id == pending.id, let idle = reply.idle else { return false }
+        self.pending = nil
+        guard idle, (0...Self.replyLifetime).contains(now - pending.time) else { return false }
+        approval = (peer, pending.time)
+        return true
+    }
+
+    func peerAllowsRestart(_ peer: UUID?, count: Int, now: TimeInterval) -> Bool {
+        if count == 0 { return peer == nil }
+        guard count == 1, let approval, approval.peer == peer else { return false }
+        return (0...Self.replyLifetime).contains(now - approval.time)
+    }
+}
