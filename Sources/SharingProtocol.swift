@@ -21,13 +21,14 @@ enum SharingFeature {
     static let keyboard = "keyboard-v1"
     static let securePointerEntry = "secure-pointer-entry-v1"
     static let keyboardResume = "keyboard-resume-v1"
+    static let browserKeyboard = "browser-keyboard-v1"
     static let secureDockSwipe = "secure-dock-swipe-v1"
     static let gestures = "dock-swipe-v1"
     static let inputChannel = "input-channel-v1"
     static let inputRecovery = "input-recovery-v1"
     static let inputMetrics = "input-metrics-v1"
     static let inputDiagnostics = "input-diagnostics-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag]
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard]
     static let maxPacket = 128 * 1024
 }
 
@@ -171,6 +172,7 @@ struct MousePacket: Codable {
     var scrollPhase: Int? = nil
     var momentumPhase: Int? = nil
     var secureInputActive: Bool? = nil
+    var acceptsBrowserKeyboard: Bool? = nil
     // Each Mac chooses a fresh keyboard token after a protected interval.
     var keyboardOffer: UUID? = nil
     var keyboardEcho: UUID? = nil
@@ -190,6 +192,7 @@ struct MousePacket: Codable {
         if let motionSentAt {
             guard kind == .input, action == .move, motionSentAt.isFinite, motionSentAt >= 0 else { throw ClipError.invalid(ui("Invalid movement timestamp.")) }
         }
+        if acceptsBrowserKeyboard != nil && (kind != .availability || secureInputActive != true || acceptsBrowserKeyboard != true) { throw ClipError.invalid(ui("Invalid Secure Input state.")) }
         if secureInputActive != nil && kind != .availability { throw ClipError.invalid(ui("Invalid Secure Input state.")) }
         if scrollPhase != nil || momentumPhase != nil {
             guard kind == .input, action == .scroll,

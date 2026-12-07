@@ -38,6 +38,13 @@ final class MouseSharing {
     private(set) var secureInputBlocked = false
     private(set) var remoteSecureInputBlocked = false
     private(set) var keyboardPausedForSecureInput = false
+    private var supportsBrowserKeyboard = false
+    private var localBrowserField = false
+    private var remoteBrowserField = false
+    var browserKeyboardActive: Bool {
+        keyboardActive && ((mode == .receiving && localBrowserField && !remoteSecureInputBlocked) ||
+            (mode == .controlling && remoteBrowserField && !secureInputBlocked))
+    }
     private var supportsSecureDockSwipe = false
     var protectedInputLabel: String { supportsSecureDockSwipe ? ui("Keyboard paused") : ui("Mouse only") }
     private var supportsSecurePointerEntry = false
@@ -49,6 +56,7 @@ final class MouseSharing {
         if keyboardPausedForSecureInput && supportsSecureDockSwipe { return ui("Pointer and trackpad swipes stay active. Type the password on the Mac that shows the field. Keyboard sharing resumes automatically.") }
         if keyboardPausedForSecureInput && supportsKeyboardResume { return ui("Mouse only during Secure Input. Type on the Mac with the password field. Keyboard sharing resumes automatically when Secure Input ends on both Macs.") }
         if keyboardPausedForSecureInput { return ui("Mouse only. Enter passwords on the Mac with the password field. Return to your screen and cross again to share the keyboard.") }
+        if browserKeyboardActive { return nil }
         if protectedPointerAvailable { return secureInputBlocked ? ui("Secure Input on this Mac. Move the pointer across the edge as usual. Type passwords on this Mac.") : ui("Secure Input on the other Mac. Move the pointer across the edge as usual. Type passwords on that Mac.") }
         if secureInputBlocked { return ui("Secure Input on this Mac paused input sharing. Finish entering your password or leave the protected app, then move to the edge again.") }
         if remoteSecureInputBlocked { return ui("Secure Input on the other Mac paused input sharing. Finish entering your password there, then move to the edge again.") }
@@ -153,6 +161,33 @@ final class MouseSharing {
     var onRelease: ((Set<Int>) -> Void)?
     var onKeyboardInput: ((KeyboardPacket) -> Void)?
     var onKeysReleased: ((Set<Int>) -> Void)?
+    var browserPasswordFocused: () -> Bool = MouseSharing.focusedBrowserPassword
+    // Inspect only accessibility roles. Never read a field value, URL, or window title.
+    private static func focusedBrowserPassword() -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              ["com.apple.Safari", "com.google.Chrome"].contains(app.bundleIdentifier) else { return false }
+        func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+            return value
+        }
+        func element(_ value: CFTypeRef?) -> AXUIElement? {
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        let browser = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(browser, 0.05)
+        let desktop = AXUIElementCreateSystemWide()
+        guard var field = element(attribute(browser, kAXFocusedUIElementAttribute)),
+              let focused = element(attribute(desktop, kAXFocusedUIElementAttribute)), CFEqual(field, focused),
+              attribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole else { return false }
+        for _ in 0..<32 {
+            guard let parent = element(attribute(field, kAXParentAttribute)) else { break }
+            if attribute(parent, kAXRoleAttribute) as? String == "AXWebArea" { return true }
+            field = parent
+        }
+        return false
+    }
     var secureInputEnabled: () -> Bool = { false }
     var incomingFileDragID: UUID? {
         guard draggedFileName != nil, let token, isReceivingDrop(token) else { return nil }
@@ -165,10 +200,12 @@ final class MouseSharing {
         self.local = local; self.native = native
         if native { secureInputEnabled = { IsSecureEventInputEnabled() } }
     }
-    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false, supportsSecurePointerEntry: Bool = false, supportsSecureDockSwipe: Bool = false) {
+    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false, supportsSecurePointerEntry: Bool = false, supportsSecureDockSwipe: Bool = false, supportsBrowserKeyboard: Bool = false) {
         if self.peer != peer && enabled { try? applyEnabled(false) }
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
+        localBrowserField = false; remoteBrowserField = false
+        self.supportsBrowserKeyboard = supportsKeyboard && supportsKeyboardResume && supportsBrowserKeyboard
         motionCadence = MotionCadence()
         self.supportsFileDrag = supportsFileDrag
         self.supportsReturnFile = supportsFileDrag && supportsReturnFile
@@ -288,7 +325,7 @@ final class MouseSharing {
         if let inputActivity { ProcessInfo.processInfo.endActivity(inputActivity) }
     }
     private func advertise() {
-        emit(MousePacket(kind: .availability, enabled: enabled, keyboardEnabled: enabled && keyboardSupported, secureInputActive: secureInputBlocked))
+        emit(MousePacket(kind: .availability, enabled: enabled, keyboardEnabled: enabled && keyboardSupported, secureInputActive: secureInputBlocked, acceptsBrowserKeyboard: localBrowserField ? true : nil))
     }
     private func protectActiveInput() {
         localKeyboardOffer = nil
@@ -311,7 +348,8 @@ final class MouseSharing {
     private func resumeKeyboard(with packet: MousePacket? = nil) {
         guard supportsKeyboardResume, keyboardPausedForSecureInput, enabled, remoteEnabled, remoteKeyboardEnabled,
               mode == .controlling || mode == .receiving, let token,
-              !secureInputBlocked, !remoteSecureInputBlocked else { return }
+              (!secureInputBlocked || (mode == .receiving && localBrowserField)),
+              (!remoteSecureInputBlocked || (mode == .controlling && remoteBrowserField)) else { return }
         let firstOffer = localKeyboardOffer == nil
         let offer = localKeyboardOffer ?? UUID()
         localKeyboardOffer = offer
@@ -326,12 +364,16 @@ final class MouseSharing {
         }
     }
     @discardableResult
-    private func observeSecureInput() -> Bool {
+    private func observeSecureInput(checkBrowserFocus: Bool = false) -> Bool {
         let blocked = enabled && secureInputEnabled()
-        guard blocked != secureInputBlocked else { return blocked }
+        let canReceive = blocked && supportsBrowserKeyboard && mode == .receiving && draggedFileName == nil && !returningFile
+        let browserField = canReceive && (checkBrowserFocus || !secureInputBlocked ? browserPasswordFocused() : localBrowserField)
+        guard blocked != secureInputBlocked || browserField != localBrowserField else { return blocked }
+        let leftBrowserField = localBrowserField && !browserField
+        localBrowserField = browserField
         if blocked { releasedReturn = nil }
         secureInputBlocked = blocked
-        if blocked { protectActiveInput() }
+        if (blocked && !browserField) || leftBrowserField { protectActiveInput() }
         edgeSince = nil
         onEdgeProgress?(nil, side, 0)
         if !blocked {
@@ -357,8 +399,14 @@ final class MouseSharing {
                 logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public)")
             }
             remoteEnabled = packet.enabled == true
-            remoteSecureInputBlocked = packet.secureInputActive == true
-            if remoteSecureInputBlocked { protectActiveInput() }
+            let blocked = packet.secureInputActive == true
+            let browserField = supportsBrowserKeyboard && blocked && packet.acceptsBrowserKeyboard == true
+            let acceptsKeys = browserField && mode == .controlling
+            let rotateKeys = (blocked && !acceptsKeys && (!remoteSecureInputBlocked || remoteBrowserField != browserField)) ||
+                (remoteBrowserField && !browserField)
+            remoteSecureInputBlocked = blocked
+            remoteBrowserField = browserField
+            if rotateKeys { protectActiveInput() }
             let wasKeyboardEnabled = remoteKeyboardEnabled
             remoteKeyboardEnabled = keyboardSupported && packet.keyboardEnabled == true
             if wasKeyboardEnabled && !remoteKeyboardEnabled { endSession(reason: .disabled, byPeer: true) }
@@ -642,10 +690,13 @@ final class MouseSharing {
             return false // A modifier release without a local press does not take over a Finder drag.
         }
         if draggedFileName != nil { endSession(reason: .localKeyboard); return false }
-        if observeSecureInput() || keyboardPausedForSecureInput { return false }
+        if observeSecureInput() { return false }
+        // While the pointer belongs to the peer, a password intended for that
+        // peer must not fall through into the foreground app on this Mac.
+        if keyboardPausedForSecureInput { return mode == .controlling }
         if localKeyboardOffer != nil {
             // A release or repeat from the protected interval belongs to the local Mac.
-            if (action == .up || isRepeat) && !localHeldKeys.contains(keyCode) { return false }
+            if (action == .up || isRepeat) && !localHeldKeys.contains(keyCode) { return isRepeat && mode == .controlling }
             if action == .modifiers, let mask = KeyboardPacket.modifierMasks[keyCode],
                flags & mask == 0 && !localHeldKeys.contains(keyCode) && keyCode != 57 { return false }
         }
@@ -664,7 +715,7 @@ final class MouseSharing {
         guard keyboardActive else { endSession(reason: .localKeyboard); return false }
         flushMove(force: true)
         guard let token, let peer, mode == .controlling, let sendKeyboard else { endSession(reason: .sendFailed); return true }
-        guard keyboardActive else { return false } // Flushing movement can observe a new protection interval.
+        guard keyboardActive else { return mode == .controlling && !secureInputBlocked } // Protection can change while movement flushes.
         var keyFlags = flags & KeyboardPacket.allowedFlags
         if peerKeyboardOffer != nil {
             let heldModifiers = localHeldKeys.reduce(UInt64(0)) { $0 | (KeyboardPacket.modifierMasks[$1] ?? 0) }
@@ -679,9 +730,11 @@ final class MouseSharing {
         return true
     }
     func receiveKeyboard(_ packet: KeyboardPacket, from sender: String, now: Date = Date()) {
-        guard draggedFileName == nil, sender == peer, keyboardActive, mode == .receiving, packet.token == (localKeyboardOffer ?? token),
+        guard draggedFileName == nil, sender == peer, mode == .receiving,
               (try? packet.validate()) != nil else { return }
-        if observeSecureInput() || keyboardPausedForSecureInput { return }
+        observeSecureInput(checkBrowserFocus: true)
+        guard keyboardActive, !remoteSecureInputBlocked, !secureInputBlocked || localBrowserField,
+              packet.token == (localKeyboardOffer ?? token) else { return }
         lastHeard = now
         switch packet.action {
         case .down:
@@ -709,7 +762,7 @@ final class MouseSharing {
             lastPermissionCheck = now
             if enabled && !Self.permissionsGranted { emergencyStop(); return }
         }
-        observeSecureInput()
+        observeSecureInput(checkBrowserFocus: true)
         guard active else { return }
         if let dropDeadline, now > dropDeadline { endSession(reason: .timeout); return }
         // Heartbeats prove liveness, not progress of an interactive Dock swipe.
@@ -836,6 +889,10 @@ final class MouseSharing {
             CGWarpMouseCursorPosition(ScreenGeometry.clamp(point, to: originRect, inset: 24))
         }
         if notify, let oldToken { emit(MousePacket(kind: .leave, token: oldToken, fraction: fraction, endReason: reason.rawValue)) }
+        if localBrowserField {
+            localBrowserField = false
+            if notify { advertise() }
+        }
         if old != .local { onChange?() }
     }
     private func emit(_ packet: MousePacket, completion: ((Bool) -> Void)? = nil) {
