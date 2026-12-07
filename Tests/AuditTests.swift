@@ -10,7 +10,8 @@ final class InputFixture {
     var gestures: [DockSwipePacket] = []
     var keys: [KeyboardPacket] = []
     var now = Date().addingTimeInterval(3)
-    init(keyboardResume: Bool = false, securePointerEntry: Bool = false, secureDockSwipe: Bool = false, browserKeyboard: Bool = false) throws {
+    init(keyboardResume: Bool = false, securePointerEntry: Bool = false, secureDockSwipe: Bool = false, browserKeyboard: Bool = false, desktopShortcuts: [ScreenSide] = []) throws {
+        b.desktopShortcuts = { desktopShortcuts }
         a.displays = { [CGRect(x: 0, y: 0, width: 1000, height: 600)] }; b.displays = a.displays
         a.send = { [weak self] _, p, reply in self?.queue.append((true, FeaturePacket(mouse: p))); reply(true) }
         b.send = { [weak self] _, p, reply in self?.queue.append((false, FeaturePacket(mouse: p))); reply(true) }
@@ -272,7 +273,104 @@ func arrowShortcutTests() throws {
     }
 }
 
+func desktopShortcutTransitionTests() throws {
+    guard DockSwipeAdapter.available else { return }
+    func binding(_ key: Int, _ flags: Int) -> [String: Any] {
+        ["enabled": true, "value": ["type": "standard", "parameters": [65535, key, flags]]]
+    }
+    let ctrl = CGEventFlags.maskControl
+    let flags = ctrl.union([.maskNumericPad, .maskSecondaryFn]).rawValue
+    try Check.that(MouseSharing.defaultDesktopShortcuts(in: [:]) == [.left, .right],
+                   "a fresh Mac uses the default Mission Control shortcuts")
+    try Check.that(MouseSharing.defaultDesktopShortcuts(in: ["79": ["enabled": true], "81": binding(124, Int(flags))]) == [.left, .right],
+                   "implicit defaults and explicit Control-arrow bindings are eligible")
+    try Check.that(MouseSharing.defaultDesktopShortcuts(in: ["79": ["enabled": false], "81": binding(124, Int(CGEventFlags.maskCommand.rawValue))]).isEmpty &&
+                   MouseSharing.defaultDesktopShortcuts(in: ["79": binding(124, Int(flags)), "81": ["enabled": true, "value": "invalid"]]).isEmpty,
+                   "disabled, remapped, and malformed Mission Control shortcuts retain their ordinary behavior")
+    for os in [15, 27] {
+        for side in [ScreenSide.left, .right] {
+            let step = DockSwipeAdapter.desktopStep(side, token: UUID(), osMajor: os)
+            try Check.that(step.map(\.phase) == [1, 2, 4] && step.allSatisfy {
+                (try? $0.validate()) != nil && (side == .right) == ($0.progress > 0)
+            } && (side == .right) == (step[2].velocityX > 0), "one legal Dock step in the requested direction")
+            for phase in step {
+                let events = DockSwipeAdapter.events(phase, at: .zero, marker: MouseSharing.marker, osMajor: os)
+                try Check.that(events.count == 2 && events[0].getIntegerValueField(.eventSourceUserData) == MouseSharing.marker,
+                               "each native desktop phase has its companion and echo marker")
+            }
+        }
+    }
+    try Check.that((try? MousePacket(kind: .switchDesktop, side: .left).validate()) == nil &&
+                   (try? MousePacket(kind: .switchDesktop, token: UUID()).validate()) == nil,
+                   "desktop command requires both a direction and a session")
+    try Check.that((try? MousePacket(kind: .availability, enabled: false, desktopShortcuts: [.left]).validate()) == nil &&
+                   (try? MousePacket(kind: .availability, enabled: true, keyboardEnabled: true, desktopShortcuts: [.left, .left]).validate()) == nil,
+                   "only enabled input can advertise distinct desktop directions")
+    let f = try InputFixture(keyboardResume: true, securePointerEntry: true, secureDockSwipe: true, browserKeyboard: true,
+                             desktopShortcuts: [.left, .right])
+    try f.enter()
+    let session = try f.token()
+    f.b.browserPasswordFocused = { true }
+    f.b.secureInputEnabled = { true }
+    f.b.tick(now: f.now); try f.pump()
+    try Check.that(f.b.browserKeyboardActive, "receiver starts in a web password field")
+
+    // Queue the first press before the source even learns that focus has left the field.
+    f.b.browserPasswordFocused = { false }
+    f.b.tick(now: f.now)
+    try Check.that(f.b.keyboardPausedForSecureInput && !f.a.keyboardPausedForSecureInput, "receiver observes focus loss first")
+    _ = f.a.localKey(action: .down, keyCode: 123, flags: flags)
+    try f.pump()
+    try Check.that(f.gestures.map(\.phase) == [1, 2, 4] && (f.gestures.last?.progress ?? 0) < 0 &&
+                   f.keys.isEmpty && f.b.keyboardPausedForSecureInput, "first left shortcut completes while protection is still active")
+    _ = f.a.localKey(action: .down, keyCode: 123, flags: flags, isRepeat: true)
+    _ = f.a.localKey(action: .up, keyCode: 123)
+    _ = f.a.localKey(action: .down, keyCode: 124, flags: flags)
+    _ = f.a.localKey(action: .down, keyCode: 0)
+    try f.pump()
+    try Check.that(f.gestures.count == 6 && f.gestures.last!.progress > 0 && f.keys.isEmpty && f.a.keyboardPausedForSecureInput,
+                   "a new right press switches immediately during pause, repeat and text do not")
+    f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
+    _ = f.a.localKey(action: .down, keyCode: 124, flags: flags, isRepeat: true)
+    _ = f.a.localKey(action: .up, keyCode: 124)
+    try f.pump()
+    try Check.that(f.gestures.count == 6 && f.keys.isEmpty && f.a.keyboardActive,
+                   "resume cannot replay a desktop switch or send an unmatched key-up")
+    _ = f.a.localKey(action: .down, keyCode: 124, flags: flags)
+    _ = f.a.localKey(action: .up, keyCode: 124)
+    try f.pump()
+    try Check.that(f.gestures.count == 9, "a second physical press of the same direction switches once more")
+
+    f.b.desktopShortcuts = { [.left] }
+    f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .right), from: "A")
+    f.b.receive(MousePacket(kind: .switchDesktop, token: UUID(), side: .left), from: "A")
+    f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "X")
+    f.a.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "B")
+    try Check.that(f.gestures.count == 9, "changed binding, stale session, wrong sender and wrong role cannot switch")
+    f.a.secureInputEnabled = { true }; f.a.tick(now: f.now); try f.pump()
+    try Check.that(!f.a.localKey(action: .down, keyCode: 123, flags: flags), "source protection keeps its keys local")
+    f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "A")
+    try Check.that(f.gestures.count == 9, "receiver respects the source Mac's protection")
+    f.a.secureInputEnabled = { false }; f.a.tick(now: f.now); try f.pump()
+    _ = f.a.localKey(action: .down, keyCode: 123, flags: flags | CGEventFlags.maskShift.rawValue)
+    _ = f.a.localKey(action: .up, keyCode: 123)
+    try f.pump()
+    try Check.that(f.gestures.count == 9 && f.keys.count == 2, "other shortcut combinations keep the keyboard path")
+    f.a.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "B")
+    _ = f.a.localKey(action: .down, keyCode: 123, flags: flags)
+    _ = f.a.localKey(action: .up, keyCode: 123)
+    try f.pump()
+    try Check.that(f.gestures.count == 9 && f.keys.count == 4, "a build 60 receiver gets ordinary arrow packets")
+    f.b.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "A")
+    f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "A")
+    try Check.that(f.gestures.count == 9, "a sender without desktop shortcut support cannot request a step")
+    f.b.endSession()
+    f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "A")
+    try Check.that(f.gestures.count == 9, "ending a session invalidates desktop commands")
+}
+
 func inputBoundaryTests() throws {
+    try desktopShortcutTransitionTests()
     try arrowShortcutTests()
     try browserKeyboardTests()
     try secureDockSwipeTests()

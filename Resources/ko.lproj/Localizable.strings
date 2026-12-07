@@ -398,3 +398,4 @@
 "Keyboard paused" = "키보드 일시 정지";
 "Pointer and trackpad swipes stay active. Type the password on the Mac that shows the field. Keyboard sharing resumes automatically." = "포인터와 트랙패드 스와이프는 계속 쓸 수 있어요. 비밀번호는 입력란이 있는 Mac에서 입력하세요. 보안 입력이 끝나면 키보드 공유가 자동으로 이어져요.";
 "Mouse only" = "마우스만 공유";
+"Desktop shortcuts, the pointer, and trackpad swipes stay available. Keyboard sharing resumes automatically." = "데스크톱 이동 단축키와 포인터, 트랙패드 스와이프는 계속 쓸 수 있어요. 키보드 공유는 자동으로 다시 시작돼요.";

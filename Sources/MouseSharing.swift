@@ -46,13 +46,44 @@ final class MouseSharing {
             (mode == .controlling && remoteBrowserField && !secureInputBlocked))
     }
     private var supportsSecureDockSwipe = false
+    private var remoteDesktopShortcuts: [ScreenSide]?
+    private var advertisedDesktopShortcuts: [ScreenSide] = []
+    private var consumedDesktopArrows: Set<Int> = []
+    var desktopShortcuts: () -> [ScreenSide] = { [] }
+
+    // Mission Control stores the left/right bindings under symbolic hotkeys 79 and 81.
+    // Missing overrides and enabled entries without a value both use the system defaults.
+    static func defaultDesktopShortcuts(in settings: [String: Any]) -> [ScreenSide] {
+        let bindings: [(String, Int, ScreenSide)] = [("79", kVK_LeftArrow, .left), ("81", kVK_RightArrow, .right)]
+        return bindings.compactMap { id, code, side in
+            guard let override = settings[id] else { return side }
+            guard let entry = override as? [String: Any], entry["enabled"] as? Bool == true else { return nil }
+            guard let value = entry["value"] else { return side }
+            guard let binding = value as? [String: Any], binding["type"] as? String == "standard",
+                  let params = binding["parameters"] as? [Int], params.count == 3, params[1] == code else { return nil }
+            let arrowAttributes = Int(CGEventFlags.maskSecondaryFn.union(.maskNumericPad).rawValue)
+            return params[2] & ~arrowAttributes == Int(CGEventFlags.maskControl.rawValue) ? side : nil
+        }
+    }
+    private var enabledDesktopShortcuts: [ScreenSide] {
+        enabled && supportsSecureDockSwipe ? desktopShortcuts() : []
+    }
     var protectedInputLabel: String { supportsSecureDockSwipe ? ui("Keyboard paused") : ui("Mouse only") }
+    private var offersDesktopNavigation: Bool {
+        guard let remoteDesktopShortcuts, mode == .controlling || mode == .receiving else { return false }
+        let receiverBindings = mode == .receiving ? advertisedDesktopShortcuts : remoteDesktopShortcuts
+        let sourceProtected = mode == .receiving ? remoteSecureInputBlocked : secureInputBlocked
+        return !sourceProtected && !receiverBindings.isEmpty
+    }
     private var supportsSecurePointerEntry = false
     var protectedPointerAvailable: Bool { supportsSecurePointerEntry && (secureInputBlocked || remoteSecureInputBlocked) }
     private var supportsKeyboardResume = false
     private var localKeyboardOffer: UUID?
     private var peerKeyboardOffer: UUID?
     var inputPauseMessage: String? {
+        if keyboardPausedForSecureInput && offersDesktopNavigation {
+            return ui("Desktop shortcuts, the pointer, and trackpad swipes stay available. Keyboard sharing resumes automatically.")
+        }
         if keyboardPausedForSecureInput && supportsSecureDockSwipe { return ui("Pointer and trackpad swipes stay active. Type the password on the Mac that shows the field. Keyboard sharing resumes automatically.") }
         if keyboardPausedForSecureInput && supportsKeyboardResume { return ui("Mouse only during Secure Input. Type on the Mac with the password field. Keyboard sharing resumes automatically when Secure Input ends on both Macs.") }
         if keyboardPausedForSecureInput { return ui("Mouse only. Enter passwords on the Mac with the password field. Return to your screen and cross again to share the keyboard.") }
@@ -199,13 +230,20 @@ final class MouseSharing {
     var active: Bool { mode != .local }
     init(local: String, native: Bool = true) {
         self.local = local; self.native = native
-        if native { secureInputEnabled = { IsSecureEventInputEnabled() } }
+        if native {
+            secureInputEnabled = { IsSecureEventInputEnabled() }
+            desktopShortcuts = {
+                let bindings = CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, "com.apple.symbolichotkeys" as CFString)
+                return Self.defaultDesktopShortcuts(in: bindings as? [String: Any] ?? [:])
+            }
+        }
     }
     func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false, supportsSecurePointerEntry: Bool = false, supportsSecureDockSwipe: Bool = false, supportsBrowserKeyboard: Bool = false) {
         if self.peer != peer && enabled { try? applyEnabled(false) }
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
         localBrowserField = false; remoteBrowserField = false
+        remoteDesktopShortcuts = nil; advertisedDesktopShortcuts = []
         self.supportsBrowserKeyboard = supportsKeyboard && supportsKeyboardResume && supportsBrowserKeyboard
         motionCadence = MotionCadence()
         self.supportsFileDrag = supportsFileDrag
@@ -326,7 +364,10 @@ final class MouseSharing {
         if let inputActivity { ProcessInfo.processInfo.endActivity(inputActivity) }
     }
     private func advertise() {
-        emit(MousePacket(kind: .availability, enabled: enabled, keyboardEnabled: enabled && keyboardSupported, secureInputActive: secureInputBlocked, acceptsBrowserKeyboard: localBrowserField ? true : nil))
+        advertisedDesktopShortcuts = enabledDesktopShortcuts
+        emit(MousePacket(kind: .availability, enabled: enabled, keyboardEnabled: enabled && keyboardSupported,
+                         secureInputActive: secureInputBlocked, acceptsBrowserKeyboard: localBrowserField ? true : nil,
+                         desktopShortcuts: enabled && supportsSecureDockSwipe ? advertisedDesktopShortcuts : nil))
     }
     private func protectActiveInput() {
         localKeyboardOffer = nil
@@ -372,7 +413,7 @@ final class MouseSharing {
         guard blocked != secureInputBlocked || browserField != localBrowserField else { return blocked }
         let leftBrowserField = localBrowserField && !browserField
         localBrowserField = browserField
-        if blocked { releasedReturn = nil }
+        if blocked { releasedReturn = nil; consumedDesktopArrows.removeAll() }
         secureInputBlocked = blocked
         if (blocked && !browserField) || leftBrowserField { protectActiveInput() }
         edgeSince = nil
@@ -400,6 +441,7 @@ final class MouseSharing {
                 logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public)")
             }
             remoteEnabled = packet.enabled == true
+            remoteDesktopShortcuts = packet.desktopShortcuts
             let blocked = packet.secureInputActive == true
             let browserField = supportsBrowserKeyboard && blocked && packet.acceptsBrowserKeyboard == true
             let acceptsKeys = browserField && mode == .controlling
@@ -441,6 +483,18 @@ final class MouseSharing {
         guard let token, token == packet.token, enabled else { return }
         observeSecureInput()
         guard self.token == token else { return }
+        if packet.kind == .switchDesktop {
+            guard mode == .receiving, remoteEnabled, remoteKeyboardEnabled, !remoteSecureInputBlocked,
+                  !returningFile, draggedFileName == nil, pressed.isEmpty, receivedGesture == nil,
+                  remoteDesktopShortcuts != nil, let side = packet.side, advertisedDesktopShortcuts.contains(side), enabledDesktopShortcuts.contains(side) else { return }
+            lastHeard = now
+            if native { logger.notice("desktop_switch requested keyboard_paused=\(self.keyboardPausedForSecureInput, privacy: .public)") }
+            for phase in DockSwipeAdapter.desktopStep(side, token: token) {
+                onGesture?(phase)
+                if native { postGesture(phase) }
+            }
+            return
+        }
         if packet.kind == .keyboardReady { resumeKeyboard(with: packet); return }
         if keyboardPausedForSecureInput && ![.accepted, .input, .heartbeat, .leave, .deny].contains(packet.kind) { return }
         lastHeard = now
@@ -679,6 +733,22 @@ final class MouseSharing {
             logger.notice("gesture_post phase=\(packet.phase, privacy: .public) axis=\(packet.axis, privacy: .public) events=\(events.count, privacy: .public) keyboard_paused=\(self.keyboardPausedForSecureInput, privacy: .public)")
         }
     }
+    private func handleDesktopShortcut(action: KeyboardPacket.Action, code: Int, flags: UInt64, isRepeat: Bool) -> Bool {
+        guard mode == .controlling, code == kVK_LeftArrow || code == kVK_RightArrow else { return false }
+        if action == .up { return consumedDesktopArrows.remove(code) != nil }
+        guard action == .down else { return false }
+        if isRepeat || consumedDesktopArrows.contains(code) { return consumedDesktopArrows.contains(code) }
+        let modifiers: CGEventFlags = [.maskControl, .maskShift, .maskCommand, .maskAlternate]
+        let side: ScreenSide = code == kVK_LeftArrow ? .left : .right
+        guard CGEventFlags(rawValue: flags).intersection(modifiers) == .maskControl,
+              supportsSecureDockSwipe, remoteEnabled, remoteKeyboardEnabled, remoteDesktopShortcuts?.contains(side) == true,
+              !returningFile, controllerButtons.isEmpty, sentGesture == nil, let token,
+              !localHeldKeys.contains(kVK_Function), !native || !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Function)) else { return false }
+        consumedDesktopArrows.insert(code)
+        emit(MousePacket(kind: .switchDesktop, token: token, side: side))
+        return true
+    }
+
     func emergencyStop() { try? setEnabled(false) }
     // Called only by the enabled input tap. Key codes follow the receiving Mac's
     // input source; text and keyboard history are never collected.
@@ -706,6 +776,7 @@ final class MouseSharing {
         }
         if draggedFileName != nil { endSession(reason: .localKeyboard); return false }
         if observeSecureInput() { return false }
+        if handleDesktopShortcut(action: action, code: keyCode, flags: flags, isRepeat: isRepeat) { return true }
         // While the pointer belongs to the peer, a password intended for that
         // peer must not fall through into the foreground app on this Mac.
         if keyboardPausedForSecureInput { return mode == .controlling }
@@ -779,6 +850,7 @@ final class MouseSharing {
         if native, now.timeIntervalSince(lastPermissionCheck) > 1 {
             lastPermissionCheck = now
             if enabled && !Self.permissionsGranted { emergencyStop(); return }
+            if peer != nil && enabledDesktopShortcuts != advertisedDesktopShortcuts { advertise() }
         }
         observeSecureInput(checkBrowserFocus: true)
         guard active else { return }
@@ -870,6 +942,7 @@ final class MouseSharing {
     }
     func endSession(notify: Bool = true, fraction: Double? = nil, reason: MouseEndReason = .stopped, byPeer: Bool = false) {
         let old = mode, oldToken = token
+        consumedDesktopArrows.removeAll()
         keyboardPausedForSecureInput = false
         localKeyboardOffer = nil; peerKeyboardOffer = nil
         let cursorReturned = returningFile && old == .controlling
