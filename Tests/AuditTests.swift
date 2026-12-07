@@ -315,11 +315,33 @@ func desktopShortcutTransitionTests() throws {
     f.b.tick(now: f.now); try f.pump()
     try Check.that(f.b.browserKeyboardActive, "receiver starts in a web password field")
 
+    for code in [123, 124] {
+        _ = f.a.localKey(action: .down, keyCode: code, flags: flags)
+        _ = f.a.localKey(action: .down, keyCode: code, flags: flags, isRepeat: true)
+        _ = f.a.localKey(action: .up, keyCode: code, flags: flags)
+        try f.pump()
+        try Check.that(f.keys.map(\.action) == [.down, .down, .up] && f.keys.allSatisfy { $0.flags == flags } &&
+                       f.keys[0].allowsDesktopFallback == true && f.keys[1].isRepeat && f.keys[1].allowsDesktopFallback == nil &&
+                       f.keys[2].allowsDesktopFallback == nil && f.gestures.isEmpty,
+                       "active keyboard preserves native Control-arrow press, repeat, release and flags in the browser")
+        f.keys.removeAll()
+    }
+
     // Queue the first press before the source even learns that focus has left the field.
+    _ = f.a.localKey(action: .down, keyCode: 123, flags: flags)
+    guard let inFlight = f.queue.last?.1.keyboard else { throw ClipError.invalid("Expected an in-flight native shortcut") }
     f.b.browserPasswordFocused = { false }
     f.b.tick(now: f.now)
     try Check.that(f.b.keyboardPausedForSecureInput && !f.a.keyboardPausedForSecureInput, "receiver observes focus loss first")
-    _ = f.a.localKey(action: .down, keyCode: 123, flags: flags)
+    for invalid in [
+        KeyboardPacket(token: UUID(), action: .down, keyCode: 123, flags: flags, allowsDesktopFallback: true),
+        KeyboardPacket(token: inFlight.token, action: .down, keyCode: 124, flags: flags),
+        KeyboardPacket(token: inFlight.token, action: .down, keyCode: 0, flags: flags, allowsDesktopFallback: true),
+        KeyboardPacket(token: inFlight.token, action: .down, keyCode: 123, flags: flags | CGEventFlags.maskCommand.rawValue, allowsDesktopFallback: true),
+        KeyboardPacket(token: inFlight.token, action: .down, keyCode: 123, flags: flags, isRepeat: true, allowsDesktopFallback: true)
+    ] { f.b.receiveKeyboard(invalid, from: "A") }
+    f.b.receiveKeyboard(inFlight, from: "X")
+    try Check.that(f.gestures.isEmpty && f.keys.isEmpty, "fallback accepts only an eligible press from the authorized peer and keyboard epoch")
     try f.pump()
     try Check.that(f.gestures.map(\.phase) == [1, 2, 4] && (f.gestures.last?.progress ?? 0) < 0 &&
                    f.keys.isEmpty && f.b.keyboardPausedForSecureInput, "first left shortcut completes while protection is still active")
@@ -339,34 +361,42 @@ func desktopShortcutTransitionTests() throws {
     _ = f.a.localKey(action: .down, keyCode: 124, flags: flags)
     _ = f.a.localKey(action: .up, keyCode: 124)
     try f.pump()
-    try Check.that(f.gestures.count == 9, "a second physical press of the same direction switches once more")
+    try Check.that(f.keys.map(\.action) == [.down, .up] && f.keys.first?.flags == flags && f.gestures.count == 6,
+                   "first press after resume takes the native route with Control still held")
+    f.keys.removeAll()
+    f.b.receiveKeyboard(inFlight, from: "A")
+    try Check.that(f.keys.isEmpty && f.gestures.count == 6, "previous keyboard epoch cannot replay a desktop step after resume")
 
+    f.b.secureInputEnabled = { true }; f.b.tick(now: f.now); try f.pump()
+    f.b.receiveKeyboard(inFlight, from: "A")
+    try Check.that(f.b.keyboardPausedForSecureInput && f.gestures.count == 6, "another pause rejects a marked press from two keyboard epochs ago")
+    f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
     f.b.desktopShortcuts = { [.left] }
     f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .right), from: "A")
     f.b.receive(MousePacket(kind: .switchDesktop, token: UUID(), side: .left), from: "A")
     f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "X")
     f.a.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "B")
-    try Check.that(f.gestures.count == 9, "changed binding, stale session, wrong sender and wrong role cannot switch")
+    try Check.that(f.gestures.count == 6, "changed binding, stale session, wrong sender and wrong role cannot switch")
     f.a.secureInputEnabled = { true }; f.a.tick(now: f.now); try f.pump()
     try Check.that(!f.a.localKey(action: .down, keyCode: 123, flags: flags), "source protection keeps its keys local")
     f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "A")
-    try Check.that(f.gestures.count == 9, "receiver respects the source Mac's protection")
+    try Check.that(f.gestures.count == 6, "receiver respects the source Mac's protection")
     f.a.secureInputEnabled = { false }; f.a.tick(now: f.now); try f.pump()
     _ = f.a.localKey(action: .down, keyCode: 123, flags: flags | CGEventFlags.maskShift.rawValue)
     _ = f.a.localKey(action: .up, keyCode: 123)
     try f.pump()
-    try Check.that(f.gestures.count == 9 && f.keys.count == 2, "other shortcut combinations keep the keyboard path")
+    try Check.that(f.gestures.count == 6 && f.keys.count == 2, "other shortcut combinations keep the keyboard path")
     f.a.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "B")
     _ = f.a.localKey(action: .down, keyCode: 123, flags: flags)
     _ = f.a.localKey(action: .up, keyCode: 123)
     try f.pump()
-    try Check.that(f.gestures.count == 9 && f.keys.count == 4, "a build 60 receiver gets ordinary arrow packets")
+    try Check.that(f.gestures.count == 6 && f.keys.count == 4, "a build 60 receiver gets ordinary arrow packets")
     f.b.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "A")
     f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "A")
-    try Check.that(f.gestures.count == 9, "a sender without desktop shortcut support cannot request a step")
+    try Check.that(f.gestures.count == 6, "a sender without desktop shortcut support cannot request a step")
     f.b.endSession()
     f.b.receive(MousePacket(kind: .switchDesktop, token: session, side: .left), from: "A")
-    try Check.that(f.gestures.count == 9, "ending a session invalidates desktop commands")
+    try Check.that(f.gestures.count == 6, "ending a session invalidates desktop commands")
 }
 
 func inputBoundaryTests() throws {

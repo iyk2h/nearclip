@@ -78,6 +78,8 @@ final class MouseSharing {
     private var supportsSecurePointerEntry = false
     var protectedPointerAvailable: Bool { supportsSecurePointerEntry && (secureInputBlocked || remoteSecureInputBlocked) }
     private var supportsKeyboardResume = false
+    // Only a desktop step may finish crossing the boundary of this keyboard epoch.
+    private var pausedKeyboardToken: UUID?
     private var localKeyboardOffer: UUID?
     private var peerKeyboardOffer: UUID?
     var inputPauseMessage: String? {
@@ -370,6 +372,7 @@ final class MouseSharing {
                          desktopShortcuts: enabled && supportsSecureDockSwipe ? advertisedDesktopShortcuts : nil))
     }
     private func protectActiveInput() {
+        if mode == .receiving && !keyboardPausedForSecureInput { pausedKeyboardToken = localKeyboardOffer ?? token }
         localKeyboardOffer = nil
         peerKeyboardOffer = nil
         guard active, !keyboardPausedForSecureInput else { return }
@@ -401,6 +404,7 @@ final class MouseSharing {
             emit(MousePacket(kind: .keyboardReady, token: token, keyboardOffer: offer, keyboardEcho: peerKeyboardOffer))
         }
         if packet?.keyboardEcho == offer, localKeyboardOffer == offer, peerKeyboardOffer != nil {
+            pausedKeyboardToken = nil
             keyboardPausedForSecureInput = false
             onChange?()
         }
@@ -484,15 +488,7 @@ final class MouseSharing {
         observeSecureInput()
         guard self.token == token else { return }
         if packet.kind == .switchDesktop {
-            guard mode == .receiving, remoteEnabled, remoteKeyboardEnabled, !remoteSecureInputBlocked,
-                  !returningFile, draggedFileName == nil, pressed.isEmpty, receivedGesture == nil,
-                  remoteDesktopShortcuts != nil, let side = packet.side, advertisedDesktopShortcuts.contains(side), enabledDesktopShortcuts.contains(side) else { return }
-            lastHeard = now
-            if native { logger.notice("desktop_switch requested keyboard_paused=\(self.keyboardPausedForSecureInput, privacy: .public)") }
-            for phase in DockSwipeAdapter.desktopStep(side, token: token) {
-                onGesture?(phase)
-                if native { postGesture(phase) }
-            }
+            if let side = packet.side { performDesktopStep(side, now: now) }
             return
         }
         if packet.kind == .keyboardReady { resumeKeyboard(with: packet); return }
@@ -733,20 +729,25 @@ final class MouseSharing {
             logger.notice("gesture_post phase=\(packet.phase, privacy: .public) axis=\(packet.axis, privacy: .public) events=\(events.count, privacy: .public) keyboard_paused=\(self.keyboardPausedForSecureInput, privacy: .public)")
         }
     }
-    private func handleDesktopShortcut(action: KeyboardPacket.Action, code: Int, flags: UInt64, isRepeat: Bool) -> Bool {
-        guard mode == .controlling, code == kVK_LeftArrow || code == kVK_RightArrow else { return false }
-        if action == .up { return consumedDesktopArrows.remove(code) != nil }
-        guard action == .down else { return false }
-        if isRepeat || consumedDesktopArrows.contains(code) { return consumedDesktopArrows.contains(code) }
-        let modifiers: CGEventFlags = [.maskControl, .maskShift, .maskCommand, .maskAlternate]
-        let side: ScreenSide = code == kVK_LeftArrow ? .left : .right
-        guard CGEventFlags(rawValue: flags).intersection(modifiers) == .maskControl,
+    private func performDesktopStep(_ side: ScreenSide, now: Date) {
+        guard let token, mode == .receiving, enabled, remoteEnabled, remoteKeyboardEnabled, !remoteSecureInputBlocked,
+              !returningFile, draggedFileName == nil, pressed.isEmpty, receivedGesture == nil,
+              remoteDesktopShortcuts != nil, advertisedDesktopShortcuts.contains(side), enabledDesktopShortcuts.contains(side) else { return }
+        lastHeard = now
+        if native { logger.notice("desktop_switch requested keyboard_paused=\(self.keyboardPausedForSecureInput, privacy: .public)") }
+        for phase in DockSwipeAdapter.desktopStep(side, token: token) {
+            onGesture?(phase)
+            if native { postGesture(phase) }
+        }
+    }
+
+    private func eligibleDesktopShortcut(code: Int, flags: UInt64) -> ScreenSide? {
+        guard mode == .controlling,
+              let side = KeyboardPacket.desktopDirection(keyCode: code, flags: flags),
               supportsSecureDockSwipe, remoteEnabled, remoteKeyboardEnabled, remoteDesktopShortcuts?.contains(side) == true,
-              !returningFile, controllerButtons.isEmpty, sentGesture == nil, let token,
-              !localHeldKeys.contains(kVK_Function), !native || !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Function)) else { return false }
-        consumedDesktopArrows.insert(code)
-        emit(MousePacket(kind: .switchDesktop, token: token, side: side))
-        return true
+              !returningFile, controllerButtons.isEmpty, sentGesture == nil,
+              !localHeldKeys.contains(kVK_Function), !native || !CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(kVK_Function)) else { return nil }
+        return side
     }
 
     func emergencyStop() { try? setEnabled(false) }
@@ -776,10 +777,27 @@ final class MouseSharing {
         }
         if draggedFileName != nil { endSession(reason: .localKeyboard); return false }
         if observeSecureInput() { return false }
-        if handleDesktopShortcut(action: action, code: keyCode, flags: flags, isRepeat: isRepeat) { return true }
+        if consumedDesktopArrows.contains(keyCode) {
+            if action == .up { consumedDesktopArrows.remove(keyCode) }
+            return true
+        }
+        let desktop = eligibleDesktopShortcut(code: keyCode, flags: flags)
+        let desktopPress = action == .down && !isRepeat ? desktop : nil
+        // Flush before choosing the route: sending pending motion can change the session or pause the keyboard.
+        if mode == .controlling {
+            flushMove(force: true)
+            guard mode == .controlling else { return true }
+            if secureInputBlocked { return false }
+        }
         // While the pointer belongs to the peer, a password intended for that
         // peer must not fall through into the foreground app on this Mac.
-        if keyboardPausedForSecureInput { return mode == .controlling }
+        if keyboardPausedForSecureInput {
+            if let desktopPress, let token {
+                consumedDesktopArrows.insert(keyCode)
+                emit(MousePacket(kind: .switchDesktop, token: token, side: desktopPress))
+            }
+            return mode == .controlling
+        }
         if localKeyboardOffer != nil {
             // A release or repeat from the protected interval belongs to the local Mac.
             if (action == .up || isRepeat) && !localHeldKeys.contains(keyCode) { return isRepeat && mode == .controlling }
@@ -799,9 +817,7 @@ final class MouseSharing {
         if mode == .receiving || mode == .requesting { endSession(reason: .localKeyboard); return false }
         guard mode == .controlling else { return false }
         guard keyboardActive else { endSession(reason: .localKeyboard); return false }
-        flushMove(force: true)
         guard let token, let peer, mode == .controlling, let sendKeyboard else { endSession(reason: .sendFailed); return true }
-        guard keyboardActive else { return mode == .controlling && !secureInputBlocked } // Protection can change while movement flushes.
         var keyFlags = flags & KeyboardPacket.allowedFlags
         if peerKeyboardOffer != nil {
             let heldModifiers = localHeldKeys.reduce(UInt64(0)) { $0 | (KeyboardPacket.modifierMasks[$1] ?? 0) }
@@ -810,7 +826,10 @@ final class MouseSharing {
             if (kVK_LeftArrow...kVK_UpArrow).contains(keyCode) { eventAttributes.insert(.maskSecondaryFn) }
             keyFlags &= heldModifiers | eventAttributes.rawValue
         }
-        let packet = KeyboardPacket(token: peerKeyboardOffer ?? token, action: action, keyCode: keyCode, flags: keyFlags, isRepeat: isRepeat)
+        // Control may still be held across a pause. Preserve it only for this configured desktop shortcut.
+        if desktop != nil { keyFlags |= CGEventFlags.maskControl.rawValue }
+        let packet = KeyboardPacket(token: peerKeyboardOffer ?? token, action: action, keyCode: keyCode,
+                                    flags: keyFlags, isRepeat: isRepeat, allowsDesktopFallback: desktopPress == nil ? nil : true)
         guard (try? packet.validate()) != nil else { endSession(reason: .localKeyboard); return false }
         sendKeyboard(peer, packet) { [weak self] success in
             guard let self, !success, self.token == token else { return }
@@ -822,6 +841,12 @@ final class MouseSharing {
         guard draggedFileName == nil, sender == peer, mode == .receiving,
               (try? packet.validate()) != nil else { return }
         observeSecureInput(checkBrowserFocus: true)
+        if keyboardPausedForSecureInput, packet.allowsDesktopFallback == true,
+           packet.token == pausedKeyboardToken || packet.token == localKeyboardOffer,
+           let side = KeyboardPacket.desktopDirection(keyCode: packet.keyCode, flags: packet.flags) {
+            performDesktopStep(side, now: now)
+            return
+        }
         guard keyboardActive, !remoteSecureInputBlocked, !secureInputBlocked || localBrowserField,
               packet.token == (localKeyboardOffer ?? token) else { return }
         lastHeard = now
@@ -942,6 +967,7 @@ final class MouseSharing {
     }
     func endSession(notify: Bool = true, fraction: Double? = nil, reason: MouseEndReason = .stopped, byPeer: Bool = false) {
         let old = mode, oldToken = token
+        pausedKeyboardToken = nil
         consumedDesktopArrows.removeAll()
         keyboardPausedForSecureInput = false
         localKeyboardOffer = nil; peerKeyboardOffer = nil
