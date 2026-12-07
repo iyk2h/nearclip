@@ -1551,7 +1551,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                               supportsFileDrag: next?.features.isSuperset(of: [SharingFeature.files, SharingFeature.fileDrag]) == true,
                               supportsReturnFile: next?.features.contains(SharingFeature.returnFileDrag) == true,
                               supportsKeyboardResume: next?.features.contains(SharingFeature.keyboardResume) == true,
-                              supportsSecurePointerEntry: next?.features.contains(SharingFeature.securePointerEntry) == true)
+                              supportsSecurePointerEntry: next?.features.contains(SharingFeature.securePointerEntry) == true,
+                              supportsSecureDockSwipe: next?.features.contains(SharingFeature.secureDockSwipe) == true)
             }
         }
         updateSharingUI()
@@ -1657,7 +1658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let inputStatus = InputSharingStatus.resolve(requested: mouse.sharingRequested, connected: supportsMouse,
             inputReady: featurePeer?.inputReady == true, permissions: permissions.granted,
             captureEnabled: mouse.enabled, peerEnabled: mouse.remoteEnabled, paused: mouse.inputPauseMessage != nil)
-        inputStatusLabel.stringValue = (mouse.pointerOnly || (mouse.protectedPointerAvailable && mouse.enabled && mouse.remoteEnabled)) ? ui("Mouse only") : ui(inputStatus.rawValue)
+        inputStatusLabel.stringValue = (mouse.keyboardPausedForSecureInput || (mouse.protectedPointerAvailable && mouse.enabled && mouse.remoteEnabled)) ? mouse.protectedInputLabel : ui(inputStatus.rawValue)
         inputStatusLabel.textColor = inputStatus == .ready ? .systemGreen : inputStatus == .off ? .secondaryLabelColor : .systemOrange
         arrangement.update(peerID: supportsMouse ? featurePeer?.connection.uuidString : nil,
                            localName: preview ? "My MacBook" : deviceName,
