@@ -49,7 +49,7 @@ NearClip tries to reconnect after wake. If the saved address is no longer valid 
 4. Expand **Screen Layout**, then drag the monitor cards into the correct left-to-right order. Both Macs receive the layout. End remote mouse control before rearranging.
 5. Push against the outer edge briefly with no mouse buttons or modifier keys held. A boundary between this Mac's own monitors does not hand off.
 
-Press `⌃⌥Esc` to stop mouse sharing. On 0.4.3, the keyboard follows the pointer. Physical typing on the receiving Mac returns control. From build 22, the choice survives disconnection and restart for the same pairing. Re-enable sharing after pause or explicit stop. A slow network or a large clipboard frame can trigger the watchdog and return control; this behavior fails safely but can interrupt use.
+On the controlling Mac, press `⌘Esc` (build 59 or later) to bring the pointer back. Cross the shared edge to control the other Mac again. Press `⌃⌥Esc` to turn off mouse and keyboard sharing. On 0.4.3, the keyboard follows the pointer. Physical typing on the receiving Mac returns control. From build 22, the choice survives disconnection and restart for the same pairing. Re-enable sharing after pause or explicit stop. A slow network or a large clipboard frame can trigger the watchdog and return control; this behavior fails safely but can interrupt use.
 
 ## Mouse control returns immediately
 

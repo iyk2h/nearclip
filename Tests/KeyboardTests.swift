@@ -70,6 +70,31 @@ func keyboardSharingTests() throws {
     now = now.addingTimeInterval(3); b.tick(now: now); try pump()
     try Check.that(released == [0] && a.mode == .local && b.mode == .local, "heartbeat loss releases remote keys on both peers")
     _ = a.localKey(action: .up, keyCode: 0); try enter()
+    // Option-Command-Escape stays available to the remote app. Either Command
+    // key can return the pointer even while Caps Lock is on.
+    let command = CGEventFlags.maskCommand.rawValue
+    let caps = CGEventFlags.maskAlphaShift.rawValue
+    let optionCommand = command | CGEventFlags.maskAlternate.rawValue
+    _ = a.localKey(action: .down, keyCode: 53, flags: optionCommand)
+    _ = a.localKey(action: .up, keyCode: 53, flags: optionCommand)
+    try pump()
+    try Check.that(a.mode == .controlling && keys.last?.keyCode == 53, "extra shortcut modifiers still reach the peer")
+    for commandKey in [54, 55] {
+        _ = a.localKey(action: .modifiers, keyCode: commandKey, flags: command | caps)
+        try pump()
+        let beforeReturn = keys.count
+        try Check.that(a.localKey(action: .down, keyCode: 53, flags: command | caps), "Command-Escape is consumed on the controller")
+        try pump()
+        try Check.that(a.mode == .local && b.mode == .local && a.enabled && b.enabled && a.sharingRequested && b.sharingRequested,
+                       "returning the pointer keeps sharing enabled on both Macs")
+        try Check.that(keys.count == beforeReturn && released == [commandKey], "the peer releases Command without receiving Escape")
+        try Check.that(a.localKey(action: .down, keyCode: 53, isRepeat: true) && a.localKey(action: .up, keyCode: 53),
+                       "a held return shortcut cannot repeat into the local app")
+        _ = a.localKey(action: .modifiers, keyCode: commandKey)
+        try Check.that(!a.localKey(action: .down, keyCode: 53, flags: command) && !a.localKey(action: .up, keyCode: 53),
+                       "idle Command-Escape stays available to the local app")
+        try enter()
+    }
     let sentCount = keys.count
     try Check.that(a.localKey(action: .down, keyCode: 53, flags: 0xC0000), "emergency chord is consumed on the source")
     try pump()

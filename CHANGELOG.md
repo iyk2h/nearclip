@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 59
+
+Press **⌘Esc** on the controlling Mac to bring the pointer back. Sharing stays on. Move across the shared edge to start controlling the other Mac again.
+
 ## 0.4.4 build 58
 
 Try typing into a web password field in Safari or Chrome on the paired Mac. Update both Macs. System password prompts still require the keyboard on the Mac showing the prompt. Browser compatibility is experimental.
