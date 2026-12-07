@@ -361,6 +361,11 @@ func directPairingTests() throws {
 struct TestMain {
     static func main() {
         do {
+            if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--latency-peer",
+               let port = UInt16(CommandLine.arguments[2]), port != 0 {
+                try runLatencyTestPeer(port: port, code: CommandLine.arguments[3], expected: CommandLine.arguments[4])
+                return
+            }
             if CommandLine.arguments.contains("--gestures") {
                 try gestureSharingTests()
                 print("All \(Check.count) gesture checks passed. No system input was posted.")
@@ -383,10 +388,12 @@ struct TestMain {
                 print("All \(Check.count) clipboard checks passed. General clipboard was not accessed."); return
             }
             if CommandLine.arguments.contains("--network") {
+                try delayedPeerNetworkTest()
                 try inputHandshakeRecoveryTests(); try inputStatusTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try staleRouteTests(); try startupDialElectionTests(); try inputRecoveryNetworkTests()
                 try recoveryWakeTests(); try featureNetworkTests(); try legacyCapabilityTests(); try networkTests(); try cryptoTests()
                 print("All \(Check.count) network and crypto checks passed."); return
             }
+            try delayedPeerNetworkTest()
             try asynchronousClipboardConvergenceTests(); try clipboardIPCIsolationTests(); try clipboardWorkerTests(); try inputFramingAndCadenceTests(); try finalBoundaryTests(); try clipboardBoundaryTests(); try fileRaceTests(); try inputInterruptionTests(); try inputBoundaryTests(); try persistedInputConsentTests(); try staleRouteTests(); try startupDialElectionTests()
             try inputHandshakeRecoveryTests(); try inputStatusTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try connectionHealthTests(); try updateReleaseTests(); try inputRecoveryNetworkTests(); try sharingProtocolTests(); try fileTransferTests(); try mouseSharingTests(); try mousePacingTests(); try mouseResumeTests(); try mouseAdapterTests(); try keyboardSharingTests(); try keyboardAdapterTests(); try gestureSharingTests(); try featureNetworkTests(); try legacyCapabilityTests()
             try expiredInvitationTests(); try pairingAccessTests(); try addressTests(); try directPairingTests(); try recoveryWakeTests(); try cryptoTests(); try clipboardTests(); try networkTests(); try discoveryTests(); try numericPairingTests()

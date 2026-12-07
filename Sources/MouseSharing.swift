@@ -35,6 +35,8 @@ final class MouseSharing {
     private(set) var mode: Mode = .local
     private(set) var enabled = false
     private(set) var remoteEnabled = false
+    private(set) var offReason: InputOffReason = .userOff
+    private(set) var remoteOffReason: InputOffReason?
     private(set) var secureInputBlocked = false
     private(set) var remoteSecureInputBlocked = false
     private(set) var keyboardPausedForSecureInput = false
@@ -174,7 +176,10 @@ final class MouseSharing {
     private var lastTick: TimeInterval?
     private var maxTimerDelayMS = 0.0
     var maintenanceInterval: TimeInterval? {
-        guard enabled else { return nil }
+        if !enabled {
+            guard let requestedPeer, requestedPeer == peer, suspensions.isEmpty else { return nil }
+            return 2
+        }
         return mode == .controlling ? Self.moveInterval : mode == .local ? 1 : 0.1
     }
     private var hiddenOn: CGDirectDisplayID?
@@ -241,9 +246,10 @@ final class MouseSharing {
         }
     }
     func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false, supportsSecurePointerEntry: Bool = false, supportsSecureDockSwipe: Bool = false, supportsBrowserKeyboard: Bool = false) {
-        if self.peer != peer && enabled { try? applyEnabled(false) }
+        if self.peer != peer && enabled { try? applyEnabled(false, reason: .connectionChanged) }
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
+        remoteOffReason = nil
         localBrowserField = false; remoteBrowserField = false
         remoteDesktopShortcuts = nil; advertisedDesktopShortcuts = []
         self.supportsBrowserKeyboard = supportsKeyboard && supportsKeyboardResume && supportsBrowserKeyboard
@@ -259,10 +265,13 @@ final class MouseSharing {
         if let peer {
             if let savedLayout, savedLayout.isValid(local: local, peer: peer) { layout = savedLayout }
             else { layout = ScreenLayout(revision: 0, author: local, left: local, right: peer) }
-            advertise()
+            let wasEnabled = enabled
+            restoreIfReady()
+            // Restoring a saved choice already announces readiness. Send a
+            // single accurate state even if installing capture takes time.
+            if wasEnabled == enabled { advertise() }
             emit(MousePacket(kind: .layout, layout: layout))
-        } else { layout = nil }
-        restoreIfReady()
+        } else { layout = nil; updateTimer() }
         onChange?()
     }
     func setSide(_ side: ScreenSide) {
@@ -289,10 +298,10 @@ final class MouseSharing {
             _ = CGRequestListenEventAccess()
         }
     }
-    func setEnabled(_ value: Bool) throws {
+    func setEnabled(_ value: Bool, reason: InputOffReason = .userOff) throws {
         if value, !suspensions.isEmpty { throw ClipError.invalid(ui("Input sharing resumes after wake or unlock.")) }
         if !value { requestedPeer = nil }
-        try applyEnabled(value)
+        try applyEnabled(value, reason: reason)
         if value { requestedPeer = peer }
         onConsentChange?(requestedPeer)
         onChange?()
@@ -316,28 +325,31 @@ final class MouseSharing {
     // and its pairing; a new device or an explicit stop never inherits it.
     func suspend(_ reason: Suspension) {
         if native { logger.notice("input_suspend reason=\(String(describing: reason), privacy: .public)") }
-        suspensions.insert(reason); try? applyEnabled(false)
+        suspensions.insert(reason); try? applyEnabled(false, reason: .suspended)
     }
     func resume(_ reason: Suspension) {
         suspensions.remove(reason); restoreIfReady(); onChange?()
         if native { logger.notice("input_resume reason=\(String(describing: reason), privacy: .public) ready=\(self.enabled, privacy: .public)") }
     }
     private func restoreIfReady() {
+        defer { updateTimer() }
         guard !enabled, suspensions.isEmpty, let peer, peer == requestedPeer else { return }
-        // No permission prompts during wake/reconnect. A failed permission
-        // check leaves input off until the user can correct it.
+        // Retry only this peer's saved choice, without a permission prompt.
         try? applyEnabled(true)
     }
-    private func applyEnabled(_ value: Bool) throws {
+    private func applyEnabled(_ value: Bool, reason: InputOffReason = .userOff) throws {
         if value && native {
             let current = Self.permissions
             guard current.granted else { throw ClipError.invalid(current.explanation) }
             try installTap()
         }
-        if !value { endSession(reason: .disabled); removeTap(); localHeldKeys = []; consumingReturnEscape = false }
+        if !value {
+            offReason = reason
+            endSession(reason: .disabled); removeTap(); localHeldKeys = []; consumingReturnEscape = false
+        }
         enabled = value; edgeSince = nil; cooldown = Date().addingTimeInterval(0.7)
         updateTimer()
-        if native { logger.notice("input_enabled value=\(value, privacy: .public)") }
+        if native { logger.notice("input_enabled value=\(value, privacy: .public) reason=\(value ? "ready" : reason.rawValue, privacy: .public)") }
         observeSecureInput(); advertise(); onChange?()
     }
     private func updateTimer() {
@@ -367,7 +379,7 @@ final class MouseSharing {
     }
     private func advertise() {
         advertisedDesktopShortcuts = enabledDesktopShortcuts
-        emit(MousePacket(kind: .availability, enabled: enabled, keyboardEnabled: enabled && keyboardSupported,
+        emit(MousePacket(kind: .availability, enabled: enabled, offReason: enabled ? nil : offReason.rawValue, keyboardEnabled: enabled && keyboardSupported,
                          secureInputActive: secureInputBlocked, acceptsBrowserKeyboard: localBrowserField ? true : nil,
                          desktopShortcuts: enabled && supportsSecureDockSwipe ? advertisedDesktopShortcuts : nil))
     }
@@ -441,9 +453,11 @@ final class MouseSharing {
             return
         }
         if packet.kind == .availability {
-            if native, remoteEnabled != (packet.enabled == true) {
-                logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public)")
+            let reason = packet.offReason.flatMap(InputOffReason.init(rawValue:))
+            if native, remoteEnabled != (packet.enabled == true) || remoteOffReason != reason {
+                logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public) reason=\(reason?.rawValue ?? (packet.enabled == true ? "ready" : "unknown"), privacy: .public)")
             }
+            remoteOffReason = reason
             remoteEnabled = packet.enabled == true
             remoteDesktopShortcuts = packet.desktopShortcuts
             let blocked = packet.secureInputActive == true
@@ -750,7 +764,7 @@ final class MouseSharing {
         return side
     }
 
-    func emergencyStop() { try? setEnabled(false) }
+    func emergencyStop() { try? setEnabled(false, reason: .emergencyStop) }
     // Called only by the enabled input tap. Key codes follow the receiving Mac's
     // input source; text and keyboard history are never collected.
     func localKey(action: KeyboardPacket.Action, keyCode: Int, flags: UInt64 = 0, isRepeat: Bool = false) -> Bool {
@@ -867,6 +881,7 @@ final class MouseSharing {
         if native { postKeyboard(packet) }
     }
     func tick(now: Date = Date()) {
+        guard enabled else { restoreIfReady(); return }
         if active {
             let uptime = ProcessInfo.processInfo.systemUptime
             if let lastTick { maxTimerDelayMS = max(maxTimerDelayMS, max(0, uptime - lastTick - (maintenanceInterval ?? 0)) * 1000) }
@@ -874,7 +889,7 @@ final class MouseSharing {
         }
         if native, now.timeIntervalSince(lastPermissionCheck) > 1 {
             lastPermissionCheck = now
-            if enabled && !Self.permissionsGranted { emergencyStop(); return }
+            if !Self.permissionsGranted { try? applyEnabled(false, reason: .permissions); return }
             if peer != nil && enabledDesktopShortcuts != advertisedDesktopShortcuts { advertise() }
         }
         observeSecureInput(checkBrowserFocus: true)
@@ -1044,7 +1059,14 @@ final class MouseSharing {
         tap = nil; runSource = nil
     }
     func handle(_ type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput { emergencyStop(); return Unmanaged.passUnretained(event) }
+        if type == .tapDisabledByTimeout {
+            if enabled { try? applyEnabled(false, reason: .tapTimeout) }
+            return Unmanaged.passUnretained(event)
+        }
+        if type == .tapDisabledByUserInput {
+            try? setEnabled(false, reason: .systemStop)
+            return Unmanaged.passUnretained(event)
+        }
         if event.getIntegerValueField(.eventSourceUserData) == Self.marker { return Unmanaged.passUnretained(event) }
         if type == .keyDown || type == .keyUp || type == .flagsChanged {
             if observeSecureInput() { return Unmanaged.passUnretained(event) }
