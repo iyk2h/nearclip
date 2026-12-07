@@ -56,7 +56,7 @@ final class MouseSharing {
         if keyboardPausedForSecureInput && supportsSecureDockSwipe { return ui("Pointer and trackpad swipes stay active. Type the password on the Mac that shows the field. Keyboard sharing resumes automatically.") }
         if keyboardPausedForSecureInput && supportsKeyboardResume { return ui("Mouse only during Secure Input. Type on the Mac with the password field. Keyboard sharing resumes automatically when Secure Input ends on both Macs.") }
         if keyboardPausedForSecureInput { return ui("Mouse only. Enter passwords on the Mac with the password field. Return to your screen and cross again to share the keyboard.") }
-        if browserKeyboardActive { return nil }
+        if browserKeyboardActive || (supportsBrowserKeyboard && protectedPointerAvailable && mode == .local) { return nil }
         if protectedPointerAvailable { return secureInputBlocked ? ui("Secure Input on this Mac. Move the pointer across the edge as usual. Type passwords on this Mac.") : ui("Secure Input on the other Mac. Move the pointer across the edge as usual. Type passwords on that Mac.") }
         if secureInputBlocked { return ui("Secure Input on this Mac paused input sharing. Finish entering your password or leave the protected app, then move to the edge again.") }
         if remoteSecureInputBlocked { return ui("Secure Input on the other Mac paused input sharing. Finish entering your password there, then move to the edge again.") }
@@ -119,6 +119,7 @@ final class MouseSharing {
     private var pressedKeys: Set<Int> = []
     private var receivedKeyFlags: UInt64 = 0
     private var localHeldKeys: Set<Int> = []
+    private var consumingReturnEscape = false
     private lazy var eventSource = CGEventSource(stateID: .privateState)
     private var pendingX: Double = 0
     private var pendingY: Double = 0
@@ -293,7 +294,7 @@ final class MouseSharing {
             guard current.granted else { throw ClipError.invalid(current.explanation) }
             try installTap()
         }
-        if !value { endSession(reason: .disabled); removeTap(); localHeldKeys = [] }
+        if !value { endSession(reason: .disabled); removeTap(); localHeldKeys = []; consumingReturnEscape = false }
         enabled = value; edgeSince = nil; cooldown = Date().addingTimeInterval(0.7)
         updateTimer()
         if native { logger.notice("input_enabled value=\(value, privacy: .public)") }
@@ -381,7 +382,7 @@ final class MouseSharing {
             // physically down, but never let a missed release block re-entry.
             localHeldKeys = localHeldKeys.filter { native && CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
         }
-        if native { logger.notice("secure_input changed blocked=\(blocked, privacy: .public)") }
+        if native { logger.notice("secure_input changed blocked=\(blocked, privacy: .public) browser_field=\(browserField, privacy: .public) role=\(self.mode.rawValue, privacy: .public)") }
         advertise(); resumeKeyboard(); onChange?()
         return blocked
     }
@@ -685,6 +686,20 @@ final class MouseSharing {
         guard enabled, (0...127).contains(keyCode) else { return false }
         if mode == .local, edgeSince != nil { edgeSince = nil; onEdgeProgress?(nil, side, 0) }
         if action == .down, keyCode == 53, flags & 0xC0000 == 0xC0000 { emergencyStop(); return true }
+        if keyCode == kVK_Escape {
+            if consumingReturnEscape {
+                if action == .up { consumingReturnEscape = false; return true }
+                if isRepeat { return true }
+                consumingReturnEscape = false // A fresh press after a missed release.
+            }
+            let shortcutModifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift, .maskSecondaryFn]
+            if mode == .controlling, action == .down, !isRepeat,
+               CGEventFlags(rawValue: flags).intersection(shortcutModifiers) == .maskCommand {
+                consumingReturnEscape = true
+                endSession()
+                return true
+            }
+        }
         if mode == .receiving, (canPickUpRemoteDrag || returningFile), action == .modifiers,
            !localHeldKeys.contains(keyCode), flags & (KeyboardPacket.modifierMasks[keyCode] ?? 0) == 0 {
             return false // A modifier release without a local press does not take over a Finder drag.
