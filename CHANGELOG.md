@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 62
+
+Control–Left Arrow and Control–Right Arrow now use the receiving Mac’s normal keyboard shortcuts. If keyboard sharing briefly pauses as you leave a password field, the first press can still switch one desktop. Update both Macs for this behavior in both directions.
+
 ## 0.4.4 build 61
 
 Use Control–Left Arrow or Control–Right Arrow to switch desktops as soon as you leave a password field. A single press requests one desktop switch while macOS finishes resuming keyboard input. NearClip uses each shortcut only if it is enabled with its standard binding on the receiving Mac. Update both Macs.

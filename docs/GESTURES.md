@@ -22,7 +22,7 @@ A current authenticated session, receiving role, both input choices, and the neg
 
 Duplicate starts cannot leak to the source Dock during remote control. Companion events remain suppressed while NearClip owns the swipe.
 
-Build 61 also uses the horizontal Dock gesture for the receiving Mac’s enabled Control–Left and Control–Right desktop shortcuts. A press sends a single direction on the current pointer session. The receiver generates the three gesture phases locally. Key repeat produces no extra step. A protected keyboard on the controlling Mac stays local.
+With build 62 on both Macs, Control–Left and Control–Right follow the normal keyboard path. If keyboard sharing pauses, one fresh press of an enabled desktop shortcut can request a horizontal Dock gesture. The receiver can also recognize a press sent just before it detected the pause. Holding the key through a pause does not replay a step. A protected keyboard on the controlling Mac stays local.
 
 ## Validation limits
 

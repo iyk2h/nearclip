@@ -1,3 +1,4 @@
+import Carbon
 import Foundation
 
 struct ConnectedPeer {
@@ -237,9 +238,24 @@ struct KeyboardPacket: Codable {
     let keyCode: Int
     var flags: UInt64 = 0
     var isRepeat: Bool = false
+    // Only a new, exact Control-arrow press can also express a desktop step.
+    var allowsDesktopFallback: Bool? = nil
+    static func desktopDirection(keyCode: Int, flags: UInt64) -> ScreenSide? {
+        let modifiers: CGEventFlags = [.maskControl, .maskShift, .maskAlternate, .maskCommand]
+        guard CGEventFlags(rawValue: flags).intersection(modifiers) == .maskControl else { return nil }
+        switch keyCode {
+        case kVK_LeftArrow: return .left
+        case kVK_RightArrow: return .right
+        default: return nil
+        }
+    }
     func validate() throws {
         guard (0...127).contains(keyCode), flags & ~Self.allowedFlags == 0,
               !isRepeat || action == .down else { throw ClipError.invalid(ui("Invalid keyboard input.")) }
+        if allowsDesktopFallback != nil {
+            guard allowsDesktopFallback == true, action == .down, !isRepeat,
+                  Self.desktopDirection(keyCode: keyCode, flags: flags) != nil else { throw ClipError.invalid(ui("Invalid keyboard input.")) }
+        }
         if action == .modifiers {
             guard Self.modifierMasks[keyCode] != nil else { throw ClipError.invalid(ui("Invalid modifier key.")) }
         } else if Self.modifierMasks[keyCode] != nil {
