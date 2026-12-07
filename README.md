@@ -2,7 +2,7 @@
 
 Copy on one Mac. Paste on the other. NearClip is a free, ad-free app that connects two Macs on the same local network, even if they use different Apple accounts. Move the pointer across the screen edge to keep typing on the other Mac, or send a file and choose where to save it.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build60/NearClip-0.4.4-build60-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build61/NearClip-0.4.4-build61-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
 ![NearClip demo showing text copied between Macs, a pointer crossing the screen edge, and file selection](docs/media/nearclip-connected.gif)
 
@@ -20,6 +20,7 @@ Copy on one Mac. Paste on the other. NearClip is a free, ad-free app that connec
 | --- | --- |
 | Share a screenshot | Press **⌃⇧⌘4**, select an area, then paste on the other Mac. |
 | Use one mouse and keyboard | Enable **Mouse & Keyboard** on both Macs and grant the requested permissions. In **Screen Layout**, drag the screens to match your desk. Push the pointer across the shared edge and type. Press **⌘Esc** to bring the pointer back. Press **⌃⌥Esc** to turn off input sharing. |
+| Switch desktops | With build 61 on both Macs, press **⌃←** or **⌃→** to use the receiving Mac’s enabled desktop shortcut, even as you leave a password field. |
 | Enter a password during pointer sharing | With build 58 on both Macs, NearClip attempts normal keyboard input in a focused Safari or Chrome web password field. For system password prompts, type on the Mac that shows the prompt. With build 57, you can move the pointer and swipe while keyboard sharing is paused. |
 | Send a file | Click **Send File**. The recipient chooses where to save it. With build 37 or later on both Macs and input sharing enabled, you can also drag a Finder file across the shared edge and release it over a Finder folder or the desktop. Build 46 saves drops directly in Desktop, Documents, Downloads, and their ordinary subfolders. Duplicate names get a number. For other Finder destinations, choose where to save. Send one regular file up to 2 GiB at a time. |
 | Drop a file into an app (build 39) | Drag a file across the shared edge and release it over a window that accepts files. Keep the pointer over the target until the file arrives. If the app declines it, drag the filename from NearClip into the app to try again. |

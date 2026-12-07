@@ -152,7 +152,7 @@ enum MouseEndReason: String {
 }
 
 struct MousePacket: Codable {
-    enum Kind: String, Codable { case availability, layout, enter, accepted, input, leave, heartbeat, deny, dropFile, dropReady, returnFile, returnAccepted, keyboardReady }
+    enum Kind: String, Codable { case availability, layout, enter, accepted, input, leave, heartbeat, deny, dropFile, dropReady, returnFile, returnAccepted, keyboardReady, switchDesktop }
     enum Action: String, Codable { case move, down, up, scroll }
     let kind: Kind
     var token: UUID? = nil
@@ -173,6 +173,7 @@ struct MousePacket: Codable {
     var momentumPhase: Int? = nil
     var secureInputActive: Bool? = nil
     var acceptsBrowserKeyboard: Bool? = nil
+    var desktopShortcuts: [ScreenSide]? = nil
     // Each Mac chooses a fresh keyboard token after a protected interval.
     var keyboardOffer: UUID? = nil
     var keyboardEcho: UUID? = nil
@@ -192,6 +193,12 @@ struct MousePacket: Codable {
         if let motionSentAt {
             guard kind == .input, action == .move, motionSentAt.isFinite, motionSentAt >= 0 else { throw ClipError.invalid(ui("Invalid movement timestamp.")) }
         }
+        if let desktopShortcuts {
+            guard kind == .availability, enabled == true, keyboardEnabled == true,
+                  desktopShortcuts.count <= 2, Set(desktopShortcuts).count == desktopShortcuts.count else {
+                throw ClipError.invalid(ui("Invalid mouse input."))
+            }
+        }
         if acceptsBrowserKeyboard != nil && (kind != .availability || secureInputActive != true || acceptsBrowserKeyboard != true) { throw ClipError.invalid(ui("Invalid Secure Input state.")) }
         if secureInputActive != nil && kind != .availability { throw ClipError.invalid(ui("Invalid Secure Input state.")) }
         if scrollPhase != nil || momentumPhase != nil {
@@ -208,6 +215,7 @@ struct MousePacket: Codable {
         switch kind {
         case .availability: guard enabled != nil else { throw ClipError.invalid(ui("Missing input-sharing state.")) }
         case .layout: guard layout != nil else { throw ClipError.invalid(ui("Missing screen layout.")) }
+        case .switchDesktop: guard token != nil, side != nil else { throw ClipError.invalid(ui("Invalid mouse input.")) }
         case .returnFile: guard token != nil, fraction != nil, draggedFileName != nil else { throw ClipError.invalid(ui("Invalid file message.")) }
         case .enter: guard token != nil, side != nil, fraction != nil else { throw ClipError.invalid(ui("Missing entry position.")) }
         case .input: guard token != nil, action != nil else { throw ClipError.invalid(ui("Missing input session.")) }

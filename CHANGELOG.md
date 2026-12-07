@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 61
+
+Use Control–Left Arrow or Control–Right Arrow to switch desktops as soon as you leave a password field. A single press requests one desktop switch while macOS finishes resuming keyboard input. NearClip uses each shortcut only if it is enabled with its standard binding on the receiving Mac. Update both Macs.
+
 ## 0.4.4 build 60
 
 Preserve the original function-key flag on arrow keys when keyboard sharing resumes after you leave a password field. This fixes a case where macOS could miss Control–Left Arrow or Control–Right Arrow for switching desktops. Update both Macs to use the fix in both directions.

@@ -64,6 +64,18 @@ enum DockSwipeAdapter {
             velocityY: packet.velocityY, inverted: false)
     }
     static let eventMask: CGEventMask = (1 << 29) | (1 << 30)
+    // A single key press represents one complete horizontal swipe on the receiver.
+    static func desktopStep(_ side: ScreenSide, token: UUID, osMajor: Int = systemMajor) -> [DockSwipePacket] {
+        let direction = side == .right ? 1.0 : -1.0
+        return [1, 2, 4].map { phase in
+            // The Dock uses the terminal velocity to commit. A minimal nonzero
+            // fixed-point displacement avoids jumping partway through the animation.
+            let speed: Double = osMajor == 27 ? (phase == 4 ? 9999 : 0) : 2000
+            return DockSwipePacket(token: token, axis: 1, phase: phase,
+                                   progress: direction / 65536, velocityX: direction * speed)
+        }
+    }
+
     static func nativeType(_ event: CGEvent) -> Int64 { event.getIntegerValueField(CGEventField(rawValue: 55)!) }
     private static func field(_ value: UInt32) -> CGEventField { CGEventField(rawValue: value)! }
     static func read(_ event: CGEvent, token: UUID) -> DockSwipePacket? {
