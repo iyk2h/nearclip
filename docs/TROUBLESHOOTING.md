@@ -33,14 +33,9 @@ NearClip skips clipboard entries marked as confidential or transient by their so
 
 ## Mouse entry stops after switching desktops
 
-Read the mouse-sharing status. A desktop can contain an app that enables macOS Secure Event Input. NearClip pauses input sharing while that protection is active.
+Check **Mouse & Keyboard** on both Macs. If a password field has enabled macOS Secure Input, enter the password on the Mac that shows the field.
 
-1. On the Mac named in the pause message, finish protected input directly.
-2. Leave the password field or return to an app that does not use secure input.
-3. Wait for the pause message to clear.
-4. Move the cursor to the screen edge again.
-
-Build 30 retains your sharing choice and checks for recovery while idle. It also clears stale key state after hidden key-release events. Do not reset permissions or disable system protection for this condition.
+With build 56 or later on both Macs, push the pointer across the shared edge as usual. Pointer movement and left clicks work while the field is open. Keyboard sharing resumes when both Macs leave Secure Input. If either Mac has an older build and the pointer cannot cross, finish the protected input, leave the field, and try the edge again.
 
 ## Connection fails after sleep or a network change
 
