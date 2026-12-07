@@ -315,6 +315,9 @@
 "The other Mac ended control. Check that Mac for details." = "상대가 제어 종료 (상세 원인은 상대 앱에서 확인)";
 "This Mac controls the other Mac" = "이 Mac에서 상대 Mac 제어 중";
 "This Mac is ready. Turn on mouse sharing on the other Mac." = "이 Mac은 준비됐어요. 상대 Mac에서도 마우스 공유를 켜주세요.";
+"Restoring input on this Mac…" = "이 Mac의 입력 공유를 복구하고 있어요.";
+"Waiting for input to resume on the other Mac." = "상대 Mac에서 입력 공유가 다시 시작되기를 기다리고 있어요.";
+"Check input permissions on the other Mac." = "상대 Mac에서 입력 권한을 확인해 주세요.";
 "This Mac on the left, %1$@ on the right" = "이 Mac 왼쪽, %1$@ 오른쪽";
 "This Mac %1$@ · Peer version unavailable\nUpdate the other Mac to see its version." = "이 Mac %1$@ · 상대 버전 확인 불가\n상대도 최신 빌드로 업데이트하면 버전을 확인할 수 있어요.";
 "This Mac → Other Mac" = "이 Mac → 상대 Mac";

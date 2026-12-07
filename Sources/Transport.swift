@@ -52,7 +52,6 @@ final class PeerLink {
     var inputHandshakeTimeout: TimeInterval = 12
     var inputConnectionFactory: ((NWEndpoint.Host, NWEndpoint.Port) -> NWConnection)?
     private var lastAuthenticatedInputAt = ProcessInfo.processInfo.systemUptime
-    private var lastProbeRecoveryLog = -Double.infinity
     private var lastProbeAt: TimeInterval?
     private var maxProbeLoopDelayMS = 0
     private let logger = Logger(subsystem: "dev.nearclip.mac", category: "transport")
@@ -338,18 +337,15 @@ final class PeerLink {
         let schedulerDelay = lastProbeAt.map { max(0, now - $0 - 1) } ?? 0
         maxProbeLoopDelayMS = max(maxProbeLoopDelayMS, min(86_400_000, Int(schedulerDelay * 1000)))
         lastProbeAt = now
-        if measurements.expired(now: now) {
-            guard measurements.discardExpiredAfterLocalDelay(now: now, lastAuthenticated: lastAuthenticatedInputAt, schedulerDelay: schedulerDelay) else {
-                close(.idleTimeout); return
-            }
-            if now - lastProbeRecoveryLog >= 10 {
-                lastProbeRecoveryLog = now
-                logger.notice("probe_deadline_recheck local_delay_ms=\(Int(schedulerDelay * 1000), privacy: .public) authenticated_idle_ms=\(Int(max(0, now - self.lastAuthenticatedInputAt) * 1000), privacy: .public)")
-            }
-        }
-        guard let id = measurements.begin(now: now) else { return }
-        enqueue(kind: "probe", data: Data(id.uuidString.utf8)) { [weak self] sent in
-            if !sent { self?.close(.networkFailure) }
+        switch measurements.nextProbe(now: now, lastAuthenticated: lastAuthenticatedInputAt, schedulerDelay: schedulerDelay) {
+        case .wait: return
+        case .reconnect:
+            logger.notice("input_probe_timeout authenticated_idle_ms=\(Int((now - self.lastAuthenticatedInputAt) * 1000), privacy: .public)")
+            close(.idleTimeout)
+        case .send(let id):
+            // A full local queue can drop a diagnostic. Socket send errors are
+            // handled by flushInput, and a silent peer still reaches the deadline.
+            enqueue(kind: "probe", data: Data(id.uuidString.utf8)) { _ in }
         }
     }
     private func publishMeasurements() {

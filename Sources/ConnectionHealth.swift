@@ -60,26 +60,35 @@ struct InputHealth: Equatable {
 }
 
 struct InputMeasurements {
-    private(set) var pending: (UUID, TimeInterval)?
+    enum ProbeAction: Equatable { case send(UUID), wait, reconnect }
+    private var pending: (UUID, TimeInterval)?
+    private var confirmation: (UUID, TimeInterval)?
     private var samples: [Double] = []
     private var queueSamples: [Double] = []
-    mutating func begin(now: TimeInterval) -> UUID? {
-        guard pending == nil else { return nil }
-        let id = UUID(); pending = (id, now); return id
+    mutating func nextProbe(now: TimeInterval, lastAuthenticated: TimeInterval, schedulerDelay: TimeInterval) -> ProbeAction {
+        if let (_, sent) = confirmation {
+            guard now - sent >= 12 else { return .wait }
+            // An authenticated frame or a delayed local callback warrants a fresh
+            // measurement. Active control has its own shorter held-input timeout.
+            if lastAuthenticated <= sent && schedulerDelay < 2 { return .reconnect }
+            confirmation = nil
+        } else if let (_, sent) = pending {
+            guard now - sent >= 3 else { return .wait }
+            let id = UUID()
+            confirmation = (id, now)
+            return .send(id)
+        }
+        let id = UUID()
+        pending = (id, now)
+        return .send(id)
     }
     mutating func receive(_ id: UUID, now: TimeInterval) -> Bool {
-        guard let (expected, started) = pending, expected == id, now >= started else { return false }
-        pending = nil; samples.append((now - started) * 1000)
-        if samples.count > 60 { samples.removeFirst() }
-        return true
-    }
-    func expired(now: TimeInterval) -> Bool { pending.map { now - $0.1 > 3 } ?? false }
-    // A diagnostic reply deadline is not proof that the peer died when valid
-    // input still arrives or our own run loop could not dispatch callbacks.
-    mutating func discardExpiredAfterLocalDelay(now: TimeInterval, lastAuthenticated: TimeInterval, schedulerDelay: TimeInterval) -> Bool {
-        guard expired(now: now), now >= lastAuthenticated,
-              now - lastAuthenticated < 3 || schedulerDelay >= 2 else { return false }
+        let probe = pending?.0 == id ? pending : confirmation
+        guard let (expected, started) = probe, expected == id, now >= started else { return false }
         pending = nil
+        confirmation = nil
+        samples.append((now - started) * 1000)
+        if samples.count > 60 { samples.removeFirst() }
         return true
     }
     mutating func queueWait(_ ms: Double) {

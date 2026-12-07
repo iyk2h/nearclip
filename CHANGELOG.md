@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 63
+
+Mouse and keyboard sharing now keeps your choice when macOS times out input capture. NearClip releases held input and restores capture for the same Mac when permissions allow. A delayed latency check gets a second chance before NearClip reconnects. Update both Macs so either side can recover.
+
 ## 0.4.4 build 62
 
 Control–Left Arrow and Control–Right Arrow now use the receiving Mac’s normal keyboard shortcuts. If keyboard sharing briefly pauses as you leave a password field, the first press can still switch one desktop. Update both Macs for this behavior in both directions.

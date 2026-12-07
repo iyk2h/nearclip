@@ -1672,12 +1672,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 : ui("Turn on input sharing now to start when the input connection is ready.")
         }
         else if mouse.sharingRequested && !mouse.enabled {
-            mouseHint.stringValue = permissions.granted ? ui("Preference saved. Sharing resumes when this Mac reconnects.") : ui("Open Screen Layout to review permissions.")
+            if mouse.offReason == .tapTimeout {
+                mouseHint.stringValue = ui("Restoring input on this Mac…")
+            } else {
+                mouseHint.stringValue = permissions.granted && mouse.offReason != .permissions ? ui("Preference saved. Sharing resumes when this Mac reconnects.") : ui("Open Screen Layout to review permissions.")
+            }
         }
         else if !supportsMouse { mouseHint.stringValue = ui("Connect to share your pointer and keyboard.") }
         else if !mouse.enabled { mouseHint.stringValue = mouseSetupError ?? (mouse.keyboardSupported ? ui("Turn sharing on at both ends, then move the pointer to the edge.") : ui("Update the other Mac to share the keyboard.")) }
         else if let pause = mouse.inputPauseMessage { mouseHint.stringValue = pause }
-        else if !mouse.remoteEnabled { mouseHint.stringValue = ui("This Mac is ready. Turn on mouse sharing on the other Mac.") }
+        else if !mouse.remoteEnabled {
+            switch mouse.remoteOffReason {
+            case .tapTimeout, .suspended, .connectionChanged: mouseHint.stringValue = ui("Waiting for input to resume on the other Mac.")
+            case .permissions: mouseHint.stringValue = ui("Check input permissions on the other Mac.")
+            default: mouseHint.stringValue = ui("This Mac is ready. Turn on mouse sharing on the other Mac.")
+            }
+        }
         else {
             mouseHint.stringValue = mouse.gesturesSupported ? ui("Ready · Move to the edge to switch Macs · Three- and four-finger swipes in beta") : ui("Ready · Push the pointer against the edge to switch Macs.")
         }

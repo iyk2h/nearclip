@@ -152,12 +152,17 @@ enum MouseEndReason: String {
     }
 }
 
+enum InputOffReason: String {
+    case userOff, emergencyStop, systemStop, tapTimeout, permissions, suspended, connectionChanged
+}
+
 struct MousePacket: Codable {
     enum Kind: String, Codable { case availability, layout, enter, accepted, input, leave, heartbeat, deny, dropFile, dropReady, returnFile, returnAccepted, keyboardReady, switchDesktop }
     enum Action: String, Codable { case move, down, up, scroll }
     let kind: Kind
     var token: UUID? = nil
     var enabled: Bool? = nil
+    var offReason: String? = nil
     var layout: ScreenLayout? = nil
     var side: ScreenSide? = nil
     var fraction: Double? = nil
@@ -183,6 +188,9 @@ struct MousePacket: Codable {
     var draggedFileName: String? = nil
     var motionSentAt: Double? = nil
     func validate() throws {
+        if let offReason, kind != .availability || enabled != false || offReason.utf8.count > 32 {
+            throw ClipError.invalid(ui("Invalid mouse input."))
+        }
         if pointerOnlyEntry != nil && !([.enter, .accepted].contains(kind) && pointerOnlyEntry == true && draggedFileName == nil) {
             throw ClipError.invalid(ui("Invalid mouse input."))
         }

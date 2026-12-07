@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import CoreGraphics
 import Network
 
 func connectionHealthTests() throws {
@@ -21,22 +22,34 @@ func connectionHealthTests() throws {
         try Check.rejects("close diagnostics reject oversized, unknown, or negative fields") { _ = try PeerLink.InputClosureReport.decode(invalid, negotiated: true, inputOnly: false) }
     }
     var m = InputMeasurements()
-    let first = m.begin(now: 10)!
-    try Check.that(!m.receive(UUID(), now: 10.1) && m.pending != nil, "unmatched latency replies cannot create a sample")
+    func probe(_ now: Double, last: Double = 0, delay: Double = 0) throws -> UUID {
+        guard case .send(let id) = m.nextProbe(now: now, lastAuthenticated: last, schedulerDelay: delay) else {
+            throw ClipError.invalid("Expected a latency probe")
+        }
+        return id
+    }
+    let first = try probe(10)
+    try Check.that(!m.receive(UUID(), now: 10.1), "unmatched latency replies cannot create a sample")
     try Check.that(m.receive(first, now: 10.01) && !m.receive(first, now: 10.02), "latency replies are accepted once")
     try Check.that(abs((m.snapshot?.rttMS ?? 0) - 10) < 0.001, "RTT uses local monotonic elapsed time")
     m.queueWait(4); m.queueWait(.nan)
-    for n in 0..<70 { let time = Double(n + 20); let id = m.begin(now: time)!; _ = m.receive(id, now: time + 0.02) }
+    for n in 0..<70 { let time = Double(n + 20); let id = try probe(time); _ = m.receive(id, now: time + 0.02) }
     try Check.that(m.snapshot?.samples == 60 && abs((m.snapshot?.p95MS ?? 0) - 20) < 0.001 && m.snapshot?.queueMaxMS == 4, "metrics windows are bounded and invalid queue samples are ignored")
-    _ = m.begin(now: 100)
-    try Check.that(m.begin(now: 101) == nil && !m.expired(now: 102) && m.expired(now: 104), "one outstanding probe expires without accumulating a queue")
-    try Check.that(!m.discardExpiredAfterLocalDelay(now: 104, lastAuthenticated: 100, schedulerDelay: 0), "silent peer still closes after the original probe deadline")
-    try Check.that(m.discardExpiredAfterLocalDelay(now: 104, lastAuthenticated: 103.9, schedulerDelay: 0) && m.pending == nil, "authenticated input prevents a stale diagnostic reply from closing a live peer")
-    let late = m.begin(now: 105)!
-    try Check.that(m.discardExpiredAfterLocalDelay(now: 112, lastAuthenticated: 105, schedulerDelay: 6), "local run-loop stall rechecks the peer instead of blaming it before queued callbacks run")
-    let fresh = m.begin(now: 112)!
-    try Check.that(!m.receive(late, now: 112.1) && m.pending?.0 == fresh, "late reply cannot satisfy replacement probe")
-    try Check.that(!m.discardExpiredAfterLocalDelay(now: 116, lastAuthenticated: 105, schedulerDelay: 0) && m.expired(now: 116), "one local stall does not disable subsequent dead-peer timeout")
+
+    let delayed = try probe(100)
+    try Check.that(m.nextProbe(now: 102, lastAuthenticated: 100, schedulerDelay: 0) == .wait, "a pending measurement does not queue extra probes")
+    let confirmation = try probe(103)
+    try Check.that(m.nextProbe(now: 110, lastAuthenticated: 100, schedulerDelay: 0) == .wait, "a delayed peer keeps its input channel during confirmation")
+    try Check.that(m.receive(delayed, now: 111) && m.snapshot?.rttMS == 11000 && !m.receive(confirmation, now: 111.1), "the original reply is still accepted after an eleven-second stall")
+    _ = try probe(120)
+    let second = try probe(123)
+    try Check.that(m.receive(second, now: 124), "a reply to the confirmation also establishes liveness")
+    _ = try probe(130); _ = try probe(133)
+    _ = try probe(145, last: 144)
+    try Check.that(!m.receive(second, now: 146), "authenticated traffic prevents reconnect while stale replies cannot satisfy a fresh probe")
+    _ = try probe(148); _ = try probe(170, last: 144, delay: 16)
+    _ = try probe(173)
+    try Check.that(m.nextProbe(now: 185, lastAuthenticated: 144, schedulerDelay: 0) == .reconnect, "a local scheduler stall gets another check and a persistently silent peer still reconnects")
 }
 
 func updateReleaseTests() throws {
@@ -54,6 +67,48 @@ func updateReleaseTests() throws {
     let latest = try PublicRelease.newest(try JSONSerialization.data(withJSONObject: [release("v0.4.2", beta: true)]), includeBeta: true)!
     try Check.that(!(AppVersion(version: "0.4.3", build: 17) < latest.version!), "older public releases are never offered as an upgrade")
     try Check.rejects("oversized update feeds fail closed") { _ = try PublicRelease.newest(Data(repeating: 32, count: 2 * 1024 * 1024 + 1), includeBeta: true) }
+}
+
+// Run the other main loop in a child so only one side stops answering TCP probes.
+func runLatencyTestPeer(port: UInt16, code: String, expected: String) throws {
+    let transport = try LocalTransport(code: code, device: UUID().uuidString, name: "Latency fixture", discovery: false)
+    defer { transport.stop() }
+    transport.start()
+    transport.connectLoopback(port: NWEndpoint.Port(rawValue: port)!, expected: expected)
+    RunLoop.main.run(until: Date().addingTimeInterval(35))
+}
+
+func delayedPeerNetworkTest() throws {
+    let code = try PairCode.create(), device = UUID().uuidString
+    let server = try LocalTransport(code: code, device: device, name: "Latency test", discovery: false)
+    var port: NWEndpoint.Port?, session: UUID?, samples = 0
+    server.onListening = { port = $0 }
+    server.onPeerDetails = { session = $0.first?.inputSession }
+    server.onMetrics = { _, _ in samples += 1 }
+    server.start()
+    defer { server.stop() }
+    waitFor { port != nil }
+    guard let port else { throw ClipError.invalid("No loopback listener") }
+    let child = Process()
+    guard let executable = Bundle.main.executableURL else { throw ClipError.invalid("Test executable not found") }
+    child.executableURL = executable.standardizedFileURL
+    child.arguments = ["--latency-peer", String(port.rawValue), code, device]
+    try child.run()
+    var suspended = false
+    defer {
+        if suspended { _ = child.resume() }
+        if child.isRunning { child.terminate(); child.waitUntilExit() }
+    }
+    waitFor({ session != nil && samples > 0 }, seconds: 8)
+    guard let original = session, samples > 0, child.suspend() else { throw ClipError.invalid("Latency peer did not start") }
+    suspended = true
+    RunLoop.main.run(until: Date().addingTimeInterval(7))
+    try Check.that(session == original, "seven seconds of remote silence keep the authenticated TCP input socket")
+    guard child.resume() else { throw ClipError.invalid("Latency peer did not resume") }
+    suspended = false
+    let before = samples
+    waitFor { samples > before }
+    try Check.that(samples > before && session == original, "the same input session receives fresh measurements after the peer resumes")
 }
 
 func inputRecoveryNetworkTests() throws {
@@ -219,7 +274,36 @@ func persistedInputConsentTests() throws {
     try Check.that(mouse.enabled && !mouse.remoteEnabled && mouse.mode == .local, "unlock restores same-peer readiness without remote consent or a control session")
     mouse.setPeer(nil)
     try Check.that(remembered == id && !mouse.enabled, "network outage keeps persistent choice without capturing input")
-    mouse.setPeer(id); mouse.emergencyStop()
+    var advertised: [MousePacket] = []
+    mouse.send = { _, packet, done in
+        if packet.kind == .availability { advertised.append(packet) }
+        done(true)
+    }
+    mouse.setPeer(id)
+    try Check.that(advertised.map(\.enabled) == [true], "reconnect advertises saved readiness without a false off notification")
+    let event = CGEvent(source: nil)!
+    let token = UUID(), now = Date().addingTimeInterval(2)
+    mouse.displays = { [CGRect(x: 0, y: 0, width: 1000, height: 600)] }
+    mouse.receive(MousePacket(kind: .availability, enabled: true), from: id)
+    mouse.receive(MousePacket(kind: .enter, token: token, side: .left, fraction: 0.5), from: id, now: now)
+    var released: Set<Int> = []
+    mouse.onRelease = { released = $0 }
+    mouse.receive(MousePacket(kind: .input, token: token, action: .down, button: 0), from: id, now: now)
+    _ = mouse.handle(.tapDisabledByTimeout, event: event)
+    try Check.that(released == [0] && mouse.mode == .local, "capture timeout releases the pressed mouse button and invalidates the control session")
+    try Check.that(!mouse.enabled && remembered == id && mouse.sharingRequested && mouse.maintenanceInterval != nil && advertised.last?.offReason == "tapTimeout", "macOS capture timeout keeps same-peer consent and schedules recovery")
+    mouse.suspend(.screenLock); mouse.tick()
+    try Check.that(!mouse.enabled && mouse.maintenanceInterval == nil, "capture cannot recover through screen lock")
+    mouse.resume(.screenLock)
+    _ = mouse.handle(.tapDisabledByTimeout, event: event)
+    mouse.tick()
+    try Check.that(mouse.enabled && mouse.mode == .local && advertised.last?.enabled == true, "a capture timeout restores readiness without restoring remote control")
+    _ = mouse.handle(.tapDisabledByUserInput, event: event)
+    mouse.tick()
+    try Check.that(!mouse.enabled && remembered == nil && mouse.maintenanceInterval == nil, "system-requested stop stays off across retries")
+    try mouse.setEnabled(true)
+    _ = mouse.handle(.tapDisabledByTimeout, event: event)
+    mouse.emergencyStop(); mouse.tick()
     try Check.that(remembered == nil && !mouse.sharingRequested, "emergency stop revokes the persisted choice")
     try mouse.setEnabled(true); mouse.setPeer(UUID().uuidString)
     try Check.that(remembered == nil && !mouse.enabled, "another authenticated device cannot inherit the stored choice")
