@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 57
+
+Use the controlling Mac’s configured three- or four-finger swipe to switch desktops or open Mission Control while a password field is active. Keyboard sharing stays paused during Secure Input. Update both Macs.
+
 ## 0.4.4 build 56
 
 Move the pointer across the shared edge and left-click even if a password field was already open on either Mac. Update both Macs. Passwords stay on the Mac where you type them.

@@ -10,7 +10,7 @@ final class InputFixture {
     var gestures: [DockSwipePacket] = []
     var keys: [KeyboardPacket] = []
     var now = Date().addingTimeInterval(3)
-    init(keyboardResume: Bool = false, securePointerEntry: Bool = false) throws {
+    init(keyboardResume: Bool = false, securePointerEntry: Bool = false, secureDockSwipe: Bool = false) throws {
         a.displays = { [CGRect(x: 0, y: 0, width: 1000, height: 600)] }; b.displays = a.displays
         a.send = { [weak self] _, p, reply in self?.queue.append((true, FeaturePacket(mouse: p))); reply(true) }
         b.send = { [weak self] _, p, reply in self?.queue.append((false, FeaturePacket(mouse: p))); reply(true) }
@@ -19,8 +19,8 @@ final class InputFixture {
         b.onInput = { [weak self] p, _ in self?.inputs.append(p) }
         b.onGesture = { [weak self] p in self?.gestures.append(p) }
         b.onKeyboardInput = { [weak self] p in self?.keys.append(p) }
-        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry)
-        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry)
+        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe)
+        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe)
         try pump(); a.setSide(.right); try pump()
         try a.setEnabled(true); try b.setEnabled(true); try pump()
     }
@@ -65,13 +65,13 @@ func keyboardResumeTests() throws {
         f.a.secureInputEnabled = { sourceBlocked }
         f.b.secureInputEnabled = { destinationBlocked }
         f.a.tick(now: f.now); f.b.tick(now: f.now); try f.pump()
-        try Check.that(f.a.pointerOnly && f.b.pointerOnly && released == [12], "protection releases the shared key and keeps the pointer")
+        try Check.that(f.a.keyboardPausedForSecureInput && f.b.keyboardPausedForSecureInput && released == [12], "protection releases the shared key and keeps the pointer")
         f.b.receive(MousePacket(kind: .input, token: pointer, action: .move, dx: 5, flags: 0x20000), from: "A", now: f.now)
         try Check.that(f.inputs.last?.dx == 5 && f.inputs.last?.flags == 0, "pointer moves during protection without keyboard flags")
         try Check.that(!f.a.localKey(action: .down, keyCode: 19), "protected typing stays local")
         if sourceBlocked && destinationBlocked {
             f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
-            try Check.that(f.a.pointerOnly && f.b.pointerOnly, "one protected Mac keeps both keyboards paused")
+            try Check.that(f.a.keyboardPausedForSecureInput && f.b.keyboardPausedForSecureInput, "one protected Mac keeps both keyboards paused")
         }
         f.a.secureInputEnabled = { false }; f.b.secureInputEnabled = { false }
         f.a.tick(now: f.now); f.b.tick(now: f.now); try f.pump()
@@ -95,7 +95,7 @@ func keyboardResumeTests() throws {
         if let earlierOffer {
             f.b.receive(MousePacket(kind: .keyboardReady, token: pointer, keyboardOffer: UUID(), keyboardEcho: earlierOffer.keyboardOffer), from: "A")
         }
-        try Check.that(earlierOffer != nil && f.b.pointerOnly, "a new protected interval invalidates pending offers")
+        try Check.that(earlierOffer != nil && f.b.keyboardPausedForSecureInput, "a new protected interval invalidates pending offers")
         f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
         f.b.receiveKeyboard(KeyboardPacket(token: firstEpoch, action: .down, keyCode: 17), from: "A")
         try Check.that(f.keys.count == 3 && f.a.keyboardActive && f.b.keyboardActive, "previous keyboard token stays invalid across repeated pauses")
@@ -119,7 +119,7 @@ func securePointerEntryTests() throws {
             _ = source.localMove(point: edge, dx: dx, dy: 0, now: f.now)
             _ = source.localMove(point: edge, dx: dx, dy: 0, now: f.now.addingTimeInterval(0.2))
             try f.pump()
-            try Check.that(source.mode == .controlling && target.mode == .receiving && source.pointerOnly && target.pointerOnly,
+            try Check.that(source.mode == .controlling && target.mode == .receiving && source.keyboardPausedForSecureInput && target.keyboardPausedForSecureInput,
                            "cross into an already protected session in either direction")
             _ = source.localMove(point: edge, dx: dx * 3, dy: 5, flags: 0x20000, now: f.now.addingTimeInterval(0.3))
             _ = source.localButton(action: .down, button: 0); _ = source.localButton(action: .up, button: 0)
@@ -142,7 +142,7 @@ func securePointerEntryTests() throws {
     for t in [0.0, 0.2] { _ = f.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: f.now.addingTimeInterval(t)) }
     f.a.secureInputEnabled = { true }; f.a.tick(now: f.now)
     try f.pump()
-    try Check.that(f.a.pointerOnly && f.b.pointerOnly && f.a.mode == .controlling, "protection starting during handoff still allows acceptance")
+    try Check.that(f.a.keyboardPausedForSecureInput && f.b.keyboardPausedForSecureInput && f.a.mode == .controlling, "protection starting during handoff still allows acceptance")
     let old = try InputFixture(keyboardResume: true)
     old.b.secureInputEnabled = { true }; old.b.tick(now: old.now); try old.pump()
     for t in [0.0, 0.2] { _ = old.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: old.now.addingTimeInterval(t)) }
@@ -153,7 +153,53 @@ func securePointerEntryTests() throws {
     }
 }
 
+func secureDockSwipeTests() throws {
+    guard DockSwipeAdapter.available else { return }
+    for axis in 1...2 {
+        for beginsBeforeProtection in [false, true] {
+            for controllerProtected in [false, true] {
+                let f = try InputFixture(keyboardResume: true, securePointerEntry: true, secureDockSwipe: true)
+                try f.enter()
+                let token = try f.token()
+                let protectedMac = controllerProtected ? f.a : f.b
+                func swipe(_ phase: Int) throws {
+                    let packet = DockSwipePacket(token: token, axis: axis, phase: phase, progress: 0.5)
+                    try Check.that(f.a.localGesture(packet), "remote Mac owns the recognized swipe")
+                    try f.pump()
+                }
+                if beginsBeforeProtection { try swipe(1) }
+                protectedMac.secureInputEnabled = { true }; protectedMac.tick(now: f.now); try f.pump()
+                if !beginsBeforeProtection { try swipe(1) }
+                try swipe(2)
+                let count = f.gestures.count
+                f.b.receiveGesture(DockSwipePacket(token: UUID(), axis: axis, phase: 2, progress: 0.6), from: "A")
+                f.b.receiveGesture(DockSwipePacket(token: token, axis: axis, phase: 2, progress: 0.6), from: "wrong-peer")
+                f.b.receiveKeyboard(KeyboardPacket(token: token, action: .down, keyCode: 10), from: "A")
+                try Check.that(f.gestures.count == count && f.keys.isEmpty && !f.a.keyboardActive && !f.b.keyboardActive,
+                               "protected swipe preserves peer, token, and keyboard boundaries")
+                let end = controllerProtected ? 8 : 4
+                if beginsBeforeProtection { try swipe(end) }
+                protectedMac.secureInputEnabled = { false }; protectedMac.tick(now: f.now); try f.pump()
+                if !beginsBeforeProtection { try swipe(end) }
+                try Check.that(f.gestures.map(\.phase) == [1, 2, end] && f.gestures.allSatisfy { $0.axis == axis && $0.token == token },
+                               "Dock swipe keeps its axis, phases, and pointer session across protection changes")
+                try Check.that(f.a.mode == .controlling && f.b.mode == .receiving && f.a.keyboardActive && f.b.keyboardActive,
+                               "protection ending resumes typing in the same pointer session")
+            }
+        }
+    }
+    let legacy = try InputFixture(keyboardResume: true, securePointerEntry: true)
+    try legacy.enter()
+    let token = try legacy.token()
+    legacy.b.secureInputEnabled = { true }; legacy.b.tick(now: legacy.now); try legacy.pump()
+    let packet = DockSwipePacket(token: token, axis: 1, phase: 1, progress: 0)
+    try Check.that(!legacy.a.localGesture(packet), "older peers retain their protected-swipe behavior")
+    legacy.b.receiveGesture(packet, from: "A")
+    try Check.that(legacy.gestures.isEmpty && legacy.b.mode == .receiving, "unnegotiated protected swipe cannot be injected")
+}
+
 func inputBoundaryTests() throws {
+    try secureDockSwipeTests()
     try securePointerEntryTests()
     try keyboardResumeTests()
     for action in [MousePacket.Action.move, .down, .scroll] {
@@ -161,14 +207,14 @@ func inputBoundaryTests() throws {
         let count = f.inputs.count
         f.b.secureInputEnabled = { true }
         f.b.receive(MousePacket(kind: .input, token: token, action: action, dx: 1, dy: 1), from: "A", now: f.now)
-        try Check.that(f.inputs.count == count + (action == .scroll ? 0 : 1) && f.b.pointerOnly,
+        try Check.that(f.inputs.count == count + (action == .scroll ? 0 : 1) && f.b.keyboardPausedForSecureInput,
             "secure input allows plain pointer motion and clicks, and blocks scroll")
         try f.pump()
-        try Check.that(f.a.pointerOnly && !f.a.keyboardActive, "both peers switch to pointer only")
+        try Check.that(f.a.keyboardPausedForSecureInput && !f.a.keyboardActive, "both peers switch to pointer only")
         f.b.receiveKeyboard(KeyboardPacket(token: token, action: .down, keyCode: 0), from: "A")
         f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
         f.b.receiveKeyboard(KeyboardPacket(token: token, action: .up, keyCode: 0), from: "A")
-        try Check.that(f.keys.isEmpty && f.b.pointerOnly, "old-token keys stay blocked after secure input clears")
+        try Check.that(f.keys.isEmpty && f.b.keyboardPausedForSecureInput, "old-token keys stay blocked after secure input clears")
         f.b.receive(MousePacket(kind: .input, token: token, action: .move, dx: 4, flags: 0x20000), from: "A")
         try Check.that(f.inputs.last?.flags == 0, "pointer only strips keyboard modifiers")
     }

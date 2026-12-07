@@ -576,7 +576,7 @@ func mousePacingTests() throws {
     let beforeSecureCompletion = sent.count
     pendingReplies.removeFirst()(true)
     pendingReplies.removeFirst()(true)
-    try Check.that(mouse.pointerOnly && sent.dropFirst(beforeSecureCompletion).allSatisfy { $0.action != .move },
+    try Check.that(mouse.keyboardPausedForSecureInput && sent.dropFirst(beforeSecureCompletion).allSatisfy { $0.action != .move },
                    "send completion cannot drain motion after secure input activates")
     mouse.secureInputEnabled = { false }; mouse.tick(now: now)
     mouse.endSession(); now = now.addingTimeInterval(2); try enter()
@@ -585,7 +585,7 @@ func mousePacingTests() throws {
     let count = sent.count
     mouse.secureInputEnabled = { true }
     _ = mouse.localMove(point: .zero, dx: 20, dy: 0, flags: 0x20000, now: now)
-    try Check.that(mouse.pointerOnly && sent.dropFirst(count).contains { $0.action == .move && $0.dx == 20 && $0.flags == 0 },
+    try Check.that(mouse.keyboardPausedForSecureInput && sent.dropFirst(count).contains { $0.action == .move && $0.dx == 20 && $0.flags == 0 },
                    "new movement during Secure Input carries plain pointer deltas")
 }
 

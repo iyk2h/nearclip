@@ -35,7 +35,7 @@ NearClip skips clipboard entries marked as confidential or transient by their so
 
 Check **Mouse & Keyboard** on both Macs. If a password field has enabled macOS Secure Input, enter the password on the Mac that shows the field.
 
-With build 56 or later on both Macs, push the pointer across the shared edge as usual. Pointer movement and left clicks work while the field is open. Keyboard sharing resumes when both Macs leave Secure Input. If either Mac has an older build and the pointer cannot cross, finish the protected input, leave the field, and try the edge again.
+With build 56 or later on both Macs, push the pointer across the shared edge as usual. Pointer movement and left clicks work while the field is open. If the pointer works but swiping between desktops stops while a password field is open, update both Macs to build 57 or later. Use the finger count configured on the controlling Mac. Keyboard sharing resumes when both Macs leave Secure Input. If either Mac has an older build and the pointer cannot cross, finish the protected input, leave the field, and try the edge again.
 
 ## Connection fails after sleep or a network change
 

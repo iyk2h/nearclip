@@ -18,7 +18,7 @@ The reverse-direction test on build 28 reached the destination but moved desktop
 
 ## Session boundaries
 
-A current authenticated session, receiving role, both input choices, and the negotiated capability are required. Secure Event Input stops control. Disconnect, timeout, lock, pause, and session end cancel the active received gesture. A swipe without progress for eight seconds also cancels, even if connection heartbeats continue.
+A current authenticated session, receiving role, both input choices, and the negotiated capability are required. With build 57 on both Macs, a recognized Dock swipe can start, continue, finish, or cancel during Secure Input while the keyboard stays paused. Both peers must negotiate `secure-dock-swipe-v1`. Older peers pause swipes during Secure Input. Disconnect, timeout, lock, pause, and session end cancel the active received gesture. A swipe without progress for eight seconds also cancels, even if connection heartbeats continue.
 
 Duplicate starts cannot leak to the source Dock during remote control. Companion events remain suppressed while NearClip owns the swipe.
 
