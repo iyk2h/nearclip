@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 58
+
+Try typing into a web password field in Safari or Chrome on the paired Mac. Update both Macs. System password prompts still require the keyboard on the Mac showing the prompt. Browser compatibility is experimental.
+
 ## 0.4.4 build 57
 
 Use the controlling Mac’s configured three- or four-finger swipe to switch desktops or open Mission Control while a password field is active. Keyboard sharing stays paused during Secure Input. Update both Macs.

@@ -10,7 +10,7 @@ final class InputFixture {
     var gestures: [DockSwipePacket] = []
     var keys: [KeyboardPacket] = []
     var now = Date().addingTimeInterval(3)
-    init(keyboardResume: Bool = false, securePointerEntry: Bool = false, secureDockSwipe: Bool = false) throws {
+    init(keyboardResume: Bool = false, securePointerEntry: Bool = false, secureDockSwipe: Bool = false, browserKeyboard: Bool = false) throws {
         a.displays = { [CGRect(x: 0, y: 0, width: 1000, height: 600)] }; b.displays = a.displays
         a.send = { [weak self] _, p, reply in self?.queue.append((true, FeaturePacket(mouse: p))); reply(true) }
         b.send = { [weak self] _, p, reply in self?.queue.append((false, FeaturePacket(mouse: p))); reply(true) }
@@ -19,8 +19,8 @@ final class InputFixture {
         b.onInput = { [weak self] p, _ in self?.inputs.append(p) }
         b.onGesture = { [weak self] p in self?.gestures.append(p) }
         b.onKeyboardInput = { [weak self] p in self?.keys.append(p) }
-        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe)
-        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe)
+        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe, supportsBrowserKeyboard: browserKeyboard)
+        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe, supportsBrowserKeyboard: browserKeyboard)
         try pump(); a.setSide(.right); try pump()
         try a.setEnabled(true); try b.setEnabled(true); try pump()
     }
@@ -68,7 +68,11 @@ func keyboardResumeTests() throws {
         try Check.that(f.a.keyboardPausedForSecureInput && f.b.keyboardPausedForSecureInput && released == [12], "protection releases the shared key and keeps the pointer")
         f.b.receive(MousePacket(kind: .input, token: pointer, action: .move, dx: 5, flags: 0x20000), from: "A", now: f.now)
         try Check.that(f.inputs.last?.dx == 5 && f.inputs.last?.flags == 0, "pointer moves during protection without keyboard flags")
-        try Check.that(!f.a.localKey(action: .down, keyCode: 19), "protected typing stays local")
+        let held = f.a.localKey(action: .down, keyCode: 19)
+        try Check.that(held == (!sourceBlocked && destinationBlocked),
+                       "a remote password cannot spill into a local app; a local secure field keeps its own input")
+        try f.pump()
+        try Check.that(f.keys.count == 1, "no password key is transmitted while the peer is protected")
         if sourceBlocked && destinationBlocked {
             f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
             try Check.that(f.a.keyboardPausedForSecureInput && f.b.keyboardPausedForSecureInput, "one protected Mac keeps both keyboards paused")
@@ -78,7 +82,8 @@ func keyboardResumeTests() throws {
         try Check.that(f.a.keyboardActive && f.b.keyboardActive && f.a.mode == .controlling && f.b.mode == .receiving,
                        "keyboard resumes without a pointer handoff")
         f.b.receiveKeyboard(KeyboardPacket(token: pointer, action: .down, keyCode: 17), from: "A", now: f.now)
-        _ = f.a.localKey(action: .down, keyCode: 19, isRepeat: true)
+        try Check.that(f.a.localKey(action: .down, keyCode: 19, isRepeat: true),
+                       "a held key cannot start typing into the local app when keyboard sharing resumes")
         _ = f.a.localKey(action: .up, keyCode: 19)
         _ = f.b.localKey(action: .up, keyCode: 36)
         try f.pump()
@@ -99,6 +104,41 @@ func keyboardResumeTests() throws {
         f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
         f.b.receiveKeyboard(KeyboardPacket(token: firstEpoch, action: .down, keyCode: 17), from: "A")
         try Check.that(f.keys.count == 3 && f.a.keyboardActive && f.b.keyboardActive, "previous keyboard token stays invalid across repeated pauses")
+    }
+}
+
+func browserKeyboardTests() throws {
+    let f = try InputFixture(keyboardResume: true, securePointerEntry: true, browserKeyboard: true)
+    try f.enter()
+    var webField = true
+    f.b.browserPasswordFocused = { webField }
+    f.b.secureInputEnabled = { true }
+    // Start typing immediately after focus changes, before the next maintenance tick.
+    for key in [18, 19, 20, 21] {
+        _ = f.a.localKey(action: .down, keyCode: key)
+        _ = f.a.localKey(action: .up, keyCode: key)
+        try f.pump()
+    }
+    try Check.that(f.a.browserKeyboardActive && f.b.browserKeyboardActive, "paired keyboard stays usable in the receiver's web password field")
+    try Check.that(f.keys.map(\.keyCode) == [18,18,19,19,20,20,21,21], "only the ordinary keyboard channel carries dummy 1234")
+    _ = f.a.localKey(action: .down, keyCode: 22)
+    webField = false
+    try f.pump()
+    try Check.that(f.keys.count == 8 && f.a.keyboardPausedForSecureInput, "changing focus to a protected system dialog drops the in-flight key")
+    webField = true
+    f.b.tick(now: f.now); try f.pump()
+    f.a.secureInputEnabled = { true }
+    _ = f.a.localKey(action: .down, keyCode: 21); try f.pump()
+    try Check.that(f.keys.count == 8 && !f.b.keyboardActive, "the sending Mac never captures locally protected typing")
+    f.a.secureInputEnabled = { false }
+    f.a.tick(now: f.now); try f.pump()
+    try Check.that(f.a.browserKeyboardActive, "ordinary input resumes without crossing the edge again")
+    _ = f.a.localKey(action: .down, keyCode: 23)
+    f.b.secureInputEnabled = { false }
+    try f.pump()
+    try Check.that(f.keys.count == 8 && f.a.keyboardActive, "a delayed password key cannot land in the next unprotected app")
+    try Check.rejects("browser availability is limited to a protected receiving context") {
+        try MousePacket(kind: .availability, enabled: true, secureInputActive: false, acceptsBrowserKeyboard: true).validate()
     }
 }
 
@@ -199,6 +239,7 @@ func secureDockSwipeTests() throws {
 }
 
 func inputBoundaryTests() throws {
+    try browserKeyboardTests()
     try secureDockSwipeTests()
     try securePointerEntryTests()
     try keyboardResumeTests()
