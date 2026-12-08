@@ -546,6 +546,22 @@ func mousePacingTests() throws {
         try Check.that(mouse.mode == .controlling, "pacing test starts with accepted control")
         sent = []
     }
+    var pins: [CGPoint] = []
+    mouse.pinSourceCursor = { pins.append($0); return true }
+    try enter()
+    let center = CGPoint(x: 500, y: 300)
+    let inside = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: 547, y: 307), mouseButton: .left)!
+    inside.setIntegerValueField(.mouseEventDeltaX, value: 47)
+    inside.setIntegerValueField(.mouseEventDeltaY, value: 7)
+    try Check.that(mouse.handle(.mouseMoved, event: inside) == nil && pins == [center, center] &&
+                   sent.filter { $0.action == .move }.map(\.dx) == [47], "interior motion pins the source and sends its physical delta only once")
+    mouse.pinSourceCursor = { _ in false }; sent = []
+    try Check.that(mouse.handle(.mouseMoved, event: inside) == nil && mouse.mode == .local && mouse.enabled &&
+                   sent.contains { $0.kind == .leave && $0.endReason == MouseEndReason.cursorCaptureFailed.rawValue } &&
+                   !sent.contains { $0.action == .move }, "failed cursor pin releases control before forwarding the movement")
+    try Check.that(mouse.handle(.mouseMoved, event: inside) != nil, "subsequent local motion passes through after capture fails")
+    mouse.pinSourceCursor = { _ in true }
+    now = now.addingTimeInterval(1)
     try enter()
     _ = mouse.localMove(point: .zero, dx: 1, dy: 2, now: now)
     try Check.that(sent.count == 1 && sent[0].dx == 1, "first cursor movement is sent without waiting for a timer tick")
