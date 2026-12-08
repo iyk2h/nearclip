@@ -7,16 +7,16 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed NearClip beta updates for macOS.</description>
     <sparkle:bundleIdentifier>dev.nearclip.mac</sparkle:bundleIdentifier>
     <item>
-      <title>NearClip 0.4.4 · build 72 beta</title>
-      <pubDate>Tue, 08 Dec 2026 07:15:06 +0000</pubDate>
-      <sparkle:version>72</sparkle:version>
-      <sparkle:shortVersionString>0.4.4 (build 72)</sparkle:shortVersionString>
+      <title>NearClip 0.4.4 · build 74 beta</title>
+      <pubDate>Tue, 08 Dec 2026 09:12:22 +0000</pubDate>
+      <sparkle:version>74</sparkle:version>
+      <sparkle:shortVersionString>0.4.4 (build 74)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
       <description>Update within NearClip, then restart. Pairing and settings are kept. Input sharing remains experimental.</description>
-      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build72/NearClip-0.4.4-build72-macOS.zip" sparkle:edSignature="zPqqX4S0apLCwtXQsYiL2NM0GlT4/9D1Mic/oqgBYm8TCvMsDFnBi8JuflzMO4k5UZ2pK06zuuVdOqfufsIsAw==" length="3107798" type="application/octet-stream"></enclosure>
+      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build74/NearClip-0.4.4-build74-macOS.zip" sparkle:edSignature="yIcwb/x5WqABu1lo0oQ/J+lSOAYyp3KKqdaUkc9IRjv/ve6heAmTj+vqpulkf2x0g51IthgdkGbRjSajH94AAw==" length="3111132" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: xdtrPyZHx8O2T5bFukEJ6mH1FkPxxQGmiv8ZGa72ErZJuZKGrw+EF8Rq1hsaWoQ6u8MhuTiH60wS1DRvwMKQCQ==
+edSignature: bdWCTIko3GcsLUJYg+G2d9wVK9m5+2243HxQumK30/lMDEGWOc7+HrxQMkoqLfKzMkE1SRN6xco2SLocPIsQBw==
 length: 1414
 -->
