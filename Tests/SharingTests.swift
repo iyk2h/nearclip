@@ -26,19 +26,31 @@ func sharingProtocolTests() throws {
         }
     }
     let movieID = UUID()
-    guard let movie = PreparedDragFile(movieNamed: "capture.MOV", id: movieID) else { throw ClipError.invalid("MOV staging failed") }
+    guard let movie = PreparedDragFile(fileNamed: "capture.MOV", id: movieID) else { throw ClipError.invalid("MOV staging failed") }
     let offer = FilePacket(kind: .offer, id: movieID, name: "capture.MOV", size: 64 * 1024 * 1024)
     let release = Date()
-    try Check.that(!movie.consumeMovieOffer(offer) && (try Data(contentsOf: movie.url)).isEmpty, "movie hover exposes no file contents")
-    movie.releaseMovie(now: release)
+    try Check.that(!movie.consumeTransferOffer(offer) && (try Data(contentsOf: movie.url)).isEmpty, "movie hover exposes no file contents")
+    movie.releaseForTransfer(now: release)
     var wrongFile = offer; wrongFile.name = "other.mov"
-    try Check.that(!movie.consumeMovieOffer(wrongFile) && !movie.consumeMovieOffer(offer, now: release.addingTimeInterval(6)), "movie handoff checks the released name and deadline")
-    try Check.that(movie.consumeMovieOffer(offer) && !movie.consumeMovieOffer(offer), "movie over 20 MiB is accepted once through the regular file channel")
+    try Check.that(!movie.consumeTransferOffer(wrongFile) && !movie.consumeTransferOffer(offer, now: release.addingTimeInterval(6)), "movie handoff checks the released name and deadline")
+    try Check.that(movie.consumeTransferOffer(offer) && !movie.consumeTransferOffer(offer), "movie over 20 MiB is accepted once through the regular file channel")
     let original = Data([1, 2, 3])
-    guard let incoming = movie.movieTransferURL else { throw ClipError.invalid("Missing movie transfer URL") }
+    guard let incoming = movie.transferURL else { throw ClipError.invalid("Missing movie transfer URL") }
     try original.write(to: incoming)
-    try movie.commitMovie(incoming)
+    try movie.commitReceivedFile(incoming)
     try Check.that((try Data(contentsOf: movie.url)) == original && movie.verified, "verified movie atomically replaces the empty hover file")
+    let zipID = UUID()
+    guard let zip = PreparedDragFile(fileNamed: "sample.ZIP", id: zipID), let incomingZip = zip.transferURL else {
+        throw ClipError.invalid("ZIP hover staging failed")
+    }
+    let zipBytes = Data(repeating: 0xAB, count: 274_000)
+    let zipOffer = FilePacket(kind: .offer, id: zipID, name: "sample.ZIP", size: Int64(zipBytes.count))
+    try Check.that(!zip.consumeTransferOffer(zipOffer) && (try Data(contentsOf: zip.url)).isEmpty, "ZIP hover advertises a local URL before release")
+    zip.releaseForTransfer()
+    try Check.that(zip.consumeTransferOffer(zipOffer) && zip.take() == nil, "ZIP release waits for the matching transfer to finish")
+    try zipBytes.write(to: incomingZip)
+    try zip.commitReceivedFile(incomingZip)
+    try Check.that((try Data(contentsOf: zip.url)) == zipBytes, "ZIP drop publishes the received bytes at the hover URL")
     var staged: PreparedDragFile? = try PreparedDragFile(offer: imageOffer)
     let discarded = staged!.url.deletingLastPathComponent()
     staged!.verified = true
@@ -549,17 +561,17 @@ func mousePacingTests() throws {
     var pins: [CGPoint] = []
     mouse.pinSourceCursor = { pins.append($0); return true }
     try enter()
-    let center = CGPoint(x: 500, y: 300)
+    let departure = CGPoint(x: 999, y: 300)
     let inside = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: 547, y: 307), mouseButton: .left)!
     inside.setIntegerValueField(.mouseEventDeltaX, value: 47)
     inside.setIntegerValueField(.mouseEventDeltaY, value: 7)
-    try Check.that(mouse.handle(.mouseMoved, event: inside) == nil && pins == [center] &&
-                   sent.filter { $0.action == .move }.map(\.dx) == [47], "the tap forwards physical movement without waiting for WindowServer")
+    try Check.that(mouse.handle(.mouseMoved, event: inside) == nil && pins == [departure] &&
+                   sent.filter { $0.action == .move }.map(\.dx) == [47], "handoff parks at the departure point and the tap immediately forwards physical movement")
     for _ in 0..<20 { _ = mouse.handle(.mouseMoved, event: inside) }
     try Check.that(pins.count == 1, "a burst of movement performs no synchronous cursor warps inside the event tap")
     mouse.tick(now: now)
     mouse.tick(now: now.addingTimeInterval(0.01))
-    try Check.that(pins == [center, center], "one maintenance tick pins the source for the whole burst and idle ticks leave it alone")
+    try Check.that(pins == [departure, departure], "one maintenance tick pins the source for the whole burst and idle ticks leave it alone")
     mouse.pinSourceCursor = { _ in false }
     _ = mouse.handle(.mouseMoved, event: inside)
     mouse.tick(now: now.addingTimeInterval(0.02))

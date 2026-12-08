@@ -87,10 +87,14 @@ func keyboardSharingTests() throws {
     for optionKey in [58, 61] {
         _ = a.localKey(action: .modifiers, keyCode: optionKey, flags: option | caps)
         try pump()
+        let departure = CGPoint(x: 999, y: 300)
+        let alreadyHome = optionKey == 58
+        var hardware = alreadyHome ? departure : CGPoint(x: 995, y: 305)
         var returnPoints: [CGPoint] = []
-        var revealedAt: [CGPoint?] = []
-        a.placeCursor = { returnPoints.append($0) }
-        a.showSourceCursor = { _ in revealedAt.append(returnPoints.last) }
+        var revealedAt: [CGPoint] = []
+        a.cursorLocation = { hardware }
+        a.placeCursor = { hardware = $0; returnPoints.append($0) }
+        a.showSourceCursor = { _ in revealedAt.append(hardware) }
         let beforeReturn = keys.count
         try Check.that(a.localKey(action: .down, keyCode: 53, flags: option | caps), "Option-Escape is consumed on the controller")
         let endedToken = queue.compactMap { $0.1.mouse }.first { $0.kind == .leave }?.token
@@ -104,9 +108,8 @@ func keyboardSharingTests() throws {
         b.onInput = nil
         try Check.that(a.mode == .local && b.mode == .local && a.enabled && b.enabled && a.sharingRequested && b.sharingRequested,
                        "returning the pointer keeps sharing enabled on both Macs")
-        let sourcePoint = CGPoint(x: 999, y: 300)
-        try Check.that(returnPoints == [sourcePoint] && revealedAt == [sourcePoint],
-                       "Option-Escape places the cursor at the exact edge departure point before revealing it once")
+        try Check.that(returnPoints == (alreadyHome ? [] : [departure]) && revealedAt == [departure],
+                       "Option-Escape corrects only actual drift and reveals the pointer once at its departure point")
         try Check.that(a.lastEndReason == .returnShortcut && b.lastEndReason == .returnShortcut,
                        "both Macs can distinguish a shortcut return from a disconnect")
         try Check.that(keys.count == beforeReturn && released == [optionKey], "the peer releases Option without receiving Escape")
@@ -219,6 +222,9 @@ func numberedMacSwitchTests() throws {
     a.displays = { [CGRect(x: 0, y: 0, width: 900, height: 700)] }
     b.displays = { [CGRect(x: -800, y: 0, width: 800, height: 600), CGRect(x: 0, y: 0, width: 850, height: 650)] }
     a.cursorLocation = { startA }; b.cursorLocation = { startB }
+    var pinsA: [CGPoint] = [], pinsB: [CGPoint] = []
+    a.pinSourceCursor = { pinsA.append($0); return true }
+    b.pinSourceCursor = { pinsB.append($0); return true }
     var warpsA: [CGPoint] = [], warpsB: [CGPoint] = []
     a.placeCursor = { warpsA.append($0) }; b.placeCursor = { warpsB.append($0) }
     var keys: [KeyboardPacket] = []
@@ -253,8 +259,8 @@ func numberedMacSwitchTests() throws {
     try Check.that(b.indicatorPoint == CGPoint(x: startB.x + 5, y: startB.y + 3), "the first motion continues from the receiver's native coordinates")
     try Check.that(press(a, 18, chord), "selecting slot 1 returns the controller")
     try pump()
-    try Check.that(a.mode == .local && b.mode == .local && warpsA == [startA] && a.enabled && b.enabled,
-                   "return restores the exact source point, even inside the normal edge inset")
+    try Check.that(a.mode == .local && b.mode == .local && warpsA.isEmpty && pinsA == [startA] && a.enabled && b.enabled,
+                   "numbered switching holds the departure point and needs no return warp")
     a.bindings = custom
     try Check.that(press(a, 40, 0x140000), "a recorded non-digit switches Macs")
     try pump()
@@ -273,6 +279,8 @@ func numberedMacSwitchTests() throws {
     try pump()
     try Check.that(b.mode == .controlling && a.indicatorPoint == startA, "both keyboards agree on slot order after a layout edit")
     _ = press(b, 83, chord); try pump()
+    try Check.that(pinsB == [startB] && warpsB.isEmpty,
+                   "the controller stays at its negative-coordinate departure point on an external display")
     a.bindings.left = InputChord(code: 18, flags: alternate)
     a.bindings.right = InputChord(code: 19, flags: alternate)
     try Check.that(!press(a, 18, chord) && !press(a, 20, alternate) && !press(a, 18, alternate | 0x100000) && packets.isEmpty,

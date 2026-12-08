@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.4 build 74
+
+Drag a ZIP into a chat that accepts file attachments. The chat can recognize the file while you hold it over the composer. NearClip delivers the verified archive when you release the button.
+
+## 0.4.4 build 73
+
+While you control the other Mac, NearClip keeps this Mac’s pointer at its departure point. Option–Escape reveals it there and only repositions it if it has drifted.
+
 ## 0.4.4 build 72
 
 Return with Option–Escape to put the pointer back where it left the controlling Mac. NearClip restores the position before showing the pointer. Crossing back through the shared edge still uses the height where you crossed.

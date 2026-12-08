@@ -621,8 +621,7 @@ final class MouseSharing {
     // Filtering an event from local apps does not pin the hardware cursor.
     // A Finder drag keeps its own anchor until its local drag session ends.
     private func holdSourceCursor() -> Bool {
-        let anchor = CGPoint(x: floor(originRect.midX), y: floor(originRect.midY))
-        guard pinSourceCursor(anchor) else {
+        guard pinSourceCursor(origin) else {
             endSession(reason: .cursorCaptureFailed)
             return false
         }
@@ -708,7 +707,7 @@ final class MouseSharing {
     }
     private func requestHandoff(at point: CGPoint, rect: CGRect, now: Date, atPointer: Bool = false) {
         requestedAtPointer = atPointer
-        origin = point; originRect = rect
+        origin = ScreenGeometry.project(point, displays: [rect]); originRect = rect
         releasedReturn = nil
         token = UUID(); mode = .requesting; edgePush = EdgePush(); lastHeard = now; lastEndReason = nil
         if protectedPointerAvailable { protectActiveInput() }
@@ -1119,7 +1118,12 @@ final class MouseSharing {
                 let home = wasAtPointer || reason == .returnShortcut ? origin : ScreenGeometry.clamp(origin, to: originRect, inset: 24)
                 point = ScreenGeometry.project(home, displays: displays())
             }
-            placeCursor(point)
+            let before = reason == .returnShortcut ? cursorLocation() : nil
+            if before != point { placeCursor(point) }
+            if native, let before {
+                let distance = hypot(before.x - point.x, before.y - point.y)
+                logger.notice("shortcut_return correction_pt=\(distance, format: .fixed(precision: 2), privacy: .public)")
+            }
         }
         revealSourceCursor()
         if notify, let oldToken { emit(MousePacket(kind: .leave, token: oldToken, fraction: fraction, endReason: reason.rawValue)) }

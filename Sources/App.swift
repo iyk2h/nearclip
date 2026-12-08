@@ -1450,8 +1450,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 }
                 if (self.mouse.returningFile ? self.mouse.mode == .controlling : self.mouse.mode == .receiving), self.heldDrop?.isDragging != true, let name = self.mouse.draggedFileName {
                     if self.preparedDrop == nil, !self.files.busy, let id = self.mouse.incomingFileDragID,
-                       let movie = PreparedDragFile(movieNamed: name, id: id), let type = PreparedDragFile.movieType(name) {
-                        self.preparedDrop = movie
+                       let type = PreparedDragFile.stagedFileType(name), let staged = PreparedDragFile(fileNamed: name, id: id) {
+                        self.preparedDrop = staged
                         self.fileBadge.setThumbnail(NSWorkspace.shared.icon(for: type))
                     }
                     self.fileBadge.show(name, at: self.mouse.indicatorPoint)
@@ -1510,8 +1510,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         files.onComplete = { [weak self] url in
             guard let self else { return }
             let direct = self.directDrop; self.directDrop = false
-            if let movie = self.preparedDrop, let url, movie.movieTransferURL == url, movie.released {
-                do { try movie.commitMovie(url) }
+            if let staged = self.preparedDrop, let url, staged.transferURL == url, staged.released {
+                do { try staged.commitReceivedFile(url) }
                 catch {
                     self.discardPreparedDrop()
                     self.fileLabel.stringValue = error.localizedDescription
@@ -1537,7 +1537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let matchesImage = image?.id == id && image?.url.lastPathComponent == name
         if matchesImage, let image, let held = heldDrop, held.id == id, held.pinRelease(at: point) {
             appDrop = AppFileDrop(id: id, name: name, point: point)
-            if image.usesFileTransfer { awaitMovieOffer(image); return false }
+            if image.usesFileTransfer { awaitFileOffer(image); return false }
             image.released = true
             dragImages.accept(id: id, destination: image.url)
             return true
@@ -1557,7 +1557,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         guard matchesImage, let image else { discardPreparedDrop(); return false }
         if image.usesFileTransfer {
             guard appDrop != nil else { discardPreparedDrop(); return false }
-            awaitMovieOffer(image)
+            awaitFileOffer(image)
             return false // The existing file channel streams the original after mouse-up.
         }
         // An unresolved app drop keeps the verified file available for a local retry.
@@ -1572,12 +1572,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         } else { deliverPreparedDrop() }
         return true
     }
-    private func awaitMovieOffer(_ movie: PreparedDragFile) {
-        movie.releaseMovie()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak movie] in
-            guard let self, let movie, self.preparedDrop === movie, movie.movieReleaseDate != nil else { return }
+    private func awaitFileOffer(_ staged: PreparedDragFile) {
+        staged.releaseForTransfer()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak staged] in
+            guard let self, let staged, self.preparedDrop === staged, staged.releasedAt != nil else { return }
             self.discardPreparedDrop()
-            if self.appDrop?.id == movie.id { self.appDrop = nil }
+            if self.appDrop?.id == staged.id { self.appDrop = nil }
         }
     }
     private func startHeldDropIfReady(recheck: Bool = false) {
@@ -2075,8 +2075,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func receiveFile(_ offer: FilePacket) {
         guard !preview, enabled, window.attachedSheet == nil else { files.decline(id: offer.id); return }
-        if let movie = preparedDrop, let destination = movie.movieTransferURL, mouse.isReceivingDrop(offer.id),
-           movie.consumeMovieOffer(offer) {
+        if let staged = preparedDrop, let destination = staged.transferURL, mouse.isReceivingDrop(offer.id),
+           staged.consumeTransferOffer(offer) {
             directDrop = true
             files.accept(id: offer.id, destination: destination)
             return
