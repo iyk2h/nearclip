@@ -189,6 +189,8 @@ final class MouseSharing {
         }
         return mode == .controlling ? Self.moveInterval : mode == .local ? 1 : 0.1
     }
+    var hideSourceCursor: () -> CGDirectDisplayID? = { nil }
+    var showSourceCursor: (CGDirectDisplayID) -> Void = { _ in }
     private var hiddenOn: CGDirectDisplayID?
     private var lastPermissionCheck = Date.distantPast
     static let marker: Int64 = 0x4E434C4950
@@ -255,6 +257,11 @@ final class MouseSharing {
             }
         }
         if native {
+            hideSourceCursor = {
+                let id = CGMainDisplayID()
+                return CGDisplayHideCursor(id) == .success ? id : nil
+            }
+            showSourceCursor = { CGDisplayShowCursor($0) }
             placeCursor = { CGWarpMouseCursorPosition($0) }
             pinSourceCursor = { CGWarpMouseCursorPosition($0) == .success }
             secureInputEnabled = { IsSecureEventInputEnabled() }
@@ -550,10 +557,7 @@ final class MouseSharing {
             mode = .controlling; lastBeat = .distantPast
             resumeKeyboard()
             beganControl()
-            if native {
-                let id = CGMainDisplayID()
-                if CGDisplayHideCursor(id) == .success { hiddenOn = id }
-            }
+            hiddenOn = hideSourceCursor()
             if draggedFileName == nil, !holdSourceCursor() { return }
             if draggedFileName != nil {
                 if fileDragAnchor != nil, finishLocalPickup?(token) == true { fileDragAnchor = nil }
@@ -568,8 +572,8 @@ final class MouseSharing {
             draggedFileName = packet.draggedFileName
             pendingX = 0; pendingY = 0
             position = returnPosition(fraction: fraction, enteredAtPointer: requestedAtPointer, inset: 1)
-            if let id = hiddenOn { CGDisplayShowCursor(id); hiddenOn = nil }
-            if native { CGWarpMouseCursorPosition(position) }
+            placeCursor(position)
+            revealSourceCursor()
             if native { logger.notice("return_drag_controller_accepted") }
             emit(MousePacket(kind: .returnAccepted, token: token))
             onChange?()
@@ -704,7 +708,7 @@ final class MouseSharing {
     }
     private func requestHandoff(at point: CGPoint, rect: CGRect, now: Date, atPointer: Bool = false) {
         requestedAtPointer = atPointer
-        origin = atPointer ? point : ScreenGeometry.clamp(point, to: rect, inset: 24); originRect = rect
+        origin = point; originRect = rect
         releasedReturn = nil
         token = UUID(); mode = .requesting; edgePush = EdgePush(); lastHeard = now; lastEndReason = nil
         if protectedPointerAvailable { protectActiveInput() }
@@ -827,7 +831,7 @@ final class MouseSharing {
             localHeldKeys.removeAll()
             requestHandoff(at: point, rect: rect, now: Date(), atPointer: true)
         } else if destination != side && mode != .local {
-            endSession()
+            endSession(reason: .returnShortcut)
         }
         consumedSwitchKeys.insert(keyCode)
         return true
@@ -848,7 +852,7 @@ final class MouseSharing {
         }
         if mode == .controlling, chord == bindings.bringBack {
             consumedReturnKey = keyCode
-            endSession()
+            endSession(reason: .returnShortcut)
             return true
         }
         if consumedSwitchKeys.contains(keyCode) {
@@ -1047,6 +1051,10 @@ final class MouseSharing {
             post(packet, at: position)
         }
     }
+    private func revealSourceCursor() {
+        if let id = hiddenOn { showSourceCursor(id); hiddenOn = nil }
+    }
+
     private func returnPosition(fraction: Double, enteredAtPointer: Bool, inset: CGFloat = 24) -> CGPoint {
         if enteredAtPointer, let (edge, rect) = ScreenGeometry.entry(side: side, fraction: fraction, displays: displays()) {
             return ScreenGeometry.clamp(edge, to: rect, inset: inset)
@@ -1103,14 +1111,17 @@ final class MouseSharing {
             if native { for button in pressed { post(MousePacket(kind: .input, token: oldToken, action: .up, button: button), at: position) } }
             pressed = []
         }
-        if let id = hiddenOn { CGDisplayShowCursor(id); hiddenOn = nil }
         if old == .controlling, !cursorReturned {
             let point: CGPoint
             if let fraction {
                 point = returnPosition(fraction: fraction, enteredAtPointer: wasAtPointer)
-            } else { point = ScreenGeometry.project(origin, displays: displays()) }
+            } else {
+                let home = wasAtPointer || reason == .returnShortcut ? origin : ScreenGeometry.clamp(origin, to: originRect, inset: 24)
+                point = ScreenGeometry.project(home, displays: displays())
+            }
             placeCursor(point)
         }
+        revealSourceCursor()
         if notify, let oldToken { emit(MousePacket(kind: .leave, token: oldToken, fraction: fraction, endReason: reason.rawValue)) }
         if localBrowserField {
             localBrowserField = false

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 72
+
+Return with Option–Escape to put the pointer back where it left the controlling Mac. NearClip restores the position before showing the pointer. Crossing back through the shared edge still uses the height where you crossed.
+
 ## 0.4.4 build 71
 
 During mouse sharing, the controlling Mac sends movement immediately and repositions its own cursor on the next 120 Hz timer tick. Rapid trackpad input no longer makes a separate WindowServer cursor call for each movement. Returning control cancels pending repositioning.

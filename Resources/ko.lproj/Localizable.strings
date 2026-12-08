@@ -66,6 +66,7 @@
 "Connection address for this Mac" = "이 Mac의 연결 주소";
 "Connection authentication failed." = "연결 인증에 실패했어요.";
 "Connection changed" = "연결 변경";
+"Returned with a keyboard shortcut" = "단축키로 복귀";
 "Control ended" = "제어 종료";
 "Controlling" = "제어 중";
 "Copy" = "복사";

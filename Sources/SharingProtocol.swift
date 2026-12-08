@@ -133,7 +133,7 @@ struct ScreenLayout: Codable, Equatable {
 enum MouseEndReason: String {
     case stopped, connectionChanged, layoutChanged, disabled, peerEnded, notReady
     case localMotion, localButton, localKeyboard, localScroll, handoffCancelled
-    case timeout, returnEdge, sendFailed, secureInput, cursorCaptureFailed
+    case timeout, returnEdge, returnShortcut, sendFailed, secureInput, cursorCaptureFailed
     var explanation: String {
         switch self {
         case .stopped: return ui("Control ended")
@@ -148,6 +148,7 @@ enum MouseEndReason: String {
         case .localScroll: return ui("Local scrolling")
         case .handoffCancelled: return ui("Pointer left the edge or a button was pressed during handoff")
         case .timeout: return ui("Mouse control timed out")
+        case .returnShortcut: return ui("Returned with a keyboard shortcut")
         case .returnEdge: return ui("Pointer reached the return edge")
         case .cursorCaptureFailed: return ui("Couldn’t hold the pointer on the controlling Mac")
         case .sendFailed: return ui("Couldn’t send mouse control message")
