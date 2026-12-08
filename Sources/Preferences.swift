@@ -1,4 +1,5 @@
 import Foundation
+import Carbon
 
 struct DirectPeer: Codable, Equatable {
     let host: String
@@ -51,4 +52,33 @@ struct PairingAccess {
     mutating func close() { invited = false }
     mutating func didPair() { hasTrustedPeer = true; invited = false }
     mutating func didAuthenticate() { hasTrustedPeer = true }
+}
+
+enum MacSwitchShortcut: String, CaseIterable {
+    case controlOption, controlShift, off
+
+    static let preferenceKey = "macSwitchShortcut"
+    var modifiers: CGEventFlags {
+        switch self {
+        case .controlOption: return [.maskControl, .maskAlternate]
+        case .controlShift: return [.maskControl, .maskShift]
+        case .off: return []
+        }
+    }
+    var symbols: String {
+        switch self {
+        case .controlOption: return "⌃⌥"
+        case .controlShift: return "⌃⇧"
+        case .off: return ""
+        }
+    }
+    func destination(keyCode: Int, flags: UInt64) -> ScreenSide? {
+        let relevant: CGEventFlags = [.maskShift, .maskControl, .maskAlternate, .maskCommand, .maskSecondaryFn]
+        guard self != .off, CGEventFlags(rawValue: flags).intersection(relevant) == modifiers else { return nil }
+        switch keyCode {
+        case kVK_ANSI_1, kVK_ANSI_Keypad1: return .left
+        case kVK_ANSI_2, kVK_ANSI_Keypad2: return .right
+        default: return nil
+        }
+    }
 }

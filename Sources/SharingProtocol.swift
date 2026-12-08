@@ -111,6 +111,7 @@ struct FilePacket: Codable {
 }
 
 enum ScreenSide: String, Codable { case left, right
+    var slot: Int { self == .left ? 1 : 2 }
     var opposite: Self { self == .left ? .right : .left }
 }
 
@@ -189,7 +190,14 @@ struct MousePacket: Codable {
     var preparedImage: Bool? = nil
     var draggedFileName: String? = nil
     var motionSentAt: Double? = nil
+    // Advertised on availability and requested on an enter without an edge position.
+    var switchAtPointer: Bool? = nil
     func validate() throws {
+        if let switchAtPointer {
+            guard switchAtPointer, kind == .availability || (kind == .enter && fraction == nil && draggedFileName == nil && pointerOnlyEntry == nil) else {
+                throw ClipError.invalid(ui("Invalid mouse input."))
+            }
+        }
         if let offReason, kind != .availability || enabled != false || offReason.utf8.count > 32 {
             throw ClipError.invalid(ui("Invalid mouse input."))
         }
@@ -228,7 +236,7 @@ struct MousePacket: Codable {
         case .layout: guard layout != nil else { throw ClipError.invalid(ui("Missing screen layout.")) }
         case .switchDesktop: guard token != nil, side != nil else { throw ClipError.invalid(ui("Invalid mouse input.")) }
         case .returnFile: guard token != nil, fraction != nil, draggedFileName != nil else { throw ClipError.invalid(ui("Invalid file message.")) }
-        case .enter: guard token != nil, side != nil, fraction != nil else { throw ClipError.invalid(ui("Missing entry position.")) }
+        case .enter: guard token != nil, side != nil, fraction != nil || switchAtPointer == true else { throw ClipError.invalid(ui("Missing entry position.")) }
         case .input: guard token != nil, action != nil else { throw ClipError.invalid(ui("Missing input session.")) }
         default: guard token != nil else { throw ClipError.invalid(ui("Missing input session.")) }
         }

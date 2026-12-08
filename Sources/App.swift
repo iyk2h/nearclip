@@ -512,9 +512,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         language.setAccessibilityLabel(ui("Language"))
         language.target = self
         language.action = #selector(changeLanguage(_:))
+        let switchPicker = NSPopUpButton()
+        switchPicker.addItems(withTitles: [ui("Control + Option + number"), ui("Control + Shift + number"), ui("Off")])
+        switchPicker.selectItem(at: MacSwitchShortcut.allCases.firstIndex(of: mouse.switchShortcut)!)
+        switchPicker.setAccessibilityLabel(ui("Switch Macs by number"))
+        switchPicker.target = self; switchPicker.action = #selector(changeSwitchShortcut(_:))
         settingsContent = column([
             row([label(ui("Language"), size: 14, weight: .semibold), language]),
             label(ui("Reopen NearClip to change the language."), size: 11, color: .secondaryLabelColor),
+            separator(), row([label(ui("Switch Macs by number"), size: 13, weight: .semibold), switchPicker]),
             separator(), label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, idleInstallToggle,
             label(ui("When the Macs are connected, both must be idle for five minutes. File transfers finish first."), size: 11, color: .secondaryLabelColor),
             row([updateButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]), updateLabel,
@@ -557,6 +563,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         rebuildDevices()
         root.layoutSubtreeIfNeeded()
     }
+    @objc private func changeSwitchShortcut(_ sender: NSPopUpButton) {
+        guard MacSwitchShortcut.allCases.indices.contains(sender.indexOfSelectedItem) else { return }
+        mouse.switchShortcut = MacSwitchShortcut.allCases[sender.indexOfSelectedItem]
+        if !preview { UserDefaults.standard.set(mouse.switchShortcut.rawValue, forKey: MacSwitchShortcut.preferenceKey) }
+        refresh()
+    }
+
     @objc private func changeLanguage(_ sender: NSPopUpButton) {
         guard !preview else { return }
         let language = sender.indexOfSelectedItem == 1 ? "ko" : "en"
@@ -595,6 +608,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if !peers.isEmpty {
             featurePeer = ConnectedPeer(device: "B0000000-0000-0000-0000-000000000001", name: peers[0], connection: UUID(), features: Set(SharingFeature.supported), appVersion: AppVersion.current)
             mouse.setPeer(featurePeer!.device, supportsKeyboard: true, supportsGestures: true)
+            mouse.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true, switchAtPointer: true), from: featurePeer!.device)
         }
         if CommandLine.arguments.contains("--light") { NSApp.appearance = NSAppearance(named: .aqua) }
         if CommandLine.arguments.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
@@ -1092,6 +1106,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouse.setSide(.right); updateSharingUI()
         require(mouseHint.stringValue == ui("Move the pointer through the right edge to the other Mac."), "ready hint follows a layout change to the right")
         require(!inputShortcuts.isHidden, "input shortcuts are visible while sharing is on")
+        mouse.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true, switchAtPointer: true), from: "gesture-peer")
+        updateSharingUI()
+        require(inputShortcuts.stringValue.contains("⌃⌥1") && inputShortcuts.stringValue.contains("⌃⌥2"),
+                "main window shows both numbered shortcuts for a compatible pair")
+        let switchChoices = NSPopUpButton()
+        switchChoices.addItems(withTitles: ["default", "alternate", "off"])
+        switchChoices.selectItem(at: 1); changeSwitchShortcut(switchChoices)
+        require(inputShortcuts.stringValue.contains("⌃⇧2"), "changing shortcut updates sharing guidance immediately")
+        switchChoices.selectItem(at: 2); changeSwitchShortcut(switchChoices)
+        require(!inputShortcuts.stringValue.contains("⌃⇧2") && mouse.switchShortcut == .off, "disabled numbered shortcuts disappear from guidance")
+        switchChoices.selectItem(at: 0); changeSwitchShortcut(switchChoices)
         updateFeaturePeer([])
         showSettings(); require(!settingsContent.isHidden && sharingContent.isHidden && statusSummary.isHidden, "settings focus on preferences without duplicating sharing controls")
         require(!settingsHeading.isHidden && connectionHint.isHidden && updateLabel.isHidden, "settings opens without connection instructions or empty update status")
@@ -1186,6 +1211,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func configureSharing() {
         permissions = preview ? MousePermissions(accessibility: true, posting: true, monitoring: true) : MouseSharing.permissions
         mouse = MouseSharing(local: device, native: !preview)
+        if !preview, let value = UserDefaults.standard.string(forKey: MacSwitchShortcut.preferenceKey),
+           let preference = MacSwitchShortcut(rawValue: value) { mouse.switchShortcut = preference }
         mouse.onConsentChange = { [weak self] peer in
             guard let self, !self.preview, !self.terminating else { return }
             let consent = peer.flatMap { peer in (try? PairCode.group(self.code)).map { InputConsent(peer: peer, group: $0) } }
@@ -1825,6 +1852,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inputTitle.stringValue = featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse ? ui("Mouse & Keyboard") : ui("Mouse")
         mouseToggle.state = mouse.sharingRequested ? .on : .off
         inputShortcuts.isHidden = !mouse.sharingRequested
+        let numberedSwitchReady = mouse.peerSupportsNumberedSwitch && mouse.enabled && mouse.remoteEnabled && mouse.switchShortcut != .off
+        inputShortcuts.stringValue = numberedSwitchReady
+            ? ui("%1$@1 left · %1$@2 right · ⌘Esc return · ⌃⌥Esc turn off sharing", mouse.switchShortcut.symbols)
+            : ui("⌘Esc to return the pointer · ⌃⌥Esc to turn off sharing")
         let inputStatus = InputSharingStatus.resolve(requested: mouse.sharingRequested, connected: supportsMouse,
             inputReady: featurePeer?.inputReady == true, permissions: permissions.granted,
             captureEnabled: mouse.enabled, peerEnabled: mouse.remoteEnabled, paused: mouse.inputPauseMessage != nil)
@@ -1833,7 +1864,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         arrangement.update(peerID: supportsMouse ? featurePeer?.connection.uuidString : nil,
                            localName: preview ? "My MacBook" : deviceName,
                            peerName: featurePeer?.name ?? ui("other Mac"), side: mouse.side,
-                           editable: supportsMouse && !mouse.active)
+                           editable: supportsMouse && !mouse.active,
+                           shortcut: mouse.peerSupportsNumberedSwitch ? mouse.switchShortcut : .off)
         arrangementHint.stringValue = mouse.active ? ui("Press ⌘Esc on the controlling Mac to return the pointer before arranging screens.") : ui("Drag the screens to match your desk. Both Macs use this layout.")
         if featurePeer != nil && featurePeer?.inputReady == false {
             mouseHint.stringValue = mouse.sharingRequested

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 67
+
+Press **⌃⌥1** for the left Mac or **⌃⌥2** for the right Mac. Control starts at the pointer on that Mac. Swapping the screens in **Screen Layout** swaps their numbers on both Macs. Change or turn off the shortcut in Settings. Update both Macs to use numbered switching.
+
 ## 0.4.4 build 66
 
 The main window shows the connection first. When mouse sharing is ready, NearClip tells you which screen edge to use. Keyboard shortcuts appear when input sharing is on. Settings shows update progress and errors as they happen.

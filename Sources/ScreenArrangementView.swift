@@ -6,6 +6,7 @@ final class ScreenArrangementView: NSView {
     private var peerID: String?
     private var localName = ui("this Mac")
     private var peerName = ui("other Mac")
+    private var shortcut: MacSwitchShortcut = .off
     private var editable = false
     private var draggingLocal: Bool?
     private var dragStart = CGPoint.zero
@@ -27,11 +28,11 @@ final class ScreenArrangementView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool) {
+    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, shortcut: MacSwitchShortcut = .off) {
         if self.peerID != peerID || peerSide != side || !editable { cancelDrag() }
         self.peerID = peerID; self.localName = localName; self.peerName = peerName
-        peerSide = side; self.editable = editable
-        setAccessibilityValue(peerID == nil ? ui("Waiting for the other Mac") : (side == .right ? ui("This Mac on the left, %1$@ on the right", "\(peerName)") : ui("%1$@ on the left, this Mac on the right", "\(peerName)")))
+        peerSide = side; self.editable = editable; self.shortcut = shortcut
+        setAccessibilityValue(peerID == nil ? ui("Waiting for the other Mac") : (side == .right ? ui("1: this Mac on the left, 2: %1$@ on the right", "\(peerName)") : ui("1: %1$@ on the left, 2: this Mac on the right", "\(peerName)")))
         window?.invalidateCursorRects(for: self); needsDisplay = true
     }
     private var cardSize: NSSize { NSSize(width: min(188, max(100, (bounds.width - 64) / 2)), height: 112) }
@@ -103,7 +104,9 @@ final class ScreenArrangementView: NSView {
             drawCard(local: false, rect: frame(local: false, side: side), lifted: false)
             if peerID != nil { drawText("↔", rect: NSRect(x: bounds.midX - 12, y: 61, width: 24, height: 24), size: 16, color: .secondaryLabelColor) }
         }
-        let caption = peerID == nil ? ui("Connect a Mac to arrange screens") : draggingLocal == nil ? ui("Left screen  ·  Right screen") : ui("Release to apply on both Macs")
+        let sides = shortcut == .off ? ui("Left screen  ·  Right screen")
+            : ui("%1$@1 left  ·  %1$@2 right", shortcut.symbols)
+        let caption = peerID == nil ? ui("Connect a Mac to arrange screens") : draggingLocal == nil ? sides : ui("Release to apply on both Macs")
         drawText(caption, rect: NSRect(x: 12, y: 142, width: bounds.width - 24, height: 16), size: 10, color: .secondaryLabelColor)
         if window?.firstResponder === self, editable {
             NSColor.keyboardFocusIndicatorColor.setStroke(); background.lineWidth = 2; background.stroke()
@@ -123,7 +126,10 @@ final class ScreenArrangementView: NSView {
             NSColor.labelColor.withAlphaComponent(0.55).setFill()
             NSBezierPath(roundedRect: NSRect(x: screen.minX + 8, y: screen.minY + 7, width: screen.width - 16, height: 4), xRadius: 2, yRadius: 2).fill()
         }
-        drawText(local ? ui("this Mac") : peerName, rect: NSRect(x: screen.minX + 10, y: screen.minY + 31, width: screen.width - 20, height: 20), size: 13, weight: .semibold, color: connected ? .labelColor : .secondaryLabelColor)
+        let side = draggingLocal == nil ? peerSide : proposedSide
+        let number = (local ? side.opposite : side).slot
+        let name = local ? ui("this Mac") : peerName
+        drawText(peerID == nil ? name : "\(number) · \(name)", rect: NSRect(x: screen.minX + 10, y: screen.minY + 31, width: screen.width - 20, height: 20), size: 13, weight: .semibold, color: connected ? .labelColor : .secondaryLabelColor)
         drawText(local ? localName : (peerID == nil ? ui("Waiting for connection") : ui("Connected Mac")), rect: NSRect(x: screen.minX + 10, y: screen.minY + 54, width: screen.width - 20, height: 16), size: 10, color: .secondaryLabelColor)
         NSColor.tertiaryLabelColor.setFill()
         NSBezierPath(roundedRect: NSRect(x: rect.midX - 2, y: screen.maxY + 1, width: 4, height: 8), xRadius: 1, yRadius: 1).fill()

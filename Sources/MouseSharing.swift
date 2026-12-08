@@ -122,6 +122,13 @@ final class MouseSharing {
     private var lastBeat = Date.distantPast
     private var cooldown = Date.distantPast
     private var edgeSince: Date?
+    var switchShortcut: MacSwitchShortcut = .controlOption
+    private(set) var peerSupportsNumberedSwitch = false
+    private var requestedAtPointer = false
+    private var consumedSwitchKeys: Set<Int> = []
+    private var sourceShortcutModifiers: UInt64 = 0
+    var placeCursor: (CGPoint) -> Void = { _ in }
+    var cursorLocation: () -> CGPoint? = { CGEvent(source: nil)?.location }
     private var origin = CGPoint.zero
     private var originRect = CGRect.zero
     private(set) var draggedFileName: String?
@@ -238,6 +245,7 @@ final class MouseSharing {
     init(local: String, native: Bool = true) {
         self.local = local; self.native = native
         if native {
+            placeCursor = { CGWarpMouseCursorPosition($0) }
             secureInputEnabled = { IsSecureEventInputEnabled() }
             desktopShortcuts = {
                 let bindings = CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, "com.apple.symbolichotkeys" as CFString)
@@ -249,7 +257,7 @@ final class MouseSharing {
         if self.peer != peer && enabled { try? applyEnabled(false, reason: .connectionChanged) }
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
-        remoteOffReason = nil
+        remoteOffReason = nil; peerSupportsNumberedSwitch = false
         localBrowserField = false; remoteBrowserField = false
         remoteDesktopShortcuts = nil; advertisedDesktopShortcuts = []
         self.supportsBrowserKeyboard = supportsKeyboard && supportsKeyboardResume && supportsBrowserKeyboard
@@ -346,6 +354,7 @@ final class MouseSharing {
         if !value {
             offReason = reason
             endSession(reason: .disabled); removeTap(); localHeldKeys = []; consumingReturnEscape = false
+            consumedSwitchKeys.removeAll(); sourceShortcutModifiers = 0
         }
         enabled = value; edgeSince = nil; cooldown = Date().addingTimeInterval(0.7)
         updateTimer()
@@ -381,7 +390,7 @@ final class MouseSharing {
         advertisedDesktopShortcuts = enabledDesktopShortcuts
         emit(MousePacket(kind: .availability, enabled: enabled, offReason: enabled ? nil : offReason.rawValue, keyboardEnabled: enabled && keyboardSupported,
                          secureInputActive: secureInputBlocked, acceptsBrowserKeyboard: localBrowserField ? true : nil,
-                         desktopShortcuts: enabled && supportsSecureDockSwipe ? advertisedDesktopShortcuts : nil))
+                         desktopShortcuts: enabled && supportsSecureDockSwipe ? advertisedDesktopShortcuts : nil, switchAtPointer: true))
     }
     private func protectActiveInput() {
         if mode == .receiving && !keyboardPausedForSecureInput { pausedKeyboardToken = localKeyboardOffer ?? token }
@@ -457,6 +466,7 @@ final class MouseSharing {
             if native, remoteEnabled != (packet.enabled == true) || remoteOffReason != reason {
                 logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public) reason=\(reason?.rawValue ?? (packet.enabled == true ? "ready" : "unknown"), privacy: .public)")
             }
+            peerSupportsNumberedSwitch = packet.switchAtPointer == true
             remoteOffReason = reason
             remoteEnabled = packet.enabled == true
             remoteDesktopShortcuts = packet.desktopShortcuts
@@ -481,20 +491,30 @@ final class MouseSharing {
             if protectedEntry && (!supportsSecurePointerEntry || packet.draggedFileName != nil) {
                 emit(MousePacket(kind: .leave, token: packet.token, endReason: MouseEndReason.secureInput.rawValue)); return
             }
-            guard enabled, remoteEnabled, mode == .local, now >= cooldown, packet.draggedFileName == nil || supportsFileDrag,
-                  let side = packet.side, let fraction = packet.fraction,
-                  let (point, rect) = ScreenGeometry.entry(side: side, fraction: fraction, displays: displays()) else {
+            let atPointer = packet.switchAtPointer == true
+            guard enabled, remoteEnabled, mode == .local, atPointer || now >= cooldown,
+                  packet.draggedFileName == nil || supportsFileDrag, let side = packet.side,
+                  let (edge, rect) = ScreenGeometry.entry(side: side, fraction: packet.fraction ?? 0.5, displays: displays()) else {
                 emit(MousePacket(kind: .deny, token: packet.token)); return
+            }
+            var point = edge
+            if atPointer {
+                guard !protectedEntry, peerSupportsNumberedSwitch, keyboardActive, side == self.side,
+                      localHeldKeys.isEmpty, !hasPhysicalButtonDown, let cursor = cursorLocation(),
+                      displays().contains(where: { $0.contains(cursor) }) else {
+                    emit(MousePacket(kind: .deny, token: packet.token)); return
+                }
+                point = cursor
             }
             releasedReturn = nil
             draggedFileName = packet.draggedFileName
             token = packet.token; mode = .receiving; position = point; entryRect = rect; entrySide = side
             if protectedEntry { protectActiveInput() }
             beganControl()
-            returnArmed = false; returnEdgeSince = nil; lastReturnPush = nil
+            returnArmed = atPointer; returnEdgeSince = nil; lastReturnPush = nil
             lastEndReason = nil
             lastHeard = now; lastBeat = .distantPast
-            if native { CGWarpMouseCursorPosition(point) }
+            if !atPointer { placeCursor(point) }
             emit(MousePacket(kind: .accepted, token: token, pointerOnlyEntry: keyboardPausedForSecureInput ? true : nil))
             resumeKeyboard(); onChange?(); return
         }
@@ -535,7 +555,7 @@ final class MouseSharing {
             returningFile = true
             draggedFileName = packet.draggedFileName
             pendingX = 0; pendingY = 0
-            position = ScreenGeometry.clamp(CGPoint(x: origin.x, y: originRect.minY + originRect.height * fraction), to: originRect)
+            position = returnPosition(fraction: fraction, enteredAtPointer: requestedAtPointer, inset: 1)
             if let id = hiddenOn { CGDisplayShowCursor(id); hiddenOn = nil }
             if native { CGWarpMouseCursorPosition(position) }
             if native { logger.notice("return_drag_controller_accepted") }
@@ -611,7 +631,7 @@ final class MouseSharing {
         }
         if mode == .requesting {
             let edge = side == .left ? originRect.minX : originRect.maxX
-            if abs(point.x - edge) > 8 || (buttonsDown && draggedFileName == nil) { endSession(reason: .handoffCancelled) }
+            if (!requestedAtPointer && abs(point.x - edge) > 8) || (buttonsDown && draggedFileName == nil) { endSession(reason: .handoffCancelled) }
             return false
         }
         guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || protectedPointerAvailable, flags == 0, now >= cooldown,
@@ -657,15 +677,16 @@ final class MouseSharing {
         emit(MousePacket(kind: .dropFile, token: token))
         return true
     }
-    private func requestHandoff(at point: CGPoint, rect: CGRect, now: Date) {
-        origin = ScreenGeometry.clamp(point, to: rect, inset: 24); originRect = rect
+    private func requestHandoff(at point: CGPoint, rect: CGRect, now: Date, atPointer: Bool = false) {
+        requestedAtPointer = atPointer
+        origin = atPointer ? point : ScreenGeometry.clamp(point, to: rect, inset: 24); originRect = rect
         releasedReturn = nil
         token = UUID(); mode = .requesting; edgeSince = nil; lastHeard = now; lastEndReason = nil
         if protectedPointerAvailable { protectActiveInput() }
         updateTimer()
         if native { logger.notice("control_request") }
-        emit(MousePacket(kind: .enter, token: token, side: side.opposite, fraction: ScreenGeometry.fraction(point.y, in: rect),
-                         pointerOnlyEntry: keyboardPausedForSecureInput ? true : nil, draggedFileName: draggedFileName))
+        emit(MousePacket(kind: .enter, token: token, side: side.opposite, fraction: atPointer ? nil : ScreenGeometry.fraction(point.y, in: rect),
+                         pointerOnlyEntry: keyboardPausedForSecureInput ? true : nil, draggedFileName: draggedFileName, switchAtPointer: atPointer ? true : nil))
         onChange?()
     }
     func localButton(action: MousePacket.Action, button: Int, clicks: Int = 1, flags: UInt64 = 0, at point: CGPoint? = nil) -> Bool {
@@ -764,6 +785,30 @@ final class MouseSharing {
         return side
     }
 
+    private var hasPhysicalButtonDown: Bool {
+        native && (0...2).contains { CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: UInt32($0))!) }
+    }
+
+    private func selectMac(_ destination: ScreenSide, keyCode: Int) -> Bool {
+        let modifiers = switchShortcut.modifiers.rawValue
+        guard peerSupportsNumberedSwitch, remoteEnabled, layout != nil,
+              draggedFileName == nil, !returningFile, !hasPhysicalButtonDown, controllerButtons.isEmpty,
+              sentGesture == nil, localHeldKeys.allSatisfy({ (KeyboardPacket.modifierMasks[$0] ?? 0) & modifiers != 0 }) else { return false }
+        if destination == side && (mode == .local || mode == .receiving) {
+            guard keyboardActive, !remoteSecureInputBlocked,
+                  let point = cursorLocation(), let rect = displays().first(where: { $0.contains(point) }) else { return false }
+            if mode == .receiving { endSession() }
+            // The local app saw these modifiers go down. Give it their releases as well.
+            sourceShortcutModifiers = modifiers
+            localHeldKeys.removeAll()
+            requestHandoff(at: point, rect: rect, now: Date(), atPointer: true)
+        } else if destination != side && mode != .local {
+            endSession()
+        }
+        consumedSwitchKeys.insert(keyCode)
+        return true
+    }
+
     func emergencyStop() { try? setEnabled(false, reason: .emergencyStop) }
     // Called only by the enabled input tap. Key codes follow the receiving Mac's
     // input source; text and keyboard history are never collected.
@@ -785,6 +830,19 @@ final class MouseSharing {
                 return true
             }
         }
+        if consumedSwitchKeys.contains(keyCode) {
+            if action == .up { consumedSwitchKeys.remove(keyCode); return true }
+            if isRepeat { return true }
+            consumedSwitchKeys.remove(keyCode)
+        }
+        let previousModifiers = sourceShortcutModifiers
+        sourceShortcutModifiers &= flags
+        if action == .modifiers, let mask = KeyboardPacket.modifierMasks[keyCode], previousModifiers & mask != 0 {
+            return false
+        }
+        if !isRepeat, action == .down, let destination = switchShortcut.destination(keyCode: keyCode, flags: flags),
+           !observeSecureInput(), selectMac(destination, keyCode: keyCode) { return true }
+        let flags = flags & ~sourceShortcutModifiers
         if mode == .receiving, (canPickUpRemoteDrag || returningFile), action == .modifiers,
            !localHeldKeys.contains(keyCode), flags & (KeyboardPacket.modifierMasks[keyCode] ?? 0) == 0 {
             return false // A modifier release without a local press does not take over a Finder drag.
@@ -967,6 +1025,13 @@ final class MouseSharing {
             post(packet, at: position)
         }
     }
+    private func returnPosition(fraction: Double, enteredAtPointer: Bool, inset: CGFloat = 24) -> CGPoint {
+        if enteredAtPointer, let (edge, rect) = ScreenGeometry.entry(side: side, fraction: fraction, displays: displays()) {
+            return ScreenGeometry.clamp(edge, to: rect, inset: inset)
+        }
+        return ScreenGeometry.clamp(CGPoint(x: origin.x, y: originRect.minY + originRect.height * fraction), to: originRect, inset: inset)
+    }
+
     private func releaseRemoteKeys(token oldToken: UUID?) {
         if !pressedKeys.isEmpty || receivedKeyFlags != 0 {
             onKeysReleased?(pressedKeys)
@@ -981,7 +1046,8 @@ final class MouseSharing {
         }
     }
     func endSession(notify: Bool = true, fraction: Double? = nil, reason: MouseEndReason = .stopped, byPeer: Bool = false) {
-        let old = mode, oldToken = token
+        let old = mode, oldToken = token, wasAtPointer = requestedAtPointer
+        requestedAtPointer = false
         pausedKeyboardToken = nil
         consumedDesktopArrows.removeAll()
         keyboardPausedForSecureInput = false
@@ -1015,10 +1081,12 @@ final class MouseSharing {
             pressed = []
         }
         if let id = hiddenOn { CGDisplayShowCursor(id); hiddenOn = nil }
-        if native, old == .controlling, !cursorReturned {
-            var point = origin
-            if let fraction { point.y = originRect.minY + originRect.height * fraction }
-            CGWarpMouseCursorPosition(ScreenGeometry.clamp(point, to: originRect, inset: 24))
+        if old == .controlling, !cursorReturned {
+            let point: CGPoint
+            if let fraction {
+                point = returnPosition(fraction: fraction, enteredAtPointer: wasAtPointer)
+            } else { point = ScreenGeometry.project(origin, displays: displays()) }
+            placeCursor(point)
         }
         if notify, let oldToken { emit(MousePacket(kind: .leave, token: oldToken, fraction: fraction, endReason: reason.rawValue)) }
         if localBrowserField {
@@ -1096,7 +1164,7 @@ final class MouseSharing {
             }
             return Unmanaged.passUnretained(event)
         }
-        let flags = event.flags.rawValue & 0x1E0000
+        let flags = event.flags.rawValue & 0x1E0000 & ~sourceShortcutModifiers
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
             let down = (0...2).contains { CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: UInt32($0))!) }
