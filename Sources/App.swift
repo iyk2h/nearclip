@@ -478,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             symbol("doc.on.clipboard", size: 20),
             flexible(column([label(ui("Clipboard"), size: 13, weight: .semibold), activityLabel], spacing: 5)), sendButton
         ])
-        inputShortcuts = label(ui("⌘Esc to return the pointer · ⌃⌥Esc to turn off sharing"), size: 10, color: .secondaryLabelColor)
+        inputShortcuts = label(ui("⌥Esc to return the pointer · ⌃⌥Esc to turn off sharing"), size: 10, color: .secondaryLabelColor)
         let inputRow = column([
             row([symbol("keyboard", size: 20), flexible(inputTitle), inputStatusLabel, mouseDisclosure, mouseToggle]),
             mouseHint, inputShortcuts, mouseDetails
@@ -1201,7 +1201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func help() {
         let dialog = NSAlert(); dialog.messageText = ui("Connect two Macs")
         dialog.informativeText = ui("Open NearClip on both Macs and join the same network. Choose Connect and compare the six digits. If they match, confirm on both Macs. Copy text or an image, then paste it on the other Mac.\n\nAllow Local Network and paste access when prompted. You can change permissions in System Settings. Guest networks may block connections between devices.\n\nClipboard items can be up to 20 MiB. Images can contain up to 40 million pixels. To share something copied before connecting or while paused, choose Send Now. Items marked private by password managers are skipped.")
-        dialog.informativeText += ui("\n\nOpen Screen Layout to arrange the Macs. Enable mouse and keyboard sharing on both, then push the pointer against the shared edge. Press ⌘Esc to return the pointer or ⌃⌥Esc to turn off input sharing. To send a file, choose Send File. The recipient chooses where to save it.")
+        dialog.informativeText += ui("\n\nOpen Screen Layout to arrange the Macs. Enable mouse and keyboard sharing on both, then push the pointer against the shared edge. Press ⌥Esc to return the pointer or ⌃⌥Esc to turn off input sharing. To send a file, choose Send File. The recipient chooses where to save it.")
         dialog.addButton(withTitle: ui("OK")); dialog.runModal()
     }
     private func alert(_ message: String) {
@@ -1854,8 +1854,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inputShortcuts.isHidden = !mouse.sharingRequested
         let numberedSwitchReady = mouse.peerSupportsNumberedSwitch && mouse.enabled && mouse.remoteEnabled && mouse.switchShortcut != .off
         inputShortcuts.stringValue = numberedSwitchReady
-            ? ui("%1$@1 left · %1$@2 right · ⌘Esc return · ⌃⌥Esc turn off sharing", mouse.switchShortcut.symbols)
-            : ui("⌘Esc to return the pointer · ⌃⌥Esc to turn off sharing")
+            ? ui("%1$@1 left · %1$@2 right · ⌥Esc return · ⌃⌥Esc turn off sharing", mouse.switchShortcut.symbols)
+            : ui("⌥Esc to return the pointer · ⌃⌥Esc to turn off sharing")
         let inputStatus = InputSharingStatus.resolve(requested: mouse.sharingRequested, connected: supportsMouse,
             inputReady: featurePeer?.inputReady == true, permissions: permissions.granted,
             captureEnabled: mouse.enabled, peerEnabled: mouse.remoteEnabled, paused: mouse.inputPauseMessage != nil)
@@ -1866,7 +1866,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                            peerName: featurePeer?.name ?? ui("other Mac"), side: mouse.side,
                            editable: supportsMouse && !mouse.active,
                            shortcut: mouse.peerSupportsNumberedSwitch ? mouse.switchShortcut : .off)
-        arrangementHint.stringValue = mouse.active ? ui("Press ⌘Esc on the controlling Mac to return the pointer before arranging screens.") : ui("Drag the screens to match your desk. Both Macs use this layout.")
+        arrangementHint.stringValue = mouse.active ? ui("Press ⌥Esc on the controlling Mac to return the pointer before arranging screens.") : ui("Drag the screens to match your desk. Both Macs use this layout.")
         if featurePeer != nil && featurePeer?.inputReady == false {
             mouseHint.stringValue = mouse.sharingRequested
                 ? ui("Input sharing starts when input reconnects. Clipboard and files are still available.")

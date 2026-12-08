@@ -70,29 +70,33 @@ func keyboardSharingTests() throws {
     now = now.addingTimeInterval(3); b.tick(now: now); try pump()
     try Check.that(released == [0] && a.mode == .local && b.mode == .local, "heartbeat loss releases remote keys on both peers")
     _ = a.localKey(action: .up, keyCode: 0); try enter()
-    // Option-Command-Escape stays available to the remote app. Either Command
-    // key can return the pointer even while Caps Lock is on.
+    // Either Option key returns control, including when Caps Lock is on.
     let command = CGEventFlags.maskCommand.rawValue
     let caps = CGEventFlags.maskAlphaShift.rawValue
-    let optionCommand = command | CGEventFlags.maskAlternate.rawValue
-    _ = a.localKey(action: .down, keyCode: 53, flags: optionCommand)
-    _ = a.localKey(action: .up, keyCode: 53, flags: optionCommand)
-    try pump()
-    try Check.that(a.mode == .controlling && keys.last?.keyCode == 53, "extra shortcut modifiers still reach the peer")
-    for commandKey in [54, 55] {
-        _ = a.localKey(action: .modifiers, keyCode: commandKey, flags: command | caps)
+    let option = CGEventFlags.maskAlternate.rawValue
+    for flags in [command, option | command, option | CGEventFlags.maskShift.rawValue] {
+        let count = keys.count
+        _ = a.localKey(action: .down, keyCode: 53, flags: flags)
+        _ = a.localKey(action: .up, keyCode: 53, flags: flags)
+        try pump()
+        try Check.that(a.mode == .controlling && keys.count == count + 2 &&
+                       keys.suffix(2).allSatisfy { $0.keyCode == 53 && $0.flags == flags },
+                       "Command-Escape and other unassigned Escape chords reach the peer")
+    }
+    for optionKey in [58, 61] {
+        _ = a.localKey(action: .modifiers, keyCode: optionKey, flags: option | caps)
         try pump()
         let beforeReturn = keys.count
-        try Check.that(a.localKey(action: .down, keyCode: 53, flags: command | caps), "Command-Escape is consumed on the controller")
+        try Check.that(a.localKey(action: .down, keyCode: 53, flags: option | caps), "Option-Escape is consumed on the controller")
         try pump()
         try Check.that(a.mode == .local && b.mode == .local && a.enabled && b.enabled && a.sharingRequested && b.sharingRequested,
                        "returning the pointer keeps sharing enabled on both Macs")
-        try Check.that(keys.count == beforeReturn && released == [commandKey], "the peer releases Command without receiving Escape")
+        try Check.that(keys.count == beforeReturn && released == [optionKey], "the peer releases Option without receiving Escape")
         try Check.that(a.localKey(action: .down, keyCode: 53, isRepeat: true) && a.localKey(action: .up, keyCode: 53),
                        "a held return shortcut cannot repeat into the local app")
-        _ = a.localKey(action: .modifiers, keyCode: commandKey)
-        try Check.that(!a.localKey(action: .down, keyCode: 53, flags: command) && !a.localKey(action: .up, keyCode: 53),
-                       "idle Command-Escape stays available to the local app")
+        _ = a.localKey(action: .modifiers, keyCode: optionKey)
+        try Check.that(!a.localKey(action: .down, keyCode: 53, flags: option) && !a.localKey(action: .up, keyCode: 53),
+                       "idle Option-Escape stays available to the local app")
         try enter()
     }
     let sentCount = keys.count
