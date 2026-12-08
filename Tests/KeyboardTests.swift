@@ -2,6 +2,7 @@ import AppKit
 
 func keyboardSharingTests() throws {
     let a = MouseSharing(local: "A", native: false), b = MouseSharing(local: "B", native: false)
+    a.hideSourceCursor = { 1 }
     defer { a.stop(); b.stop(); a.send = nil; b.send = nil; a.sendKeyboard = nil; b.sendKeyboard = nil }
     var queue: [(Bool, FeaturePacket)] = []
     var keys: [KeyboardPacket] = [], released: Set<Int> = [], edgeProgress: [Double] = []
@@ -86,11 +87,28 @@ func keyboardSharingTests() throws {
     for optionKey in [58, 61] {
         _ = a.localKey(action: .modifiers, keyCode: optionKey, flags: option | caps)
         try pump()
+        var returnPoints: [CGPoint] = []
+        var revealedAt: [CGPoint?] = []
+        a.placeCursor = { returnPoints.append($0) }
+        a.showSourceCursor = { _ in revealedAt.append(returnPoints.last) }
         let beforeReturn = keys.count
         try Check.that(a.localKey(action: .down, keyCode: 53, flags: option | caps), "Option-Escape is consumed on the controller")
+        let endedToken = queue.compactMap { $0.1.mouse }.first { $0.kind == .leave }?.token
         try pump()
+        var lateMoves = 0
+        b.onInput = { _, _ in lateMoves += 1 }
+        if let endedToken {
+            b.receive(MousePacket(kind: .input, token: endedToken, action: .move, dx: 3, dy: -2), from: "A", now: now)
+        }
+        try Check.that(endedToken != nil && lateMoves == 0, "a move from the ended shortcut session cannot nudge the other cursor")
+        b.onInput = nil
         try Check.that(a.mode == .local && b.mode == .local && a.enabled && b.enabled && a.sharingRequested && b.sharingRequested,
                        "returning the pointer keeps sharing enabled on both Macs")
+        let sourcePoint = CGPoint(x: 999, y: 300)
+        try Check.that(returnPoints == [sourcePoint] && revealedAt == [sourcePoint],
+                       "Option-Escape places the cursor at the exact edge departure point before revealing it once")
+        try Check.that(a.lastEndReason == .returnShortcut && b.lastEndReason == .returnShortcut,
+                       "both Macs can distinguish a shortcut return from a disconnect")
         try Check.that(keys.count == beforeReturn && released == [optionKey], "the peer releases Option without receiving Escape")
         try Check.that(a.localKey(action: .down, keyCode: 53, isRepeat: true) && a.localKey(action: .up, keyCode: 53),
                        "a held return shortcut cannot repeat into the local app")
