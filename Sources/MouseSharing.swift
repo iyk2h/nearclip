@@ -135,6 +135,7 @@ final class MouseSharing {
     private(set) var draggedFileName: String?
     private(set) var fileDropReleased = false
     private var fileDragAnchor: CGPoint?
+    private var sourceCursorNeedsPin = false
     var finishedLocalPickup: Bool { mode == .controlling && !returningFile && draggedFileName != nil && fileDragAnchor == nil }
     var finishLocalPickup: ((UUID) -> Bool)?
     private var dropDeadline: Date?
@@ -642,7 +643,8 @@ final class MouseSharing {
                 return true
             }
             if fileDropReleased { return true }
-            if fileDragAnchor == nil, !holdSourceCursor() { return true }
+            // The event tap must return to WindowServer before asking it to move the cursor.
+            if fileDragAnchor == nil && (dx != 0 || dy != 0) { sourceCursorNeedsPin = true }
             if pendingFlags != flags & 0x1E0000 { flushMove(force: true) }
             let idle = now.timeIntervalSince(lastMoveObserved)
             lastMoveObserved = now
@@ -978,6 +980,10 @@ final class MouseSharing {
             endSession(reason: .timeout); return
         }
         if now.timeIntervalSince(lastHeard) > (mode == .requesting ? 1 : 2) { endSession(reason: .timeout); return }
+        if sourceCursorNeedsPin {
+            sourceCursorNeedsPin = false
+            if mode == .controlling, !returningFile, !fileDropReleased, fileDragAnchor == nil, !holdSourceCursor() { return }
+        }
         flushMove()
         if now.timeIntervalSince(lastBeat) >= 0.5 {
             lastBeat = now; emit(MousePacket(kind: .heartbeat, token: token))
@@ -1080,6 +1086,7 @@ final class MouseSharing {
             let duration = Int((ProcessInfo.processInfo.systemUptime - (controlStarted ?? ProcessInfo.processInfo.systemUptime)) * 1000)
             logger.notice("control_end role=\(old.rawValue, privacy: .public) reason=\(reason.rawValue, privacy: .public) peer_ended=\(byPeer, privacy: .public) duration_ms=\(duration, privacy: .public) sent_moves=\(self.sentMoves, privacy: .public) received_moves=\(self.receivedMoves, privacy: .public) max_timer_delay_ms=\(Int(self.maxTimerDelayMS), privacy: .public)")
         }
+        sourceCursorNeedsPin = false
         controlStarted = nil; sentMoves = 0; receivedMoves = 0; maxTimerDelayMS = 0
         if old != .local { lastEndReason = reason; endedByPeer = byPeer }
         fileDragAnchor = nil
@@ -1183,7 +1190,10 @@ final class MouseSharing {
         let flags = event.flags.rawValue & 0x1E0000 & ~sourceShortcutModifiers
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
-            let down = (0...2).contains { CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: UInt32($0))!) }
+            let needsButtonState = mode == .local || mode == .requesting
+            let down = needsButtonState && (type != .mouseMoved || (0...2).contains {
+                CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: UInt32($0))!)
+            })
             if mode == .local, type == .leftMouseDragged, supportsFileDrag, remoteEnabled, !secureInputBlocked, !remoteSecureInputBlocked,
                flags == 0, ScreenGeometry.exit(at: event.location, deltaX: Double(event.getIntegerValueField(.mouseEventDeltaX)), side: side, displays: displays(), distance: 120) != nil {
                 onFileEdge?(event.location, side)

@@ -553,13 +553,28 @@ func mousePacingTests() throws {
     let inside = CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: 547, y: 307), mouseButton: .left)!
     inside.setIntegerValueField(.mouseEventDeltaX, value: 47)
     inside.setIntegerValueField(.mouseEventDeltaY, value: 7)
-    try Check.that(mouse.handle(.mouseMoved, event: inside) == nil && pins == [center, center] &&
-                   sent.filter { $0.action == .move }.map(\.dx) == [47], "interior motion pins the source and sends its physical delta only once")
-    mouse.pinSourceCursor = { _ in false }; sent = []
-    try Check.that(mouse.handle(.mouseMoved, event: inside) == nil && mouse.mode == .local && mouse.enabled &&
-                   sent.contains { $0.kind == .leave && $0.endReason == MouseEndReason.cursorCaptureFailed.rawValue } &&
-                   !sent.contains { $0.action == .move }, "failed cursor pin releases control before forwarding the movement")
+    try Check.that(mouse.handle(.mouseMoved, event: inside) == nil && pins == [center] &&
+                   sent.filter { $0.action == .move }.map(\.dx) == [47], "the tap forwards physical movement without waiting for WindowServer")
+    for _ in 0..<20 { _ = mouse.handle(.mouseMoved, event: inside) }
+    try Check.that(pins.count == 1, "a burst of movement performs no synchronous cursor warps inside the event tap")
+    mouse.tick(now: now)
+    mouse.tick(now: now.addingTimeInterval(0.01))
+    try Check.that(pins == [center, center], "one maintenance tick pins the source for the whole burst and idle ticks leave it alone")
+    mouse.pinSourceCursor = { _ in false }
+    _ = mouse.handle(.mouseMoved, event: inside)
+    mouse.tick(now: now.addingTimeInterval(0.02))
+    try Check.that(mouse.mode == .local && mouse.enabled &&
+                   sent.contains { $0.kind == .leave && $0.endReason == MouseEndReason.cursorCaptureFailed.rawValue },
+                   "a failed scheduled cursor pin releases control and tells the peer")
     try Check.that(mouse.handle(.mouseMoved, event: inside) != nil, "subsequent local motion passes through after capture fails")
+    mouse.pinSourceCursor = { pins.append($0); return true }
+    now = now.addingTimeInterval(1)
+    try enter()
+    _ = mouse.handle(.mouseMoved, event: inside)
+    mouse.endSession()
+    let pinsAtReturn = pins.count
+    mouse.tick(now: now)
+    try Check.that(pins.count == pinsAtReturn, "returning control cancels the queued cursor pin")
     mouse.pinSourceCursor = { _ in true }
     now = now.addingTimeInterval(1)
     try enter()

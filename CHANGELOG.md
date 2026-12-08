@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 71
+
+During mouse sharing, the controlling Mac sends movement immediately and repositions its own cursor on the next 120 Hz timer tick. Rapid trackpad input no longer makes a separate WindowServer cursor call for each movement. Returning control cancels pending repositioning.
+
 ## 0.4.4 build 70
 
 The controlling Mac holds its pointer in place as you move the pointer on the other Mac. If macOS refuses the cursor move, NearClip returns control locally.
