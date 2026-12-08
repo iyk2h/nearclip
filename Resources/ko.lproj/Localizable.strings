@@ -14,7 +14,6 @@
 "Anything you copy after connecting is shared." = "연결한 뒤 복사하는 내용부터 공유해요.";
 "Apple Clipboard Settings" = "Apple 클립보드 설정 안내";
 "Apple Universal Clipboard" = "Apple 기기 간 클립보드 공유";
-"Applies to new items received through NearClip. Other apps keep their clipboard settings." = "다음에 NearClip으로 받는 내용부터 적용돼요. 다른 앱에서 복사한 내용에는 적용되지 않아요.";
 "Ask each time" = "닫을 때 물어보기";
 "Builds match" = "양쪽 버전 같음";
 "Builds match · %1$@" = "양쪽 버전 같음 · %1$@";
@@ -37,14 +36,12 @@
 "With mouse sharing on, drag a file from Finder to the other Mac." = "마우스 공유를 켜면 Finder에서 상대 Mac으로 파일을 끌어갈 수 있어요.";
 "Allow drops into this folder until disconnect" = "연결이 끊길 때까지 이 폴더에 드롭 허용";
 "Choose a valid filename." = "저장할 파일 이름을 확인해 주세요.";
-"Choose what happens each time you close the window." = "창을 닫을 때 실행 여부를 물어봐요.";
 "Clipboard" = "클립보드";
 "Clipboard Privacy" = "클립보드 보호";
 "Clipboard data cannot use the input channel." = "입력 채널에는 클립보드를 보낼 수 없어요.";
 "Clipboard items can be up to 20 MiB." = "한 번에 20MB까지 공유할 수 있어요.";
 "Close" = "닫기";
 "Close Window" = "창 닫기";
-"Closing the window quits NearClip and stops sharing." = "창을 닫으면 클립보드 공유도 함께 종료돼요.";
 "Codes Match · Connect" = "숫자가 같아요 · 연결";
 "Compare the code and confirm on the other Mac." = "다른 Mac에서도 같은 숫자인지 확인하고 연결을 눌러주세요.";
 "Compare the codes" = "양쪽 숫자를 확인하세요";
@@ -286,14 +283,12 @@
 "Settings…" = "설정…";
 "Share Mouse & Keyboard" = "마우스·키보드 공유";
 "Share a clipboard, files, mouse, and keyboard between Macs. MIT License." = "Mac 사이의 클립보드·파일·마우스 공유. MIT License.";
-"Sharing continues in the menu bar. Choose Quit NearClip to stop." = "창을 닫아도 공유돼요. 완전히 끄려면 ‘NearClip 종료’를 누르세요.";
 "Sharing is paused. After you resume, copy something new to share it." = "보내기와 받기를 멈췄어요. 재개한 뒤 복사한 내용부터 공유해요.";
 "Sharing message exceeds the size limit." = "공유 메시지가 너무 커요.";
 "Sharing paused" = "공유가 일시 정지됐어요";
 "Sharing will stop. To reconnect, compare the codes on both Macs again." = "즉시 공유가 끊기고, 다음에 연결할 때 양쪽 숫자를 다시 확인해야 해요.";
 "Show in Finder" = "Finder에서 보기";
 "Start NearClip at login" = "로그인할 때 NearClip 시작";
-"Startup and Window" = "실행 방식";
 "Stop Input Sharing  %1$@" = "마우스·키보드 공유 끄기  %1$@";
 "Stop Searching" = "찾기 취소";
 "Swap Left and Right Screens" = "화면 좌우 바꾸기";
@@ -320,7 +315,6 @@
 "This clipboard format isn’t supported." = "지원하지 않는 클립보드 형식이에요.";
 "This file hasn’t been accepted." = "수락하지 않은 파일이에요.";
 "This isn’t the Mac you selected." = "선택한 Mac과 달라요.";
-"To pair again, you’ll need to confirm the code on both Macs." = "연결을 해제하면 상대 Mac과 다시 숫자를 확인해야 해요.";
 "Transfer cancelled after a timeout." = "응답 시간이 지나 파일 전송을 취소했어요.";
 "Transfer cancelled because the connection closed." = "연결이 끊겨 파일 전송을 취소했어요.";
 "Transfer cancelled." = "파일 전송이 취소됐어요.";
@@ -358,7 +352,6 @@
 "Waiting for the recipient · " = "상대의 수락을 기다리고 있어요 · ";
 "Waiting for your Mac" = "Mac을 기다리고 있어요";
 "When the window closes" = "창 닫기 동작";
-"When you close the window" = "창을 닫으면";
 "Window" = "윈도우";
 "You have the latest public release." = "현재 공개된 최신 버전이에요.";
 "\nChoose where to save the file to start the transfer. Existing files are protected." = "\n저장 위치를 선택하면 전송을 시작해요. 기존 파일은 덮어쓰지 않아요.";
@@ -381,7 +374,6 @@
 "1: %1$@ on the left, 2: this Mac on the right" = "왼쪽 1번 %1$@, 오른쪽 2번 이 Mac";
 "✓ Accessibility and Input Monitoring allowed" = "✓ 손쉬운 사용 · 입력 모니터링 허용됨";
 "Language" = "언어";
-"Reopen NearClip to change the language." = "언어를 바꾸려면 NearClip을 종료한 뒤 다시 여세요.";
 "Connect to %1$@" = "%1$@에 연결";
 "File dropped." = "앱에 파일을 놓았어요.";
 "Drag the file below into your app." = "아래 파일을 앱으로 끌어 놓으세요.";
@@ -402,17 +394,13 @@
 "Automatic restarts are off. The prepared update may install when you quit." = "자동 재시작을 껐어요. 이미 준비된 업데이트는 앱을 종료할 때 적용될 수 있어요.";
 "Move the pointer through the left edge to the other Mac." = "왼쪽 가장자리로 포인터를 밀면 상대 Mac으로 넘어가요.";
 "Move the pointer through the right edge to the other Mac." = "오른쪽 가장자리로 포인터를 밀면 상대 Mac으로 넘어가요.";
-"When the Macs are connected, both must be idle for five minutes. File transfers finish first." = "두 Mac이 연결돼 있으면 양쪽 모두 5분 동안 사용하지 않을 때 설치해요. 파일 전송 중이면 끝날 때까지 기다려요.";
 "Control + Option + number" = "Control + Option + 숫자";
 "Control + Shift + number" = "Control + Shift + 숫자";
 "Switch Macs by number" = "번호로 Mac 전환";
 "%1$@1 left  ·  %1$@2 right" = "%1$@1 왼쪽  ·  %1$@2 오른쪽";
 "%1$@1 left · %1$@2 right · ⌥Esc return · ⌃⌥Esc turn off sharing" = "%1$@1 왼쪽 · %1$@2 오른쪽 · ⌥Esc 복귀 · ⌃⌥Esc 공유 끄기";
 "Keyboard shortcuts" = "단축키";
-"Control the left Mac" = "왼쪽 Mac 제어";
-"Control the right Mac" = "오른쪽 Mac 제어";
-"Return to this Mac" = "이 Mac으로 복귀";
-"Turn off input sharing" = "입력 공유 끄기";
+"Return to this Mac" = "이 Mac으로 돌아오기";
 "Restore default shortcuts" = "기본 단축키 복원";
 "Turn off this shortcut" = "이 단축키 끄기";
 "Press a key with Control, Option, or Command. Press Esc to cancel." = "Control, Option, Command 중 하나와 원하는 키를 함께 누르세요. Esc를 누르면 취소합니다.";
@@ -421,3 +409,14 @@
 "%1$@ return · %2$@ turn off sharing" = "%1$@ 복귀 · %2$@ 공유 끄기";
 "%1$@ left" = "%1$@ 왼쪽";
 "%1$@ right" = "%1$@ 오른쪽";
+
+"Switch to the left Mac" = "왼쪽 Mac으로 전환";
+"Switch to the right Mac" = "오른쪽 Mac으로 전환";
+"Stop mouse and keyboard sharing" = "마우스·키보드 공유 끄기";
+"General" = "일반";
+"Restore Defaults" = "기본값 복원";
+"Click to change this shortcut." = "클릭한 뒤 새 단축키를 누르세요.";
+"Reopen NearClip to use the new language." = "NearClip을 다시 열면 언어가 바뀌어요.";
+"NearClip waits for five idle minutes on each Mac and for file transfers to finish." = "파일 전송을 마치고 5분 동안 Mac을 사용하지 않으면 설치해요. 연결 중에는 두 Mac 모두 사용하지 않아야 해요.";
+"Stops Apple’s Universal Clipboard from sharing new items you receive through NearClip." = "NearClip으로 새로 받은 내용은 Apple 공통 클립보드로 다시 공유하지 않아요.";
+"Couldn’t hold the pointer on the controlling Mac" = "조작 중인 Mac에서 포인터를 고정할 수 없어요.";

@@ -58,10 +58,10 @@ enum ShortcutAction: Int, CaseIterable {
     case left, right, bringBack, stop
     var title: String {
         switch self {
-        case .left: return ui("Control the left Mac")
-        case .right: return ui("Control the right Mac")
+        case .left: return ui("Switch to the left Mac")
+        case .right: return ui("Switch to the right Mac")
         case .bringBack: return ui("Return to this Mac")
-        case .stop: return ui("Turn off input sharing")
+        case .stop: return ui("Stop mouse and keyboard sharing")
         }
     }
     var optional: Bool { self == .left || self == .right }

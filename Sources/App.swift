@@ -111,6 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var settingsHeading: NSTextField!
     private var inputShortcuts: NSTextField!
     private var bindingButtons: [ShortcutAction: NSButton] = [:]
+    private var restoreShortcutsButton: NSButton!
+    private let languageHint = NSTextField(wrappingLabelWithString: ui("Reopen NearClip to use the new language."))
     private var statusIcon: NSImageView!
     private var sharingActions: NSView!
     private var sharingContent: NSView!
@@ -134,7 +136,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var loginToggle: NSButton!
     private var relayToggle: NSButton!
     private var preventAppleRelay = true
-    private var closeHint = NSTextField(wrappingLabelWithString: ui("Choose what happens each time you close the window."))
     private var closingPrompt = false
     private var terminating = false
     private var smoke: BundledSmoke?
@@ -496,7 +497,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         closePicker.setAccessibilityLabel(ui("When the window closes"))
         loginToggle = NSButton(checkboxWithTitle: ui("Start NearClip at login"), target: self, action: #selector(toggleLogin))
         loginToggle.state = !preview && SMAppService.mainApp.status == .enabled ? .on : .off
-        closeHint.font = .systemFont(ofSize: 11); closeHint.textColor = .secondaryLabelColor
         relayToggle = NSButton(checkboxWithTitle: ui("Keep received clipboard items on this Mac"), target: self, action: #selector(toggleAppleRelay))
         relayToggle.state = preventAppleRelay ? .on : .off
         updateButton = button(ui("Check for Updates"), action: #selector(checkUpdates))
@@ -513,34 +513,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         language.setAccessibilityLabel(ui("Language"))
         language.target = self
         language.action = #selector(changeLanguage(_:))
-        let shortcutRows = ShortcutAction.allCases.map { action in
-            let edit = button(mouse.bindings[action]?.label ?? ui("Off"), action: #selector(recordShortcut(_:)))
-            edit.tag = action.rawValue
-            edit.setAccessibilityLabel(action.title)
-            bindingButtons[action] = edit
-            return row([flexible(label(action.title, size: 12)), edit])
-        }
-        let shortcuts = column([label(ui("Keyboard shortcuts"), size: 14, weight: .semibold)] + shortcutRows +
-                               [row([button(ui("Restore default shortcuts"), action: #selector(resetShortcuts)), flexible(NSView())])], spacing: 8)
-        settingsContent = column([
-            row([label(ui("Language"), size: 14, weight: .semibold), language]),
-            label(ui("Reopen NearClip to change the language."), size: 11, color: .secondaryLabelColor),
-            separator(), shortcuts,
-            separator(), label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, idleInstallToggle,
-            label(ui("When the Macs are connected, both must be idle for five minutes. File transfers finish first."), size: 11, color: .secondaryLabelColor),
-            row([updateButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]), updateLabel,
-            separator(), label(ui("Connection Diagnostics"), size: 14, weight: .semibold), peerVersionLabel, healthLabel,
+        languageHint.font = .systemFont(ofSize: 11)
+        languageHint.textColor = .secondaryLabelColor
+        languageHint.isHidden = true
+
+        let general = column([
+            label(ui("General"), size: 14, weight: .semibold),
+            row([flexible(label(ui("Language"))), language]), languageHint,
+            row([flexible(label(ui("When the window closes"))), closePicker]),
+            loginToggle
+        ], spacing: 8)
+        let updates = column([
+            label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, idleInstallToggle,
+            label(ui("NearClip waits for five idle minutes on each Mac and for file transfers to finish."), size: 11, color: .secondaryLabelColor),
+            row([updateButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]), updateLabel
+        ], spacing: 8)
+        let clipboard = column([
+            label(ui("Clipboard Privacy"), size: 14, weight: .semibold), relayToggle,
+            label(ui("Stops Apple’s Universal Clipboard from sharing new items you receive through NearClip."), size: 11, color: .secondaryLabelColor),
+            row([button(ui("Apple Clipboard Settings"), action: #selector(appleClipboardHelp)), flexible(NSView())])
+        ], spacing: 8)
+        let diagnostics = column([
+            label(ui("Connection Diagnostics"), size: 14, weight: .semibold), peerVersionLabel, healthLabel,
             row([button(ui("Reconnect"), action: #selector(retry)), button(ui("Universal Control Guide"), action: #selector(universalControlHelp)), flexible(NSView())]),
-            label(ui("Round-trip time measures the input connection. NearClip keeps the last 60 samples in memory."), size: 11, color: .secondaryLabelColor),
-            separator(), label(ui("Clipboard Privacy"), size: 14, weight: .semibold), relayToggle,
-            label(ui("Applies to new items received through NearClip. Other apps keep their clipboard settings."), size: 11, color: .secondaryLabelColor),
-            row([button(ui("Apple Clipboard Settings"), action: #selector(appleClipboardHelp)), flexible(NSView())]),
-            separator(), label(ui("Startup and Window"), size: 14, weight: .semibold), loginToggle,
-            label(ui("When you close the window"), size: 12, weight: .medium), closePicker, closeHint,
-            separator(), label(ui("Paired Mac"), size: 14, weight: .semibold),
-            label(ui("To pair again, you’ll need to confirm the code on both Macs."), size: 12, color: .secondaryLabelColor),
-            row([button(ui("Forget Mac…"), action: #selector(forgetPairing)), button(ui("Network Settings"), action: #selector(networkSettings)), button(ui("Keychain Help"), action: #selector(keychainHelp)), flexible(NSView())])
-        ], spacing: 10)
+            row([button(ui("Network Settings"), action: #selector(networkSettings)), button(ui("Keychain Help"), action: #selector(keychainHelp)), flexible(NSView())]),
+            separator(), row([flexible(label(ui("Paired Mac"))), button(ui("Forget Mac…"), action: #selector(forgetPairing))])
+        ], spacing: 8)
+        healthLabel.toolTip = ui("Round-trip time measures the input connection. NearClip keeps the last 60 samples in memory.")
+        healthLabel.setAccessibilityHelp(healthLabel.toolTip)
+        settingsContent = column([shortcutSettings(), general, separator(), updates, separator(), clipboard, separator(), diagnostics], spacing: 14)
         settingsContent.isHidden = true
         bodyContent = column([column([discoveryView, trustedView], spacing: 0), sharing, settingsContent], spacing: 12, flipped: true)
         bodyScroll = NSScrollView(); bodyScroll.drawsBackground = false
@@ -568,12 +569,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         rebuildDevices()
         root.layoutSubtreeIfNeeded()
     }
+    private func shortcutSettings() -> NSView {
+        restoreShortcutsButton = button(ui("Restore Defaults"), action: #selector(resetShortcuts))
+        restoreShortcutsButton.controlSize = .small
+        restoreShortcutsButton.setAccessibilityLabel(ui("Restore default shortcuts"))
+        restoreShortcutsButton.isHidden = mouse.bindings == InputBindings()
+        let heading = row([flexible(label(ui("Keyboard shortcuts"), size: 14, weight: .semibold)), restoreShortcutsButton])
+
+        var rows: [NSView] = []
+        var buttons: [NSButton] = []
+        for action in ShortcutAction.allCases {
+            let edit = button(mouse.bindings[action]?.label ?? ui("Off"), action: #selector(recordShortcut(_:)))
+            edit.tag = action.rawValue
+            edit.controlSize = .small
+            edit.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            edit.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+            buttons.append(edit)
+            edit.setAccessibilityLabel(action.title)
+            edit.setAccessibilityValue(edit.title)
+            edit.toolTip = ui("Click to change this shortcut.")
+            bindingButtons[action] = edit
+            if action == .bringBack { rows.append(separator()) }
+            let line = row([flexible(label(action.title)), edit])
+            line.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+            rows.append(line)
+        }
+        let list = column(rows, spacing: 4)
+        if let first = buttons.first {
+            first.widthAnchor.constraint(greaterThanOrEqualToConstant: 78).isActive = true
+            NSLayoutConstraint.activate(buttons.dropFirst().map { $0.widthAnchor.constraint(equalTo: first.widthAnchor) })
+        }
+        return column([heading, panel(list)], spacing: 6)
+    }
+
     private func applyBindings(_ bindings: InputBindings) {
         mouse.bindings = bindings
         if !preview, let data = try? JSONEncoder().encode(bindings) {
             UserDefaults.standard.set(data, forKey: InputBindings.preferenceKey)
         }
-        for (action, button) in bindingButtons { button.title = bindings[action]?.label ?? ui("Off") }
+        for (action, button) in bindingButtons {
+            button.title = bindings[action]?.label ?? ui("Off")
+            button.setAccessibilityValue(button.title)
+        }
+        restoreShortcutsButton.isHidden = bindings == InputBindings()
         refresh()
     }
     @objc private func resetShortcuts() { applyBindings(InputBindings()) }
@@ -614,8 +652,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if let updated { applyBindings(updated) }
     }
     @objc private func changeLanguage(_ sender: NSPopUpButton) {
-        guard !preview else { return }
         let language = sender.indexOfSelectedItem == 1 ? "ko" : "en"
+        languageHint.isHidden = language == AppLanguage.current
+        guard !preview else { return }
         UserDefaults.standard.set(language, forKey: AppLanguage.preferenceKey)
         UserDefaults.standard.set([language], forKey: "AppleLanguages")
     }
@@ -781,7 +820,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         pauseButton?.title = enabled ? ui("Pause") : ui("Resume")
         sendButton?.isEnabled = enabled && !peers.isEmpty
         menuSend?.isEnabled = enabled && !peers.isEmpty
-        closeHint.stringValue = [ui("Choose what happens each time you close the window."), ui("Sharing continues in the menu bar. Choose Quit NearClip to stop."), ui("Closing the window quits NearClip and stops sharing.")][closeBehavior.rawValue]
         let text: String
         if busy { text = ui("Compare the codes") }
         else if !enabled { text = ui("Sharing paused") }
@@ -1156,7 +1194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         var sample = InputBindings()
         sample.right = InputChord(code: 19, flags: 0x140000)
         applyBindings(sample)
-        require(inputShortcuts.stringValue.contains("⌃⌘2"), "recorded shortcut appears in sharing guidance")
+        require(!restoreShortcutsButton.isHidden && inputShortcuts.stringValue.contains("⌃⌘2"), "a custom shortcut appears in guidance and can be restored")
         sample.left = nil; sample.right = nil
         applyBindings(sample)
         require(!inputShortcuts.stringValue.contains("⌃⌘2"), "disabled numbered shortcuts disappear from guidance")
@@ -1177,9 +1215,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         require(mouse.bindings.bringBack == InputChord(code: 40, flags: 0x140000) &&
                 inputShortcuts.stringValue.contains(mouse.bindings.bringBack.label), "recording an AppKit key updates return control and its displayed shortcut")
         resetShortcuts()
+        require(restoreShortcutsButton.isHidden && mouse.bindings == InputBindings(), "restoring defaults removes the redundant reset action")
         updateFeaturePeer([])
         showSettings(); require(!settingsContent.isHidden && sharingContent.isHidden && statusSummary.isHidden, "settings focus on preferences without duplicating sharing controls")
         require(!settingsHeading.isHidden && connectionHint.isHidden && updateLabel.isHidden, "settings opens without connection instructions or empty update status")
+        window.contentView?.layoutSubtreeIfNeeded()
+        let keyRects = ShortcutAction.allCases.compactMap { action in bindingButtons[action].map { $0.convert($0.bounds, to: settingsContent) } }
+        require(keyRects.count == 4 && keyRects.allSatisfy { abs($0.minX - keyRects[0].minX) < 1 && abs($0.width - keyRects[0].width) < 1 && $0.width >= 78 },
+                "all four shortcut buttons share a usable, aligned column")
+        let languageTest = NSPopUpButton()
+        languageTest.addItems(withTitles: ["English", "한국어"])
+        let activeIndex = AppLanguage.current == "ko" ? 1 : 0
+        languageTest.selectItem(at: 1 - activeIndex); changeLanguage(languageTest)
+        require(!languageHint.isHidden, "a pending language change explains when it takes effect")
+        languageTest.selectItem(at: activeIndex); changeLanguage(languageTest)
+        require(languageHint.isHidden, "the current language needs no restart hint")
         setUpdateMessage(ui("Checking releases…"))
         require(!updateLabel.isHidden && !updateLabel.stringValue.isEmpty, "update progress is visible in settings")
         setUpdateMessage("")

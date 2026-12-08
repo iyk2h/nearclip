@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 build 70
+
+The controlling Mac holds its pointer in place as you move the pointer on the other Mac. If macOS refuses the cursor move, NearClip returns control locally.
+
+Settings opens with keyboard shortcuts. The four bindings share one column. Restore Defaults appears after a shortcut changes. Language and window behavior are grouped under General.
+
 ## 0.4.4 build 69
 
 Record your own shortcuts in **Settings → Keyboard shortcuts**. Existing shortcuts carry over. A firm, sustained push crosses the shared edge sooner. NearClip reuses display bounds between changes and sends regularly spaced pointer events as they arrive.

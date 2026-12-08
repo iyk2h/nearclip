@@ -128,6 +128,7 @@ final class MouseSharing {
     private var consumedSwitchKeys: Set<Int> = []
     private var sourceShortcutModifiers: UInt64 = 0
     var placeCursor: (CGPoint) -> Void = { _ in }
+    var pinSourceCursor: (CGPoint) -> Bool = { _ in true }
     var cursorLocation: () -> CGPoint? = { CGEvent(source: nil)?.location }
     private var origin = CGPoint.zero
     private var originRect = CGRect.zero
@@ -254,6 +255,7 @@ final class MouseSharing {
         }
         if native {
             placeCursor = { CGWarpMouseCursorPosition($0) }
+            pinSourceCursor = { CGWarpMouseCursorPosition($0) == .success }
             secureInputEnabled = { IsSecureEventInputEnabled() }
             desktopShortcuts = {
                 let bindings = CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, "com.apple.symbolichotkeys" as CFString)
@@ -550,8 +552,8 @@ final class MouseSharing {
             if native {
                 let id = CGMainDisplayID()
                 if CGDisplayHideCursor(id) == .success { hiddenOn = id }
-                if draggedFileName == nil { CGWarpMouseCursorPosition(CGPoint(x: originRect.midX, y: originRect.midY)) }
             }
+            if draggedFileName == nil, !holdSourceCursor() { return }
             if draggedFileName != nil {
                 if fileDragAnchor != nil, finishLocalPickup?(token) == true { fileDragAnchor = nil }
                 onFileDragAccepted?(token)
@@ -595,7 +597,7 @@ final class MouseSharing {
             onFileDropReady?(token, packet.preparedImage == true)
             fileDragAnchor = nil
             draggedFileName = nil; fileDropReleased = false; dropDeadline = nil
-            if native { CGWarpMouseCursorPosition(CGPoint(x: originRect.midX, y: origin.y)) }
+            guard holdSourceCursor() else { return }
             onChange?()
         case .input:
             guard mode == .receiving, !returningFile, draggedFileName == nil || (packet.action == .move && !fileDropReleased) else { return }
@@ -611,6 +613,17 @@ final class MouseSharing {
         default: break
         }
     }
+    // Filtering an event from local apps does not pin the hardware cursor.
+    // A Finder drag keeps its own anchor until its local drag session ends.
+    private func holdSourceCursor() -> Bool {
+        let anchor = CGPoint(x: floor(originRect.midX), y: floor(originRect.midY))
+        guard pinSourceCursor(anchor) else {
+            endSession(reason: .cursorCaptureFailed)
+            return false
+        }
+        return true
+    }
+
     // Return true only while local mouse events must be suppressed.
     func localMove(point: CGPoint, dx: Double, dy: Double, flags: UInt64 = 0, buttonsDown: Bool = false, now: Date = Date()) -> Bool {
         guard enabled else { return false }
@@ -629,6 +642,7 @@ final class MouseSharing {
                 return true
             }
             if fileDropReleased { return true }
+            if fileDragAnchor == nil, !holdSourceCursor() { return true }
             if pendingFlags != flags & 0x1E0000 { flushMove(force: true) }
             let idle = now.timeIntervalSince(lastMoveObserved)
             lastMoveObserved = now
@@ -1185,9 +1199,6 @@ final class MouseSharing {
                     // Move the remote pointer while keeping Finder over the source drop target.
                     event.location = anchor
                     return Unmanaged.passUnretained(event)
-                }
-                if draggedFileName == nil, !originRect.insetBy(dx: 16, dy: 16).contains(event.location) {
-                    CGWarpMouseCursorPosition(CGPoint(x: originRect.midX, y: originRect.midY))
                 }
                 return nil
             }
