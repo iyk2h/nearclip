@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 68
+
+Press **⌥Esc** (Option–Escape) on the controlling Mac to bring the pointer and keyboard back. Sharing stays on. **⌃⌥Esc** still turns off input sharing. Update each Mac whose keyboard you use to control the other.
+
 ## 0.4.4 build 67
 
 Press **⌃⌥1** for the left Mac or **⌃⌥2** for the right Mac. Control starts at the pointer on that Mac. Swapping the screens in **Screen Layout** swaps their numbers on both Macs. Change or turn off the shortcut in Settings. Update both Macs to use numbered switching.

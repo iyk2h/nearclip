@@ -824,7 +824,7 @@ final class MouseSharing {
             }
             let shortcutModifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift, .maskSecondaryFn]
             if mode == .controlling, action == .down, !isRepeat,
-               CGEventFlags(rawValue: flags).intersection(shortcutModifiers) == .maskCommand {
+               CGEventFlags(rawValue: flags).intersection(shortcutModifiers) == .maskAlternate {
                 consumingReturnEscape = true
                 endSession()
                 return true
