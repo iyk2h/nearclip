@@ -312,7 +312,7 @@
 "Restoring input on this Mac…" = "이 Mac의 입력 공유를 복구하고 있어요.";
 "Waiting for input to resume on the other Mac." = "상대 Mac에서 입력 공유가 다시 시작되기를 기다리고 있어요.";
 "Check input permissions on the other Mac." = "상대 Mac에서 입력 권한을 확인해 주세요.";
-"This Mac on the left, %1$@ on the right" = "이 Mac 왼쪽, %1$@ 오른쪽";
+"1: this Mac on the left, 2: %1$@ on the right" = "왼쪽 1번 이 Mac, 오른쪽 2번 %1$@";
 "This Mac %1$@ · Peer version unavailable\nUpdate the other Mac to see its version." = "이 Mac %1$@ · 상대 버전 확인 불가\n상대도 최신 빌드로 업데이트하면 버전을 확인할 수 있어요.";
 "This Mac → Other Mac" = "이 Mac → 상대 Mac";
 "This Mac’s IP address" = "이 Mac의 IP";
@@ -378,7 +378,7 @@
 "waiting for the other Mac" = "상대 응답 대기 단계";
 "when input reconnects" = "복구되면";
 "%1$@ is available. Update both Macs." = "새 버전 %1$@이 있어요. 두 Mac을 함께 업데이트하세요.";
-"%1$@ on the left, this Mac on the right" = "%1$@ 왼쪽, 이 Mac 오른쪽";
+"1: %1$@ on the left, 2: this Mac on the right" = "왼쪽 1번 %1$@, 오른쪽 2번 이 Mac";
 "✓ Accessibility and Input Monitoring allowed" = "✓ 손쉬운 사용 · 입력 모니터링 허용됨";
 "Language" = "언어";
 "Reopen NearClip to change the language." = "언어를 바꾸려면 NearClip을 종료한 뒤 다시 여세요.";
@@ -403,3 +403,8 @@
 "Move the pointer through the left edge to the other Mac." = "왼쪽 가장자리로 포인터를 밀면 상대 Mac으로 넘어가요.";
 "Move the pointer through the right edge to the other Mac." = "오른쪽 가장자리로 포인터를 밀면 상대 Mac으로 넘어가요.";
 "When the Macs are connected, both must be idle for five minutes. File transfers finish first." = "두 Mac이 연결돼 있으면 양쪽 모두 5분 동안 사용하지 않을 때 설치해요. 파일 전송 중이면 끝날 때까지 기다려요.";
+"Control + Option + number" = "Control + Option + 숫자";
+"Control + Shift + number" = "Control + Shift + 숫자";
+"Switch Macs by number" = "번호로 Mac 전환";
+"%1$@1 left  ·  %1$@2 right" = "%1$@1 왼쪽  ·  %1$@2 오른쪽";
+"%1$@1 left · %1$@2 right · ⌘Esc return · ⌃⌥Esc turn off sharing" = "%1$@1 왼쪽 · %1$@2 오른쪽 · ⌘Esc 복귀 · ⌃⌥Esc 공유 끄기";

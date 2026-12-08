@@ -162,3 +162,101 @@ func keyboardAdapterTests() throws {
         _ = try FeaturePacket(mouse: MousePacket(kind: .heartbeat, token: token), keyboard: down).encoded()
     }
 }
+
+func numberedMacSwitchTests() throws {
+    let a = MouseSharing(local: "A", native: false), b = MouseSharing(local: "B", native: false)
+    var packets: [(MouseSharing, String, MousePacket)] = []
+    a.send = { _, packet, reply in packets.append((b, "A", packet)); reply(true) }
+    b.send = { _, packet, reply in packets.append((a, "B", packet)); reply(true) }
+    defer { a.send = nil; b.send = nil; a.stop(); b.stop() }
+    func pump() throws {
+        while !packets.isEmpty {
+            let (target, sender, packet) = packets.removeFirst()
+            let decoded = try FeaturePacket.decode(FeaturePacket(mouse: packet).encoded())
+            target.receive(decoded.mouse!, from: sender)
+        }
+    }
+    let startA = CGPoint(x: 7, y: 15), startB = CGPoint(x: -350, y: 198)
+    a.displays = { [CGRect(x: 0, y: 0, width: 900, height: 700)] }
+    b.displays = { [CGRect(x: -800, y: 0, width: 800, height: 600), CGRect(x: 0, y: 0, width: 850, height: 650)] }
+    a.cursorLocation = { startA }; b.cursorLocation = { startB }
+    var warpsA: [CGPoint] = [], warpsB: [CGPoint] = []
+    a.placeCursor = { warpsA.append($0) }; b.placeCursor = { warpsB.append($0) }
+    var keys: [KeyboardPacket] = []
+    a.sendKeyboard = { _, packet, reply in keys.append(packet); reply(true) }
+    let chord = MacSwitchShortcut.controlOption.modifiers.rawValue
+    let alternate = MacSwitchShortcut.controlShift.modifiers.rawValue
+    func press(_ mac: MouseSharing, _ code: Int, _ flags: UInt64 = 0) -> Bool {
+        let consumed = mac.localKey(action: .down, keyCode: code, flags: flags)
+        _ = mac.localKey(action: .up, keyCode: code, flags: flags)
+        return consumed
+    }
+    a.setPeer("B", supportsKeyboard: true); b.setPeer("A", supportsKeyboard: true)
+    try pump(); a.setSide(.right); try pump()
+    try a.setEnabled(true); try pump()
+    try Check.that(!press(a, 19, chord) && packets.isEmpty, "numbered switching needs input sharing enabled on both Macs")
+    try b.setEnabled(true); try pump()
+    try Check.that(press(a, 18, chord) && packets.isEmpty, "choosing the local slot twice stays local")
+    _ = a.localKey(action: .modifiers, keyCode: 59, flags: 0x40000)
+    _ = a.localKey(action: .modifiers, keyCode: 58, flags: chord)
+    try Check.that(a.localKey(action: .down, keyCode: 19, flags: chord) && a.mode == .requesting, "slot 2 starts the existing authenticated handoff")
+    try Check.that(a.localKey(action: .down, keyCode: 19, flags: chord, isRepeat: true), "autorepeat is consumed during negotiation")
+    _ = a.localMove(point: startA, dx: 2, dy: 0)
+    try Check.that(a.localKey(action: .up, keyCode: 19, flags: chord), "shortcut key up stays on the source")
+    try Check.that(!a.localKey(action: .modifiers, keyCode: 59, flags: 0x80000) && a.mode == .requesting, "releasing modifiers before acknowledgment does not cancel the request")
+    try pump()
+    try Check.that(a.mode == .controlling && b.mode == .receiving && b.indicatorPoint == startB && warpsB.isEmpty,
+                   "the receiver starts at its current pointer on its external display without a warp")
+    _ = press(a, 0, 0x80000)
+    try Check.that(keys.count == 2 && keys.allSatisfy { $0.keyCode == 0 && $0.flags == 0 }, "digits and held switching modifiers never reach the remote app")
+    _ = a.localKey(action: .modifiers, keyCode: 58)
+    _ = a.localMove(point: startA, dx: 5, dy: 3); try pump()
+    try Check.that(b.indicatorPoint == CGPoint(x: startB.x + 5, y: startB.y + 3), "the first motion continues from the receiver's native coordinates")
+    try Check.that(press(a, 18, chord), "selecting slot 1 returns the controller")
+    try pump()
+    try Check.that(a.mode == .local && b.mode == .local && warpsA == [startA] && a.enabled && b.enabled,
+                   "return restores the exact source point, even inside the normal edge inset")
+    _ = press(a, 19, chord); _ = press(a, 18, chord); try pump()
+    try Check.that(!a.active && !b.active, "reversing a selection before the reply cancels cleanly")
+    _ = press(a, 19, chord); try pump()
+    try Check.that(a.mode == .controlling, "an explicit second switch does not wait for the edge cooldown")
+    _ = press(a, 18, chord); try pump()
+    a.setSide(.left); try pump()
+    try Check.that(press(a, 19, chord) && packets.isEmpty && b.side == .right, "swapping the shared layout changes slot 2 to the local Mac")
+    try Check.that(press(b, 84, chord), "the right-hand slot also works from the other keyboard and number pad")
+    try pump()
+    try Check.that(b.mode == .controlling && a.indicatorPoint == startA, "both keyboards agree on slot order after a layout edit")
+    _ = press(b, 83, chord); try pump()
+    a.switchShortcut = .controlShift
+    try Check.that(!press(a, 18, chord) && !press(a, 20, alternate) && !press(a, 18, alternate | 0x100000) && packets.isEmpty,
+                   "alternate mapping leaves the old binding, slot 3, and extra modifiers available")
+    try Check.that(press(a, 18, alternate), "alternate modifier choice selects the left Mac")
+    try pump(); _ = press(a, 19, alternate); try pump()
+    a.switchShortcut = .off
+    try Check.that(!press(a, 18, chord) && packets.isEmpty, "turning off numbered shortcuts leaves the keys alone")
+    a.switchShortcut = .controlOption
+    let event = CGEvent(keyboardEventSource: nil, virtualKey: 18, keyDown: true)!
+    event.flags = [.maskControl, .maskAlternate]
+    try Check.that(a.handle(.keyDown, event: event) == nil && a.mode == .requesting, "native key events reach the slot selector")
+    event.type = .keyUp
+    try Check.that(a.handle(.keyUp, event: event) == nil, "native digit release is consumed before the peer responds")
+    try pump()
+    let staleLayout = MousePacket(kind: .enter, token: UUID(), side: .left, switchAtPointer: true)
+    a.endSession(); try pump()
+    b.receive(staleLayout, from: "A")
+    try Check.that(!b.active && packets.last?.2.kind == .deny, "a peer with a conflicting layout cannot redirect a shortcut")
+    try pump()
+    b.secureInputEnabled = { true }
+    _ = press(a, 18, chord); try pump()
+    try Check.that(!a.active && !b.active, "a protected receiver rejects numbered entry")
+    b.secureInputEnabled = { false }; b.tick(); try pump()
+    a.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "B")
+    try Check.that(!press(a, 18, chord) && packets.isEmpty, "a previous build keeps its edge-only protocol")
+    let token = UUID()
+    try Check.rejects("numbered entry cannot carry file data") {
+        try MousePacket(kind: .enter, token: token, side: .right, draggedFileName: "a.png", switchAtPointer: true).validate()
+    }
+    try Check.rejects("an entry must select exactly one positioning mode") {
+        try MousePacket(kind: .enter, token: token, side: .right, fraction: 0, switchAtPointer: true).validate()
+    }
+}

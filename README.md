@@ -4,7 +4,7 @@ Use one mouse and keyboard with two Macs on the same local network. Copy text or
 
 NearClip is free and ad-free. It encrypts transfers and keeps no clipboard history.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build66/NearClip-0.4.4-build66-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build67/NearClip-0.4.4-build67-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
 ![A pointer crosses between two Macs, followed by a clipboard paste and a file transfer](docs/media/nearclip-connected.gif)
 
@@ -25,6 +25,7 @@ Turn on **Mouse & Keyboard** on both Macs. Allow Accessibility and Input Monitor
 | Action | How |
 | --- | --- |
 | Move the pointer and type | Push the pointer through the shared edge. Press **⌘Esc** to bring it back, or **⌃⌥Esc** to turn off input sharing. |
+| Switch Macs by number | Press **⌃⌥1** for the left Mac or **⌃⌥2** for the right. The pointer stays where you left it on that Mac. Change the shortcut in **Settings → Switch Macs by number**. |
 | Switch desktops | Press **⌃←** or **⌃→**. On supported systems, use the three- or four-finger swipe set on the Mac with the trackpad. [Gesture compatibility](docs/GESTURES.md) |
 | Type in a password field | Try the shared keyboard in Safari or Chrome. For a macOS system password prompt, use the keyboard on the Mac showing it. |
 
