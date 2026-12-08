@@ -344,8 +344,9 @@
 "Unsupported connection method." = "지원하지 않는 연결 방식이에요.";
 "Unsupported message." = "지원하지 않는 메시지예요.";
 "Unsupported sharing feature." = "지원하지 않는 공유 기능이에요.";
-"Update Available…" = "새 버전 있음 · 업데이트…";
-"Update and Restart…" = "업데이트 및 재시작…";
+"Update…" = "업데이트…";
+"Preparing Update…" = "업데이트 준비 중…";
+"Restart to Update" = "재시작하여 업데이트";
 "Update response exceeds the size limit." = "업데이트 응답이 너무 커요.";
 "Update the other Mac to check features and macOS compatibility." = "상대 앱의 기능 확인이 필요해요. 운영체제 호환성 확인에 실패하면 꺼져요.";
 "Update the other Mac to see input latency." = "상대도 최신 빌드로 업데이트하면 왕복 지연을 확인할 수 있어요.";
@@ -406,6 +407,5 @@
 "Install updates when idle" = "사용하지 않을 때 업데이트 설치";
 "Turn this on once on each Mac. NearClip downloads updates in the background and restarts after five idle minutes on both connected Macs." = "각 Mac에서 한 번 켜두세요. 업데이트를 미리 받고 연결된 두 Mac을 5분 동안 사용하지 않으면 재시작해요.";
 "Update ready. Waiting for idle time." = "업데이트 준비가 끝났어요. 사용을 마치면 적용할게요.";
-"Automatic update paused. Choose Check for Updates to continue." = "자동 업데이트를 마치지 못했어요. ‘업데이트 확인’에서 이어가세요.";
-"Preparing the update in the background…" = "백그라운드에서 업데이트를 준비하고 있어요.";
+"Automatic update paused. You can try again manually." = "자동 업데이트가 일시 중지됐어요. 직접 다시 시도할 수 있어요.";
 "Automatic restarts are off. The prepared update may install when you quit." = "자동 재시작을 껐어요. 이미 준비된 업데이트는 앱을 종료할 때 적용될 수 있어요.";
