@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import WebKit
 import AppKit
 
@@ -97,10 +98,19 @@ final class BundledSmoke {
 }
 
 private final class WebDropFixture: NSObject, WKScriptMessageHandler {
-    static let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgqWr8DwADhAH/SDByBQAAAABJRU5ErkJggg=="
-    static let movie = CommandLine.arguments.contains("--movie-fixture")
-    static var fileExtension: String { movie ? "mp4" : "png" }
-    static var expected: String { movie ? "AAAAGGZ0eXBpc29tAAAAAGlzb21tcDQy" : png }
+    static let type: UTType = {
+        if CommandLine.arguments.contains("--zip-fixture") { return .zip }
+        if CommandLine.arguments.contains("--movie-fixture") { return .mpeg4Movie }
+        return .png
+    }()
+    static var fileExtension: String { type.preferredFilenameExtension! }
+    static var expected: String {
+        switch type {
+        case .zip: return "UEsDBBQAAAAAAAAAIQB2vCxWFwAAABcAAAAIAAAAbm90ZS50eHROZWFyQ2xpcCBaSVAgZHJvcCB0ZXN0ClBLAQIUAxQAAAAAAAAAIQB2vCxWFwAAABcAAAAIAAAAAAAAAAAAAACAAQAAAABub3RlLnR4dFBLBQYAAAAAAQABADYAAAA9AAAAAAA="
+        case .mpeg4Movie: return "AAAAGGZ0eXBpc29tAAAAAGlzb21tcDQy"
+        default: return "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgqWr8DwADhAH/SDByBQAAAABJRU5ErkJggg=="
+        }
+    }
     static func composer(id: UUID) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(WebDropFixture(), name: "result")
@@ -133,8 +143,8 @@ private final class WebDropFixture: NSObject, WKScriptMessageHandler {
                 event.preventDefault();
                 if (\(CommandLine.arguments.contains("--held-target")) && !(performance.now() - fileHover >= 300)) return;
                 const file = event.dataTransfer.files[0];
-                if (file?.name !== '\(id.uuidString).\(fileExtension)' || file.type !== '\(movie ? "video/mp4" : "image/png")') return;
-                if (!\(movie)) {
+                if (file?.name !== '\(id.uuidString).\(fileExtension)' || file.type !== '\(type.preferredMIMEType!)') return;
+                if (\(type == .png)) {
                     const image = await createImageBitmap(file);
                     if (image.width !== 1 || image.height !== 1) return;
                 }
@@ -248,7 +258,7 @@ final class AppDropSmoke: NSView {
         if cancel { child.arguments?.append("--cancel-target") }
         let web = held || CommandLine.arguments.contains("--web-drop-smoke")
         if held { child.arguments?.append("--held-target") }
-        if WebDropFixture.movie { child.arguments?.append("--movie-fixture") }
+        child.arguments?.append(contentsOf: CommandLine.arguments.filter { ["--movie-fixture", "--zip-fixture"].contains($0) })
         if web { child.arguments?.append("--web-target") }
         do { try child.run() } catch { exit(1) }
         DispatchQueue.main.asyncAfter(deadline: .now() + (web ? 1.7 : 1)) {
@@ -259,7 +269,7 @@ final class AppDropSmoke: NSView {
             do {
                 let file = try drop.stage()
                 let bytes = web ? Data(base64Encoded: WebDropFixture.expected)! : Data(id.uuidString.utf8)
-                try (WebDropFixture.movie && held ? Data() : bytes).write(to: file)
+                try (WebDropFixture.type != .png && held ? Data() : bytes).write(to: file)
                 if refresh {
                     let fixture = AXUIElementCreateApplication(child.processIdentifier)
                     var before: AXUIElement?, after: AXUIElement?
@@ -298,7 +308,7 @@ final class AppDropSmoke: NSView {
                     }
                 }
                 var completed = false
-                let icon = WebDropFixture.movie ? NSWorkspace.shared.icon(for: .mpeg4Movie) : NSImage(data: bytes)
+                let icon = WebDropFixture.type == .png ? NSImage(data: bytes) : NSWorkspace.shared.icon(for: WebDropFixture.type)
                 drop.deliver(preview: held ? icon : nil, returningDrag: returning, authorized: { child.isRunning }) { completed = ($0 != cancel) }
                 if held && !CommandLine.arguments.contains("--edge-target") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
@@ -311,7 +321,7 @@ final class AppDropSmoke: NSView {
                             print("FAIL: target changed while hovering"); exit(1)
                         }
                         if cancel { drop.abort() }
-                        else if WebDropFixture.movie {
+                        else if WebDropFixture.type != .png {
                             guard drop.pinRelease(at: point) else { exit(1) }
                             do { try bytes.write(to: file, options: .atomic) } catch { exit(1) }
                             guard drop.releaseWhenVerified() else { exit(1) }
