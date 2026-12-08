@@ -1,39 +1,45 @@
 # NearClip
 
-Copy on one Mac. Paste on the other. NearClip is a free, ad-free app that connects two Macs on the same local network, even if they use different Apple accounts. Move the pointer across the screen edge to keep typing on the other Mac, or send a file and choose where to save it.
+Use one mouse and keyboard with two Macs on the same local network. Copy text or images between them, or drag a file from one screen to the other. The Macs can use different Apple accounts.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build65/NearClip-0.4.4-build65-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+NearClip is free and ad-free. It encrypts transfers and keeps no clipboard history.
 
-![NearClip demo showing text copied between Macs, a pointer crossing the screen edge, and file selection](docs/media/nearclip-connected.gif)
+[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build66/NearClip-0.4.4-build66-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
-*A 40-second walkthrough of the English interface. The two-screen sequence is edited.*
+![A pointer crosses between two Macs, followed by a clipboard paste and a file transfer](docs/media/nearclip-connected.gif)
 
-## Make your first connection
+*40-second demo, recorded on an earlier beta and edited to show both screens.*
 
-1. On each Mac, download and open the DMG. Drag **NearClip** into **Applications** and open it there. The beta uses a self-signed certificate. If macOS blocks it, follow the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch).
-2. Connect both Macs to the same Wi-Fi or Ethernet network. Allow local network access, then click **Connect** next to the other Mac. Compare the six digits and confirm on both screens.
-3. Copy fresh text or an image with **⌘C**. Press **⌘V** on the other Mac. NearClip remembers the pairing for next time.
+## Install and pair
 
-## Work across both screens
+1. On each Mac, open the DMG, drag **NearClip** into **Applications**, and open it there. The beta is self-signed. If macOS blocks it, follow the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch).
+2. Connect both Macs to the same Wi-Fi or Ethernet network. Allow local network access when prompted. Click **Connect** next to the other Mac. If the six digits match, confirm on both screens.
+3. Copy text or an image with **⌘C** and paste it on the other Mac with **⌘V**. To share something you copied before connecting, click **Send Now**.
 
-| To… | Do this |
+To share a screenshot, press **⌃⇧⌘4**, select an area, and paste on the other Mac.
+
+## Use the other Mac
+
+Turn on **Mouse & Keyboard** on both Macs. Allow Accessibility and Input Monitoring when prompted. Open **Screen Layout** and drag the displays into the same order as the Macs on your desk.
+
+| Action | How |
 | --- | --- |
-| Share a screenshot | Press **⌃⇧⌘4**, select an area, then paste on the other Mac. |
-| Use one mouse and keyboard | Enable **Mouse & Keyboard** on both Macs and grant the requested permissions. In **Screen Layout**, drag the screens to match your desk. Push the pointer across the shared edge and type. Press **⌘Esc** to bring the pointer back. Press **⌃⌥Esc** to turn off input sharing. |
-| Switch desktops | Press **⌃←** or **⌃→** to use the receiving Mac’s desktop shortcut. With build 62 on both Macs, the shortcut also works during the brief keyboard pause after you leave a password field. |
-| Enter a password during pointer sharing | With build 58 on both Macs, NearClip attempts normal keyboard input in a focused Safari or Chrome web password field. For system password prompts, type on the Mac that shows the prompt. With build 57, you can move the pointer and swipe while keyboard sharing is paused. |
-| Send a file | Click **Send File**. The recipient chooses where to save it. With build 37 or later on both Macs and input sharing enabled, you can also drag a Finder file across the shared edge and release it over a Finder folder or the desktop. Build 46 saves drops directly in Desktop, Documents, Downloads, and their ordinary subfolders. Duplicate names get a number. For other Finder destinations, choose where to save. Send one regular file up to 2 GiB at a time. |
-| Drop a file into an app (build 39) | Drag a file across the shared edge and release it over a window that accepts files. Keep the pointer over the target until the file arrives. If the app declines it, drag the filename from NearClip into the app to try again. |
-| Drag an image | Drag an image file or a PNG or TIFF from an app across the shared edge. With build 53 on both Macs, a small preview follows the pointer for supported images up to 20 MiB. Compatible apps can highlight their drop target while you hover. Release to send and attach the original. Release over Finder to copy it into the destination folder. |
-| Drag a video into a chat (receiver build 54) | Drag one movie file from Finder across the shared edge and release over an attachment field. The receiving Mac shows a file icon during the drag. NearClip streams files up to 2 GiB after release. The chat app sets its own attachment limit. |
-| Bring a file back (build 48 on both Macs) | While controlling the other Mac, drag a file back across the shared edge. Keep the button down until you reach a Finder folder or an attachment field on your Mac, then release. The original file and your clipboard stay in place. |
-| Change the language | In build 36 and later, open **Settings → Language**, choose English or Korean, then quit and reopen NearClip. English is the default. |
-| Update NearClip | Turn on **Settings → Install updates when idle** once on each Mac. NearClip downloads updates in the background. It restarts after five idle minutes when sharing and transfers are inactive. Connected Macs must both support the idle check (build 64 or later). To update manually, use the update button in **Settings**. |
+| Move the pointer and type | Push the pointer through the shared edge. Press **⌘Esc** to bring it back, or **⌃⌥Esc** to turn off input sharing. |
+| Switch desktops | Press **⌃←** or **⌃→**. On supported systems, use the three- or four-finger swipe set on the Mac with the trackpad. [Gesture compatibility](docs/GESTURES.md) |
+| Type in a password field | Try the shared keyboard in Safari or Chrome. For a macOS system password prompt, use the keyboard on the Mac showing it. |
 
-NearClip sends data directly between paired Macs over an encrypted connection. It keeps no clipboard history. Send File asks the recipient where to save. Cross-screen drops use the input-sharing permissions on both Macs. Input sharing and [trackpad gestures](docs/GESTURES.md) are beta features.
+Mouse, keyboard, and gesture sharing are beta features.
 
-## Beta feedback
+## Send a file
 
-Did your first paste work? Did the Macs reconnect after sleep? [Tell us how it went](https://github.com/iyk2h/nearclip/issues/new?template=beta-feedback.yml). A sentence in English or Korean is enough.
+Click **Send File…** and choose a file up to 2 GiB. The other Mac asks where to save it.
 
-[Troubleshooting](docs/TROUBLESHOOTING.md) · [Security](SECURITY.md) · [Validation](docs/VALIDATION.md) · [Build from source](docs/DEVELOPMENT.md) · [MIT license](LICENSE)
+With mouse sharing on, you can also drag a Finder file across the screen edge into a folder or a chat that accepts attachments. To bring a file back, pick it up in the other Mac’s Finder and keep holding the mouse button as you cross back. The original stays in place.
+
+Images can show a thumbnail while you drag. Release to send the original. If a chat declines a drop, drag the filename from NearClip’s **Files** section into the chat. Videos follow the same steps and the chat’s attachment limit still applies.
+
+## Settings and updates
+
+Open **Settings → Language** for English or Korean, then reopen NearClip. For automatic updates, turn on **Install updates when idle** on each Mac. When connected, both Macs must support idle updates (build 64 or later) and be idle for five minutes. NearClip waits for file transfers to finish. You can also update manually in **Settings**.
+
+[Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a problem in English or Korean](https://github.com/iyk2h/nearclip/issues/new?template=beta-feedback.yml) · [Security](SECURITY.md) · [Test results](docs/VALIDATION.md) · [Build from source](docs/DEVELOPMENT.md) · [MIT license](LICENSE)

@@ -27,7 +27,6 @@
 "Check Again" = "다시 확인";
 "Check for Updates" = "업데이트 확인";
 "Check for Updates…" = "업데이트 확인…";
-"Check for updates and install the latest beta here." = "새 버전을 확인하고 앱에서 설치할 수 있어요. 베타 배포를 포함해요.";
 "Check for updates daily" = "새 버전 자동 확인 (하루 한 번)";
 "Check input control" = "입력 제어 확인 필요";
 "Check %1$@ in System Settings, then turn on sharing again. Restart NearClip only if macOS asks." = "%1$@ 권한을 확인해 주세요. 설정에서 허용한 뒤 다시 켜세요. macOS가 재실행을 요구할 때만 앱을 다시 여세요.";
@@ -35,7 +34,7 @@
 "Choose Connect next to the other Mac, then compare the codes." = "상대 Mac의 ‘연결’을 누른 뒤, 양쪽의 6자리 숫자를 확인하세요.";
 "Choose a File to Send" = "보낼 파일 선택";
 "Choose a different device to connect." = "같은 기기에는 연결하지 않아요.";
-"Send a file, or drag it across the shared screen edge in Finder." = "파일을 선택하거나 Finder에서 두 화면이 맞닿는 가장자리로 끌어보세요.";
+"With mouse sharing on, drag a file from Finder to the other Mac." = "마우스 공유를 켜면 Finder에서 상대 Mac으로 파일을 끌어갈 수 있어요.";
 "Allow drops into this folder until disconnect" = "연결이 끊길 때까지 이 폴더에 드롭 허용";
 "Choose a valid filename." = "저장할 파일 이름을 확인해 주세요.";
 "Choose what happens each time you close the window." = "창을 닫을 때 실행 여부를 물어봐요.";
@@ -51,7 +50,7 @@
 "Compare the codes" = "양쪽 숫자를 확인하세요";
 "Compare the six digits on both Macs." = "양쪽의 6자리 숫자를 확인하세요.";
 "Compare the six digits on both Macs.\nConfirm on both to start sharing." = "두 Mac에 표시된 숫자가 같은지 확인하세요.\n양쪽에서 확인해야 클립보드 공유를 시작해요.";
-"Confirm the code on both Macs to replace your saved pairing." = "양쪽 숫자를 확인하면 저장된 연결을 새 Mac으로 교체해요.";
+"Pairing is open for two minutes. Confirm on both Macs to replace the saved pairing." = "2분 동안 연결 요청을 받아요. 양쪽 Mac에서 확인하면 기존 연결을 교체해요.";
 "Confirm the connection to start sharing." = "연결을 확인하면 복사한 내용이 공유돼요.";
 "Connect" = "연결";
 "Connect a Mac to arrange screens" = "연결하면 화면을 배치할 수 있어요";
@@ -105,7 +104,6 @@
 "Drag the screens to match your desk. Both Macs use this layout." = "화면을 드래그해 실제 Mac의 좌우 순서에 맞춰주세요. 양쪽에 자동 반영돼요.";
 "Duplicate or out-of-order message." = "중복되거나 순서가 잘못된 메시지예요.";
 "Edit" = "편집";
-"Encrypted direct connection · No clipboard history" = "암호화된 직접 연결 · 클립보드 기록을 저장하지 않아요";
 "Encryption failed." = "암호화하지 못했어요.";
 "Press ⌘Esc on the controlling Mac to return the pointer before arranging screens." = "제어하는 Mac에서 ⌘Esc로 커서를 가져온 뒤 화면을 배치하세요.";
 "Enter a hostname and port, such as my-mac.local:54321." = "주소:포트 형식으로 입력해 주세요. 예: my-mac.local:54321";
@@ -201,7 +199,7 @@
 "No public release is available yet." = "아직 다운로드할 공개 배포가 없어요.";
 "OK" = "확인";
 "Off" = "꺼짐";
-"Offline · Reconnects automatically" = "오프라인 · 자동 재연결";
+"Waiting to reconnect" = "재연결 대기 중";
 "Open Displays Settings" = "디스플레이 설정 열기";
 "Open General Settings" = "일반 설정 열기";
 "Open NearClip on both Macs and join the same network. Choose Connect and compare the six digits. If they match, confirm on both Macs. Copy text or an image, then paste it on the other Mac.\n\nAllow Local Network and paste access when prompted. You can change permissions in System Settings. Guest networks may block connections between devices.\n\nClipboard items can be up to 20 MiB. Images can contain up to 40 million pixels. To share something copied before connecting or while paused, choose Send Now. Items marked private by password managers are skipped." = "① 두 Mac 모두 NearClip 0.3 이상을 켜고 같은 Wi-Fi 또는 LAN에 연결하세요.\n② 한쪽에서 상대 Mac 옆의 ‘연결’을 누르세요.\n③ 양쪽 화면의 6자리 숫자가 같으면 두 Mac에서 모두 연결을 누르세요. 숫자를 전달하거나 입력할 필요 없어요.\n④ 연결됨이 표시되면 새로 복사한 텍스트나 이미지를 다른 Mac에 붙여넣으세요.\n\n권한 요청이 나오면 ‘로컬 네트워크’와 ‘다른 앱에서 붙여넣기’를 허용하세요. 거부했다면 시스템 설정 → 개인정보 보호 및 보안에서 변경할 수 있어요.\n\n텍스트와 실제 이미지 클립보드를 지원해요. Finder의 파일 복사는 지원하지 않아요. 이미지는 20MB·4천만 화소까지예요.\n\n연결 전·일시 정지 중 복사한 내용은 자동 전송하지 않아요. 필요하면 ‘지금 보내기’를 누르세요. 암호 관리자가 비공개로 표시한 내용은 공유하지 않아요.\n\n설정에서 연결 해제를 누르면 기존 연결이 끊어져요. 회사·게스트 Wi-Fi에서 기기 간 통신을 막으면 연결할 수 없어요.";
@@ -213,11 +211,10 @@
 "Other Mac ← This Mac" = "상대 Mac ← 이 Mac";
 "Other Mac: macOS %1$@ · " = "상대 macOS %1$@ · ";
 "Paired Mac" = "연결 관리";
-"Paired · Reconnects automatically" = "저장된 Mac · 자동 재연결";
+"Reconnects automatically" = "자동으로 다시 연결해요";
 "Pairing cancelled. Try again on both Macs." = "연결이 취소됐어요. 두 Mac에서 다시 시도해 주세요.";
 "Pairing failed. Try again." = "연결 확인에 실패했어요. 다시 시도해 주세요.";
 "Pairing message exceeds the size limit." = "연결 메시지가 너무 커요.";
-"Pairing open for two minutes · Confirm on both Macs" = "새 연결 허용 중 · 2분 후 닫힘 · 양쪽 숫자 확인 필수";
 "Pairing removed. Choose a Mac to connect." = "기존 연결을 지웠어요. 목록에서 Mac을 선택해 주세요.";
 "Paste" = "붙여넣기";
 "Pause" = "일시 정지";
@@ -238,9 +235,6 @@
 "Quit ⌘Q" = "종료 ⌘Q";
 "Quitting stops sharing. Keep NearClip in the menu bar to continue." = "종료하면 클립보드 공유가 멈춰요. 계속 공유하려면 메뉴 막대에 남겨둘 수 있어요.";
 "Ready" = "사용 가능";
-"Ready to pair · Confirm on both Macs" = "새 Mac 연결 허용 중 · 양쪽 숫자 확인 필수";
-"Ready · Move to the edge to switch Macs · Three- and four-finger swipes in beta" = "NearClip 준비 완료 · 화면 가장자리로 이동 · 3·4손가락 쓸어넘기기 베타";
-"Ready · Push the pointer against the edge to switch Macs." = "NearClip 준비 완료 · 화면 가장자리로 밀어 이동하세요.";
 "Receive" = "받기";
 "Receive File" = "파일 받기";
 "Received text · 14:32:08" = "텍스트 받음 · 14:32:08";
@@ -305,7 +299,7 @@
 "Swap Left and Right Screens" = "화면 좌우 바꾸기";
 "Swap Screens" = "순서 바꾸기";
 "Swap the two Macs in the screen layout" = "두 Mac의 화면 순서 바꾸기";
-"Swipe with three or four fingers for Spaces and Mission Control. Use the finger count set on the controlling Mac." = "제스처 베타 · 3·4손가락으로 데스크탑·Mission Control 전환. 손가락 수는 조작하는 Mac의 설정을 따라요.";
+"For Spaces and Mission Control, swipe with the finger count set on the controlling Mac. Gestures are in beta." = "데스크톱과 Mission Control은 조작하는 Mac에 설정한 손가락 수로 쓸어넘기세요. 제스처는 베타 기능이에요.";
 "Switching Macs" = "넘어가는 중";
 "Text and images sync after you connect." = "텍스트와 이미지 · 연결 후 자동 공유";
 "The file changed during transfer. Send it again." = "전송 중 파일이 변경됐어요. 다시 보내주세요.";
@@ -314,7 +308,7 @@
 "The other Mac controls this Mac" = "상대 Mac에서 이 Mac 제어 중";
 "The other Mac ended control. Check that Mac for details." = "상대가 제어 종료 (상세 원인은 상대 앱에서 확인)";
 "This Mac controls the other Mac" = "이 Mac에서 상대 Mac 제어 중";
-"This Mac is ready. Turn on mouse sharing on the other Mac." = "이 Mac은 준비됐어요. 상대 Mac에서도 마우스 공유를 켜주세요.";
+"Turn on mouse sharing on the other Mac." = "상대 Mac에서 마우스 공유를 켜세요.";
 "Restoring input on this Mac…" = "이 Mac의 입력 공유를 복구하고 있어요.";
 "Waiting for input to resume on the other Mac." = "상대 Mac에서 입력 공유가 다시 시작되기를 기다리고 있어요.";
 "Check input permissions on the other Mac." = "상대 Mac에서 입력 권한을 확인해 주세요.";
@@ -334,8 +328,7 @@
 "Turn on clipboard protection to keep new items received through NearClip on this Mac. Other apps and items you copy again can still use Universal Clipboard.\n\nTo turn off Universal Clipboard system-wide, open System Settings → General → AirDrop & Handoff and turn off Handoff. This also affects other Continuity features." = "위 옵션은 NearClip으로 새로 받은 내용이 Apple 유니버설 클립보드로 다시 전달되지 않도록 지정해요. 다른 앱의 복사, 이미 전달된 내용, 수동으로 다시 복사한 내용은 막지 않아요.\n\n이 Mac의 Apple 클립보드 공유 전체를 끄려면 시스템 설정 → 일반 → AirDrop 및 Handoff(또는 연속성)에서 ‘이 Mac과 iCloud 기기 간에 Handoff 허용’을 끄세요. 앱 이어서 작업하기 등 다른 Handoff 기능에도 영향을 줘요. NearClip은 이 시스템 설정을 자동으로 바꾸지 않아요.";
 "Turn on input sharing now to start when the input connection is ready." = "마우스·키보드 공유가 꺼져 있어요. 지금 켜두면 입력 연결이 복구된 뒤 시작해요.";
 "Turn on mouse sharing on both Macs." = "양쪽에서 마우스 공유를 켜주세요.";
-"Turn sharing on at both ends, then move the pointer to the edge." = "양쪽에서 켠 뒤 화면 가장자리로 이동하세요.";
-"Two Macs, one workspace" = "두 Mac, 하나의 작업 공간";
+"Turn on sharing on both Macs." = "양쪽 Mac에서 공유를 켜세요.";
 "Unexpected file acceptance." = "파일 수락 순서가 맞지 않아요.";
 "Unexpected file size or transfer order." = "파일 전송 순서나 크기가 맞지 않아요.";
 "Unexpected transfer completion." = "파일 완료 순서가 맞지 않아요.";
@@ -370,7 +363,6 @@
 "You have the latest public release." = "현재 공개된 최신 버전이에요.";
 "\nChoose where to save the file to start the transfer. Existing files are protected." = "\n저장 위치를 선택하면 전송을 시작해요. 기존 파일은 덮어쓰지 않아요.";
 "\nCurrent control: NearClip · " = "\n현재 제어: NearClip · ";
-"\nNearClip is idle. Check Displays settings for Apple Universal Control." = "\nNearClip 원격 제어 대기 · Apple 연결 여부는 디스플레이 설정에서 확인하세요.";
 "\n\nOpen Screen Layout to arrange the Macs. Enable mouse and keyboard sharing on both, then push the pointer against the shared edge. Press ⌘Esc to return the pointer or ⌃⌥Esc to turn off input sharing. To send a file, choose Send File. The recipient chooses where to save it." = "\n\n연결 화면 아래에서 파일을 보내거나 ‘화면 배치 · 권한’을 펼쳐 두 Mac의 좌우 순서를 정할 수 있어요. 배치는 양쪽에 반영돼요. 마우스·키보드 공유는 양쪽에서 직접 켜야 해요. 화면 가장자리로 밀어 이동하고 ⌘Esc로 커서를 가져오거나 ⌃⌥Esc로 입력 공유를 끄세요. 두 Mac 모두 0.4.3 이상이면 키보드도 커서와 함께 이동해요. 파일은 상대가 저장 위치를 선택해야 전송돼요.";
 "authenticating" = "연결 인증 단계";
 "check features" = "기능 확인";
@@ -389,7 +381,7 @@
 "%1$@ on the left, this Mac on the right" = "%1$@ 왼쪽, 이 Mac 오른쪽";
 "✓ Accessibility and Input Monitoring allowed" = "✓ 손쉬운 사용 · 입력 모니터링 허용됨";
 "Language" = "언어";
-"Changes take effect the next time you open NearClip." = "다음에 NearClip을 열 때 적용돼요.";
+"Reopen NearClip to change the language." = "언어를 바꾸려면 NearClip을 종료한 뒤 다시 여세요.";
 "Connect to %1$@" = "%1$@에 연결";
 "File dropped." = "앱에 파일을 놓았어요.";
 "Drag the file below into your app." = "아래 파일을 앱으로 끌어 놓으세요.";
@@ -405,7 +397,9 @@
 "Desktop shortcuts, the pointer, and trackpad swipes stay available. Keyboard sharing resumes automatically." = "데스크톱 이동 단축키와 포인터, 트랙패드 스와이프는 계속 쓸 수 있어요. 키보드 공유는 자동으로 다시 시작돼요.";
 
 "Install updates when idle" = "사용하지 않을 때 업데이트 설치";
-"Turn this on once on each Mac. NearClip downloads updates in the background and restarts after five idle minutes on both connected Macs." = "각 Mac에서 한 번 켜두세요. 업데이트를 미리 받고 연결된 두 Mac을 5분 동안 사용하지 않으면 재시작해요.";
 "Update ready. Waiting for idle time." = "업데이트 준비가 끝났어요. 사용을 마치면 적용할게요.";
 "Automatic update paused. You can try again manually." = "자동 업데이트가 일시 중지됐어요. 직접 다시 시도할 수 있어요.";
 "Automatic restarts are off. The prepared update may install when you quit." = "자동 재시작을 껐어요. 이미 준비된 업데이트는 앱을 종료할 때 적용될 수 있어요.";
+"Move the pointer through the left edge to the other Mac." = "왼쪽 가장자리로 포인터를 밀면 상대 Mac으로 넘어가요.";
+"Move the pointer through the right edge to the other Mac." = "오른쪽 가장자리로 포인터를 밀면 상대 Mac으로 넘어가요.";
+"When the Macs are connected, both must be idle for five minutes. File transfers finish first." = "두 Mac이 연결돼 있으면 양쪽 모두 5분 동안 사용하지 않을 때 설치해요. 파일 전송 중이면 끝날 때까지 기다려요.";

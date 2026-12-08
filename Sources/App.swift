@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var updateTimer: Timer?
     private var updateAvailable = false
     private var openingUpdater = false
-    private let updateLabel = NSTextField(wrappingLabelWithString: ui("Check for updates and install the latest beta here."))
+    private let updateLabel = NSTextField(wrappingLabelWithString: "")
     private var updateButton: NSButton!
     private var autoUpdateToggle: NSButton!
     private var idleInstallToggle: NSButton!
@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private let arrangementHint = NSTextField(wrappingLabelWithString: ui("Drag the screens to match your desk."))
     private let mouseHint = NSTextField(wrappingLabelWithString: ui("Turn on mouse sharing on both Macs."))
     private let gestureHint = NSTextField(wrappingLabelWithString: "")
-    private static let fileHint = ui("Send a file, or drag it across the shared screen edge in Finder.")
+    private static let fileHint = ui("With mouse sharing on, drag a file from Finder to the other Mac.")
     private let fileLabel = NSTextField(wrappingLabelWithString: AppDelegate.fileHint)
     private var progressDelay: Timer?
     private var pendingProgress: (text: String, value: Double?)?
@@ -108,7 +108,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var peerLabel = NSTextField(labelWithString: "")
     private var peerDetail = NSTextField(wrappingLabelWithString: "")
     private let pairingHint = NSTextField(wrappingLabelWithString: "")
-    private var trustLabel = NSTextField(wrappingLabelWithString: "")
+    private var settingsHeading: NSTextField!
+    private var inputShortcuts: NSTextField!
     private var statusIcon: NSImageView!
     private var sharingActions: NSView!
     private var sharingContent: NSView!
@@ -371,14 +372,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         window.title = "NearClip"; window.isReleasedWhenClosed = false
         window.delegate = self; window.center()
         let root = WindowBackground(); window.contentView = root
-        let brand = label("nearclip", size: 17, weight: .semibold)
-        brand.font = .monospacedSystemFont(ofSize: 17, weight: .semibold)
-        let tagline = label(ui("Two Macs, one workspace"), size: 11, color: .secondaryLabelColor)
+        settingsHeading = label(ui("Settings"), size: 16, weight: .semibold)
         settingsButton = button(ui("Settings"), action: #selector(toggleSettings))
         settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settingsButton.imagePosition = .imageLeading
-        let heading = row([flexible(column([brand, tagline], spacing: 3)), settingsButton])
-        statusLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        statusLabel.font = .systemFont(ofSize: 16, weight: .semibold)
         activityLabel.font = .systemFont(ofSize: 11); activityLabel.textColor = .secondaryLabelColor
         activityLabel.maximumNumberOfLines = 2
         statusIcon = symbol("circle.dotted", size: 16)
@@ -388,11 +386,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         sharingActions = pauseButton
         connectionHint.font = .systemFont(ofSize: 11); connectionHint.textColor = .secondaryLabelColor
         connectionHint.maximumNumberOfLines = 3
-        trustLabel.font = .systemFont(ofSize: 10); trustLabel.textColor = .secondaryLabelColor
-        let statusCard = column([
-            row([statusIcon, flexible(statusLabel), pauseButton]), connectionHint
-        ], spacing: 6)
-        statusSummary = statusCard
+        statusSummary = row([statusIcon, flexible(statusLabel), pauseButton])
+        let heading = row([flexible(statusSummary), flexible(settingsHeading), settingsButton])
 
         cancelButton = button(ui("Stop Searching"), action: #selector(cancelDiscovery))
         cancelButton.controlSize = .regular
@@ -479,20 +474,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         peerVersionLabel.maximumNumberOfLines = 3
         healthLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         healthLabel.textColor = .secondaryLabelColor; healthLabel.maximumNumberOfLines = 5
-        let clipboardCard = panel(row([
+        let clipboardRow = row([
             symbol("doc.on.clipboard", size: 20),
             flexible(column([label(ui("Clipboard"), size: 13, weight: .semibold), activityLabel], spacing: 5)), sendButton
-        ]))
-        let inputCard = panel(column([
+        ])
+        inputShortcuts = label(ui("⌘Esc to return the pointer · ⌃⌥Esc to turn off sharing"), size: 10, color: .secondaryLabelColor)
+        let inputRow = column([
             row([symbol("keyboard", size: 20), flexible(inputTitle), inputStatusLabel, mouseDisclosure, mouseToggle]),
-            mouseHint, label(ui("⌘Esc to return the pointer · ⌃⌥Esc to turn off sharing"), size: 10, color: .secondaryLabelColor), mouseDetails
-        ], spacing: 8))
+            mouseHint, inputShortcuts, mouseDetails
+        ], spacing: 8)
         fileActions = row([fileCancel, revealButton, flexible(NSView())]); fileActions.isHidden = true
-        let fileCard = panel(column([
+        let fileRow = column([
             row([symbol("arrow.up.doc", size: 20), flexible(column([label(ui("Files"), size: 13, weight: .semibold), fileLabel, retryFile], spacing: 5)), fileButton]),
             fileProgress, fileActions
-        ], spacing: 8))
-        let sharing = column([clipboardCard, inputCard, fileCard], spacing: 10)
+        ], spacing: 8)
+        let sharing = panel(column([clipboardRow, separator(), inputRow, separator(), fileRow], spacing: 12))
         sharingContent = sharing
         closePicker.addItems(withTitles: [ui("Ask each time"), ui("Keep running in the menu bar"), ui("Quit NearClip on close")])
         closePicker.selectItem(at: closeBehavior.rawValue); closePicker.target = self; closePicker.action = #selector(changeCloseBehavior)
@@ -507,6 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         autoUpdateToggle.state = (UserDefaults.standard.object(forKey: "automaticUpdateChecks") as? Bool ?? true) ? .on : .off
         idleInstallToggle = NSButton(checkboxWithTitle: ui("Install updates when idle"), target: self, action: #selector(toggleIdleInstall))
         idleInstallToggle.state = UserDefaults.standard.bool(forKey: "SUAutomaticallyUpdate") && autoUpdateToggle.state == .on ? .on : .off
+        updateLabel.isHidden = true
         updateLabel.font = .systemFont(ofSize: 11); updateLabel.textColor = .secondaryLabelColor; updateLabel.maximumNumberOfLines = 3
         let language = NSPopUpButton()
         language.addItems(withTitles: ["English", "한국어"])
@@ -517,10 +514,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         language.action = #selector(changeLanguage(_:))
         settingsContent = column([
             row([label(ui("Language"), size: 14, weight: .semibold), language]),
-            label(ui("Changes take effect the next time you open NearClip."), size: 11, color: .secondaryLabelColor),
-            separator(), label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, idleInstallToggle, updateLabel,
-            row([updateButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]),
-            label(ui("Turn this on once on each Mac. NearClip downloads updates in the background and restarts after five idle minutes on both connected Macs."), size: 11, color: .secondaryLabelColor),
+            label(ui("Reopen NearClip to change the language."), size: 11, color: .secondaryLabelColor),
+            separator(), label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, idleInstallToggle,
+            label(ui("When the Macs are connected, both must be idle for five minutes. File transfers finish first."), size: 11, color: .secondaryLabelColor),
+            row([updateButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]), updateLabel,
             separator(), label(ui("Connection Diagnostics"), size: 14, weight: .semibold), peerVersionLabel, healthLabel,
             row([button(ui("Reconnect"), action: #selector(retry)), button(ui("Universal Control Guide"), action: #selector(universalControlHelp)), flexible(NSView())]),
             label(ui("Round-trip time measures the input connection. NearClip keeps the last 60 samples in memory."), size: 11, color: .secondaryLabelColor),
@@ -548,7 +545,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let helpButton = button(ui("Help"), action: #selector(help)); helpButton.controlSize = .small
         let quitButton = button(ui("Quit ⌘Q"), action: #selector(quit)); quitButton.controlSize = .small
         let footer = row([label("v" + version + " · " + buildNumber + " beta", size: 10, color: .secondaryLabelColor), flexible(NSView()), helpButton, quitButton])
-        let stack = column([heading, statusCard, bodyScroll, trustLabel, footer], spacing: 14)
+        let stack = column([heading, connectionHint, bodyScroll, footer], spacing: 14)
         mainStack = stack
         stack.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -742,16 +739,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else if busy { activityLabel.stringValue = ui("Confirm the connection to start sharing.") }
         else if !peers.isEmpty { activityLabel.stringValue = lastActivity }
         else { activityLabel.stringValue = ui("Text and images sync after you connect.") }
-        connectionHint.isHidden = !peers.isEmpty && !busy
+        connectionHint.isHidden = settingsExpanded || (!peers.isEmpty && !busy)
         connectionHint.stringValue = networkNote ?? (busy ? ui("Compare the six digits on both Macs.") : ui("Open NearClip on the other Mac and join the same network."))
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
         sharingContent?.isHidden = settingsExpanded || (!access.hasTrustedPeer && peers.isEmpty)
         statusSummary?.isHidden = settingsExpanded
-        trustLabel.isHidden = settingsExpanded
+        settingsHeading.isHidden = !settingsExpanded
         settingsButton?.title = settingsExpanded ? ui("Done") : ui("Settings")
         settingsButton?.image = NSImage(systemSymbolName: settingsExpanded ? "checkmark" : "gearshape", accessibilityDescription: nil)
-        pairingHint.stringValue = access.hasTrustedPeer ? ui("Confirm the code on both Macs to replace your saved pairing.") : ui("Choose Connect next to the other Mac, then compare the codes.")
-        trustLabel.stringValue = access.isOpen && access.hasTrustedPeer ? ui("Pairing open for two minutes · Confirm on both Macs") : access.isOpen ? ui("Ready to pair · Confirm on both Macs") : ui("Encrypted direct connection · No clipboard history")
+        pairingHint.stringValue = access.hasTrustedPeer ? ui("Pairing is open for two minutes. Confirm on both Macs to replace the saved pairing.") : ui("Choose Connect next to the other Mac, then compare the codes.")
         discoveryView?.isHidden = settingsExpanded || !access.isOpen
         trustedView?.isHidden = settingsExpanded || access.isOpen
         advancedView?.isHidden = !advanced
@@ -760,7 +756,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         cancelButton?.title = busy ? ui("Cancel Connection") : ui("Stop Searching")
         copyAddressButton?.isEnabled = hasLocalAddress && access.isOpen
         peerLabel.stringValue = peers.first ?? pairedName ?? ui("Saved Mac")
-        peerDetail.stringValue = peers.isEmpty ? ui("Offline · Reconnects automatically") : ui("Paired · Reconnects automatically")
+        peerDetail.stringValue = peers.isEmpty ? ui("Waiting to reconnect") : ui("Reconnects automatically")
         for view in deviceList?.arrangedSubviews ?? [] {
             (view as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = !busy }
         }
@@ -1091,8 +1087,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouse.receive(MousePacket(kind: .availability, enabled: true, secureInputActive: false), from: "gesture-peer")
         updateSharingUI()
         require(!mouseHint.stringValue.contains(ui("Secure Input")), "cleared secure input restores normal sharing guidance")
+        mouse.setSide(.left); updateSharingUI()
+        require(mouseHint.stringValue == ui("Move the pointer through the left edge to the other Mac."), "ready hint shows the left edge from the screen layout")
+        mouse.setSide(.right); updateSharingUI()
+        require(mouseHint.stringValue == ui("Move the pointer through the right edge to the other Mac."), "ready hint follows a layout change to the right")
+        require(!inputShortcuts.isHidden, "input shortcuts are visible while sharing is on")
         updateFeaturePeer([])
         showSettings(); require(!settingsContent.isHidden && sharingContent.isHidden && statusSummary.isHidden, "settings focus on preferences without duplicating sharing controls")
+        require(!settingsHeading.isHidden && connectionHint.isHidden && updateLabel.isHidden, "settings opens without connection instructions or empty update status")
+        setUpdateMessage(ui("Checking releases…"))
+        require(!updateLabel.isHidden && !updateLabel.stringValue.isEmpty, "update progress is visible in settings")
+        setUpdateMessage("")
+        require(updateLabel.isHidden, "empty update status takes no space")
         require(window.frame.height < 760, "settings remain a compact scrollable window")
         toggleSettings(); require(settingsContent.isHidden, "settings can collapse without leaving sharing")
         access = PairingAccess(hasTrustedPeer: true); refresh()
@@ -1600,14 +1606,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if let timing = mouse.motionTimingLabel { healthLabel.stringValue += "\n" + timing }
         if !mouse.active, let message = mouse.lastEndMessage { healthLabel.stringValue += "\n" + message }
         if mouse.active { healthLabel.stringValue += ui("\nCurrent control: NearClip · ") + (mouse.mode == .receiving ? ui("The other Mac controls this Mac") : ui("This Mac controls the other Mac")) }
-        else { healthLabel.stringValue += ui("\nNearClip is idle. Check Displays settings for Apple Universal Control.") }
+    }
+    private func setUpdateMessage(_ message: String) {
+        updateLabel.stringValue = message
+        updateLabel.isHidden = message.isEmpty
+        if settingsExpanded { updateWindowSize() }
     }
     private func configureUpdates() {
         guard !preview else { return }
         idleInstaller.onReady = { [weak self] in
             guard let self else { return }
             self.refreshUpdateAction()
-            self.updateLabel.stringValue = ui("Update ready. Waiting for idle time.")
+            self.setUpdateMessage(ui("Update ready. Waiting for idle time."))
             self.idleInstallTimer?.invalidate()
             let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.checkIdleForUpdate() }
             self.idleInstallTimer = timer
@@ -1619,7 +1629,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self.idleInstallTimer?.invalidate(); self.idleInstallTimer = nil
             self.automaticRestartRequested = false
             self.refreshUpdateAction()
-            if !success { self.updateLabel.stringValue = ui("Automatic update paused. You can try again manually.") }
+            if !success { self.setUpdateMessage(ui("Automatic update paused. You can try again manually.")) }
         }
         let timer = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in self?.automaticUpdateCheck() }
         updateTimer = timer; RunLoop.main.add(timer, forMode: .common)
@@ -1654,7 +1664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             idleInstaller.cancel()
             refreshUpdateAction()
             if quitQuery != nil { finishQuitCheck(false) }
-            updateLabel.stringValue = wasStaged ? ui("Automatic restarts are off. The prepared update may install when you quit.") : ui("Check for updates and install the latest beta here.")
+            setUpdateMessage(wasStaged ? ui("Automatic restarts are off. The prepared update may install when you quit.") : "")
         }
     }
     private var updateWorkInProgress: Bool {
@@ -1753,19 +1763,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         openingUpdater = true
         refreshUpdateAction()
-        updateLabel.stringValue = ui("Opening the update window…")
+        setUpdateMessage(ui("Opening the update window…"))
         UpdateInstaller.open { [weak self] error in
             guard let self else { return }
             self.openingUpdater = false
             self.refreshUpdateAction()
-            self.updateLabel.stringValue = error?.localizedDescription ?? ui("Installing the update disconnects sharing and restarts NearClip.")
+            self.setUpdateMessage(error?.localizedDescription ?? ui("Installing the update disconnects sharing and restarts NearClip."))
             if let error { self.alert(error.localizedDescription) }
         }
     }
     private func performUpdateCheck() {
         guard !preview, !updateChecker.checking else { return }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastUpdateAttempt")
-        updateLabel.stringValue = ui("Checking releases…")
+        setUpdateMessage(ui("Checking releases…"))
         updateChecker.check { [weak self] result in
             guard let self, !self.terminating else { return }
             switch result {
@@ -1775,12 +1785,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                     if AppVersion.current < latest {
                         self.updateAvailable = true
                         if self.idleInstallEnabled { self.idleInstaller.start() }
-                        self.updateLabel.stringValue = ui("%1$@ is available. Update both Macs.", "\(latest.label)")
-                    } else if latest < AppVersion.current { self.updateLabel.stringValue = ui("This build is newer than the public release.") }
-                    else { self.updateLabel.stringValue = ui("You have the latest public release.") }
-                } else { self.updateLabel.stringValue = ui("No public release is available yet.") }
+                        self.setUpdateMessage(ui("%1$@ is available. Update both Macs.", "\(latest.label)"))
+                    } else if latest < AppVersion.current { self.setUpdateMessage(ui("This build is newer than the public release.")) }
+                    else { self.setUpdateMessage(ui("You have the latest public release.")) }
+                } else { self.setUpdateMessage(ui("No public release is available yet.")) }
             case .failure:
-                self.updateLabel.stringValue = ui("Couldn’t check for updates. Check your connection and try again.")
+                self.setUpdateMessage(ui("Couldn’t check for updates. Check your connection and try again."))
             }
             self.refreshUpdateAction()
             self.updateWindowSize()
@@ -1807,13 +1817,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let platform = featurePeer?.osMajor.map { ui("Other Mac: macOS %1$@ · ", "\($0)") } ?? ""
             gestureHint.stringValue = ui("Gestures unavailable · ") + platform + ui("Update the other Mac to check features and macOS compatibility.")
         }
-        else { gestureHint.stringValue = ui("Swipe with three or four fingers for Spaces and Mission Control. Use the finger count set on the controlling Mac.") }
+        else { gestureHint.stringValue = ui("For Spaces and Mission Control, swipe with the finger count set on the controlling Mac. Gestures are in beta.") }
         fileButton.isEnabled = enabled && supportsFiles && !files.busy
         fileActions?.isHidden = fileCancel.isHidden && revealButton.isHidden
         swapScreens.isEnabled = supportsMouse && !mouse.active
         mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse)
         inputTitle.stringValue = featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse ? ui("Mouse & Keyboard") : ui("Mouse")
         mouseToggle.state = mouse.sharingRequested ? .on : .off
+        inputShortcuts.isHidden = !mouse.sharingRequested
         let inputStatus = InputSharingStatus.resolve(requested: mouse.sharingRequested, connected: supportsMouse,
             inputReady: featurePeer?.inputReady == true, permissions: permissions.granted,
             captureEnabled: mouse.enabled, peerEnabled: mouse.remoteEnabled, paused: mouse.inputPauseMessage != nil)
@@ -1837,17 +1848,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             }
         }
         else if !supportsMouse { mouseHint.stringValue = ui("Connect to share your pointer and keyboard.") }
-        else if !mouse.enabled { mouseHint.stringValue = mouseSetupError ?? (mouse.keyboardSupported ? ui("Turn sharing on at both ends, then move the pointer to the edge.") : ui("Update the other Mac to share the keyboard.")) }
+        else if !mouse.enabled { mouseHint.stringValue = mouseSetupError ?? (mouse.keyboardSupported ? ui("Turn on sharing on both Macs.") : ui("Update the other Mac to share the keyboard.")) }
         else if let pause = mouse.inputPauseMessage { mouseHint.stringValue = pause }
         else if !mouse.remoteEnabled {
             switch mouse.remoteOffReason {
             case .tapTimeout, .suspended, .connectionChanged: mouseHint.stringValue = ui("Waiting for input to resume on the other Mac.")
             case .permissions: mouseHint.stringValue = ui("Check input permissions on the other Mac.")
-            default: mouseHint.stringValue = ui("This Mac is ready. Turn on mouse sharing on the other Mac.")
+            default: mouseHint.stringValue = ui("Turn on mouse sharing on the other Mac.")
             }
         }
         else {
-            mouseHint.stringValue = mouse.gesturesSupported ? ui("Ready · Move to the edge to switch Macs · Three- and four-finger swipes in beta") : ui("Ready · Push the pointer against the edge to switch Macs.")
+            mouseHint.stringValue = mouse.side == .left ? ui("Move the pointer through the left edge to the other Mac.") : ui("Move the pointer through the right edge to the other Mac.")
         }
         menuMouseToggle?.state = mouse.sharingRequested ? .on : .off
         menuMouseToggle?.isEnabled = mouse.sharingRequested || mouseToggle.isEnabled

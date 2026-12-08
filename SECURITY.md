@@ -52,7 +52,7 @@ Build 15 records fixed control/connection reason codes, counts, queue waits, and
 
 ## Update checks
 
-Build 17 can request public release metadata from `api.github.com` once a day. The setting can be disabled. Requests use an ephemeral session with no cookies or credential store; they do not contain a device ID, peer identity, pairing key, clipboard, file, or input content. GitHub receives normal connection metadata such as the public IP address. HTTP redirects are rejected. Download links must use HTTPS and the exact `github.com/iyk2h/nearclip/releases/download/` path. In build 21, explicit install actions use the separate verified updater described below. Automatic metadata checks never install an update. Drafts, malformed versions, unsupported assets, and older versions cannot become an offered upgrade.
+Build 17 can request public release metadata from `api.github.com` once a day. The setting can be disabled. Requests use an ephemeral session with no cookies or credential store; they do not contain a device ID, peer identity, pairing key, clipboard, file, or input content. GitHub receives normal connection metadata such as the public IP address. HTTP redirects are rejected. Download links must use HTTPS and the exact `github.com/iyk2h/nearclip/releases/download/` path. A daily check reads release metadata. If the user enables **Install updates when idle**, NearClip also starts the signed updater when it finds a newer version. Drafts, malformed versions, unsupported assets, and older versions cannot become an offered upgrade.
 
 ## In-app updates
 
@@ -64,7 +64,9 @@ The appcast carries the product bundle identifier. `SURequireFeedBundleIdentifie
 
 The local beta uses a persistent self-signed certificate and is not notarized. Its main app and fixed Keychain helper retain hardened runtime. The separate updater cannot use library validation with a self-signed certificate without an Apple Team ID; its bundle and embedded framework are signed and verified before launch. It does not read pairing keys or request input-control permissions. Developer ID distribution enables hardened runtime on the updater as well.
 
-Installation requires an explicit user choice. Existing file transfers must finish or be cancelled before opening the updater. App termination releases held input and closes transport. An ordinary restart does not automatically grant input control; the user enables it again. Sparkle handles installation and relaunch; the app does not run downloaded shell scripts or request root access itself.
+Users can install manually or enable idle installation separately on each Mac. Before an automatic restart, NearClip checks for five minutes of inactivity and waits for sharing activity and file transfers to finish. While connected, it requests a fresh idle confirmation from the authenticated peer. An older peer that cannot confirm delays automatic restart. A disconnected Mac can update on its own.
+
+Sparkle handles installation and relaunch. Quitting releases held input and closes the connection. On reconnect, NearClip can restore the local input-sharing choice for the same device and pairing key if macOS permissions still allow it.
 
 
 Development build 23 negotiates `dock-swipe-v1` for experimental system swipes. It accepts only bounded, typed gesture fields on an authenticated input connection, during an accepted receiving session with both input opt-ins. It does not deserialize arbitrary CGEvent data. Session teardown cancels an active received swipe. The native adapter uses undocumented Dock fields and is disabled on unknown OS generations; physical gesture behavior remains unverified.
