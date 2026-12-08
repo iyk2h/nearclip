@@ -105,7 +105,7 @@
 "Duplicate or out-of-order message." = "중복되거나 순서가 잘못된 메시지예요.";
 "Edit" = "편집";
 "Encryption failed." = "암호화하지 못했어요.";
-"Press ⌥Esc on the controlling Mac to return the pointer before arranging screens." = "제어하는 Mac에서 ⌥Esc로 커서를 가져온 뒤 화면을 배치하세요.";
+"Press %1$@ on the controlling Mac to return the pointer before arranging screens." = "제어하는 Mac에서 %1$@로 커서를 가져온 뒤 화면을 배치하세요.";
 "Enter a hostname and port, such as my-mac.local:54321." = "주소:포트 형식으로 입력해 주세요. 예: my-mac.local:54321";
 "Enter all 32 characters of the pairing code. Hyphens are optional." = "32자리 연결 코드를 모두 입력해 주세요. 하이픈은 생략해도 돼요.";
 "Enter an IP address or a .local hostname." = "Mac의 IP 주소나 .local 주소를 입력해 주세요.";
@@ -294,7 +294,7 @@
 "Show in Finder" = "Finder에서 보기";
 "Start NearClip at login" = "로그인할 때 NearClip 시작";
 "Startup and Window" = "실행 방식";
-"Stop Input Sharing  ⌃⌥Esc" = "마우스·키보드 공유 끄기  ⌃⌥Esc";
+"Stop Input Sharing  %1$@" = "마우스·키보드 공유 끄기  %1$@";
 "Stop Searching" = "찾기 취소";
 "Swap Left and Right Screens" = "화면 좌우 바꾸기";
 "Swap Screens" = "순서 바꾸기";
@@ -363,7 +363,7 @@
 "You have the latest public release." = "현재 공개된 최신 버전이에요.";
 "\nChoose where to save the file to start the transfer. Existing files are protected." = "\n저장 위치를 선택하면 전송을 시작해요. 기존 파일은 덮어쓰지 않아요.";
 "\nCurrent control: NearClip · " = "\n현재 제어: NearClip · ";
-"\n\nOpen Screen Layout to arrange the Macs. Enable mouse and keyboard sharing on both, then push the pointer against the shared edge. Press ⌥Esc to return the pointer or ⌃⌥Esc to turn off input sharing. To send a file, choose Send File. The recipient chooses where to save it." = "\n\n연결 화면 아래에서 파일을 보내거나 ‘화면 배치 · 권한’을 펼쳐 두 Mac의 좌우 순서를 정할 수 있어요. 배치는 양쪽에 반영돼요. 마우스·키보드 공유는 양쪽에서 직접 켜야 해요. 화면 가장자리로 밀어 이동하고 ⌥Esc로 커서를 가져오거나 ⌃⌥Esc로 입력 공유를 끄세요. 두 Mac 모두 0.4.3 이상이면 키보드도 커서와 함께 이동해요. 파일은 상대가 저장 위치를 선택해야 전송돼요.";
+"\n\nOpen Screen Layout to arrange the Macs. Enable mouse and keyboard sharing on both, then push the pointer against the shared edge. Press %1$@ to return the pointer or %2$@ to turn off input sharing. To send a file, choose Send File. The recipient chooses where to save it." = "\n\n연결 화면 아래에서 파일을 보내거나 ‘화면 배치 · 권한’을 펼쳐 두 Mac의 좌우 순서를 정할 수 있어요. 배치는 양쪽에 반영돼요. 마우스·키보드 공유는 양쪽에서 직접 켜야 해요. 화면 가장자리로 밀어 이동하고 %1$@로 커서를 가져오거나 %2$@로 입력 공유를 끄세요. 두 Mac 모두 0.4.3 이상이면 키보드도 커서와 함께 이동해요. 파일은 상대가 저장 위치를 선택해야 전송돼요.";
 "authenticating" = "연결 인증 단계";
 "check features" = "기능 확인";
 "controlling Mac" = "조작하는 Mac";
@@ -408,3 +408,16 @@
 "Switch Macs by number" = "번호로 Mac 전환";
 "%1$@1 left  ·  %1$@2 right" = "%1$@1 왼쪽  ·  %1$@2 오른쪽";
 "%1$@1 left · %1$@2 right · ⌥Esc return · ⌃⌥Esc turn off sharing" = "%1$@1 왼쪽 · %1$@2 오른쪽 · ⌥Esc 복귀 · ⌃⌥Esc 공유 끄기";
+"Keyboard shortcuts" = "단축키";
+"Control the left Mac" = "왼쪽 Mac 제어";
+"Control the right Mac" = "오른쪽 Mac 제어";
+"Return to this Mac" = "이 Mac으로 복귀";
+"Turn off input sharing" = "입력 공유 끄기";
+"Restore default shortcuts" = "기본 단축키 복원";
+"Turn off this shortcut" = "이 단축키 끄기";
+"Press a key with Control, Option, or Command. Press Esc to cancel." = "Control, Option, Command 중 하나와 원하는 키를 함께 누르세요. Esc를 누르면 취소합니다.";
+"Use a letter, number, arrow, or function key with Control, Option, or Command. Esc can also be combined with a modifier." = "Control, Option, Command 중 하나와 글자, 숫자, 방향키, 기능키 또는 Esc를 함께 누르세요.";
+"Another NearClip action uses this shortcut. Press a different combination." = "다른 동작에서 사용하는 단축키예요. 다른 조합을 누르세요.";
+"%1$@ return · %2$@ turn off sharing" = "%1$@ 복귀 · %2$@ 공유 끄기";
+"%1$@ left" = "%1$@ 왼쪽";
+"%1$@ right" = "%1$@ 오른쪽";
