@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 75
+
+A file drag could disappear over the other Mac’s chat window before the attachment arrived. The receiving Mac now ignores a stray mouse-button release during the drag. The sending Mac also checks the physical button if Finder misses the release. Clicking the receiving Mac’s mouse still takes control back.
+
 ## 0.4.4 build 74
 
 Drag a ZIP into a chat that accepts file attachments. The chat can recognize the file while you hold it over the composer. NearClip delivers the verified archive when you release the button.

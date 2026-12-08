@@ -77,7 +77,8 @@ final class FinderFileDrop: NSView {
               NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber,
               let point = CGEvent(source: nil)?.location,
               let up = MouseSharing.makeEvent(MousePacket(kind: .input, token: id, action: .up), at: point, pressed: []) else { return false }
-        up.post(tap: .cghidEventTap)
+        // Finish the Finder session without changing the hardware button stream we track.
+        up.post(tap: .cgSessionEventTap)
         return true
     }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {

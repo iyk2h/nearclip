@@ -138,6 +138,11 @@ final class MouseSharing {
     private var sourceCursorNeedsPin = false
     var finishedLocalPickup: Bool { mode == .controlling && !returningFile && draggedFileName != nil && fileDragAnchor == nil }
     var finishLocalPickup: ((UUID) -> Bool)?
+    var hardwareLeftDown = { CGEventSource.buttonState(.hidSystemState, button: .left) }
+    var presentingAppDrag: (UUID) -> Bool = { _ in false }
+    private var sawHeldHardwareButton = false
+    private var hardwareUpSince: Date?
+    private var suppressLateDragUp = false
     private var dropDeadline: Date?
     private var supportsFileDrag = false
     private var supportsReturnFile = false
@@ -719,6 +724,13 @@ final class MouseSharing {
     }
     func localButton(action: MousePacket.Action, button: Int, clicks: Int = 1, flags: UInt64 = 0, at point: CGPoint? = nil) -> Bool {
         observeSecureInput()
+        if button == 0 && suppressLateDragUp {
+            suppressLateDragUp = false
+            if action == .up { return true }
+        }
+        // Only the sender releases this file. A new press still lets the receiver take over.
+        if mode == .receiving, !returningFile, action == .up, button == 0,
+           draggedFileName != nil || token.map(presentingAppDrag) == true { return true }
         if keyboardPausedForSecureInput && mode == .controlling && button != 0 { return true }
         let flags = keyboardPausedForSecureInput ? 0 : flags
         if returningFile, mode == .controlling, let token {
@@ -740,7 +752,12 @@ final class MouseSharing {
             } else { endSession(reason: .localButton) }
             return consumed // A still-active Finder drag needs the hardware release.
         }
-        if mode == .receiving || mode == .requesting { endSession(reason: .localButton); return false }
+        if mode == .receiving || mode == .requesting {
+            if native, draggedFileName != nil {
+                logger.notice("file_drag_interrupted action=\(action.rawValue, privacy: .public) button=\(button, privacy: .public)")
+            }
+            endSession(reason: .localButton); return false
+        }
         guard enabled, mode == .controlling else { return false }
         flushMove(force: true)
         if action == .down { controllerButtons.insert(button) } else { controllerButtons.remove(button) }
@@ -983,6 +1000,21 @@ final class MouseSharing {
             endSession(reason: .timeout); return
         }
         if now.timeIntervalSince(lastHeard) > (mode == .requesting ? 1 : 2) { endSession(reason: .timeout); return }
+        if finishedLocalPickup && !fileDropReleased {
+            // Finder's synthetic release ends its drag. Its combined button state no longer
+            // represents the trackpad. Recover a missed hardware up only after observing down.
+            if hardwareLeftDown() {
+                sawHeldHardwareButton = true
+                hardwareUpSince = nil
+            } else if sawHeldHardwareButton {
+                if let since = hardwareUpSince {
+                    if now.timeIntervalSince(since) >= 0.04 && releaseFileDrag() {
+                        suppressLateDragUp = true
+                        if native { logger.notice("file_drag_hardware_release_recovered") }
+                    }
+                } else { hardwareUpSince = now }
+            }
+        }
         if sourceCursorNeedsPin {
             sourceCursorNeedsPin = false
             if mode == .controlling, !returningFile, !fileDropReleased, fileDragAnchor == nil, !holdSourceCursor() { return }
@@ -1097,6 +1129,7 @@ final class MouseSharing {
         controlStarted = nil; sentMoves = 0; receivedMoves = 0; maxTimerDelayMS = 0
         if old != .local { lastEndReason = reason; endedByPeer = byPeer }
         fileDragAnchor = nil
+        sawHeldHardwareButton = false; hardwareUpSince = nil
         draggedFileName = nil; fileDropReleased = false; dropDeadline = nil
         mode = .local; token = nil; pendingX = 0; pendingY = 0; edgePush = EdgePush(); movesInFlight = 0
         updateTimer()
@@ -1174,6 +1207,11 @@ final class MouseSharing {
             return Unmanaged.passUnretained(event)
         }
         if event.getIntegerValueField(.eventSourceUserData) == Self.marker { return Unmanaged.passUnretained(event) }
+        if type == .leftMouseDown || type == .leftMouseUp, token.map(presentingAppDrag) == true,
+           event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) {
+            // AppKit can emit its own drag events without our Quartz marker.
+            return Unmanaged.passUnretained(event)
+        }
         if type == .keyDown || type == .keyUp || type == .flagsChanged {
             if observeSecureInput() { return Unmanaged.passUnretained(event) }
             let action: KeyboardPacket.Action = type == .flagsChanged ? .modifiers : type == .keyDown ? .down : .up

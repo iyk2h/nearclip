@@ -1369,6 +1369,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard let self, let drag = self.draggingFile, drag.connection == self.featurePeer?.connection else { return false }
             return self.fileEdge.target.finishPickup(id: id, url: drag.source.url)
         }
+        mouse.presentingAppDrag = { [weak self] id in
+            guard let self else { return false }
+            return self.heldDrop?.id == id || self.appDrop?.id == id
+        }
         fileEdge.target.drop = { [weak self] url in
             guard let self, let drag = self.draggingFile, drag.source.url == url,
                   drag.connection == self.featurePeer?.connection else { return false }

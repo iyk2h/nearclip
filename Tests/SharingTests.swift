@@ -379,6 +379,8 @@ func mouseSharingTests() throws {
     try Check.that(!a.releaseFileDrag(), "early release cannot send a file before acceptance")
     pump()
     _ = a.localMove(point: edge, dx: 50, dy: -10, buttonsDown: true, now: now)
+    try Check.that(b.localButton(action: .up, button: 0) && b.mode == .receiving && droppedAt == nil,
+                   "a receiver button-up without a local press cannot cancel or commit a held file")
     try Check.that(!a.localButton(action: .up, button: 0) && a.fileDropReleased, "physical button release commits the accepted file and lets Finder end its drag")
     try Check.that(!a.releaseFileDrag(), "later AppKit drop callback cannot duplicate the transfer")
     pump()
@@ -390,6 +392,35 @@ func mouseSharingTests() throws {
     try Check.that(a.startFileDrag(named: "photo.png", at: edge, now: now), "second Finder drag can start")
     pump(); _ = a.localKey(action: .down, keyCode: 53, flags: 0); pump()
     try Check.that(a.mode == .local && b.mode == .local && acknowledged == nil && droppedAt == nil, "Escape cancels before any file offer")
+    now = now.addingTimeInterval(2)
+    try Check.that(a.startFileDrag(named: "archive.zip", at: edge, now: now), "start another drag after cancelling")
+    pump()
+    try Check.that(!b.localButton(action: .down, button: 0), "a real receiver click still goes to its local app")
+    pump()
+    try Check.that(a.mode == .local && b.mode == .local && acknowledged == nil && droppedAt == nil,
+                   "a new local press takes control back without transferring the file")
+    now = now.addingTimeInterval(2)
+    var hardwareDown = false, recoveredOffers = 0
+    a.finishLocalPickup = { _ in true }
+    a.hardwareLeftDown = { hardwareDown }
+    a.onFileDropReady = { _, _ in recoveredOffers += 1 }
+    try Check.that(a.startFileDrag(named: "archive.zip", at: edge, now: now), "detach a Finder archive while the remote target is active")
+    pump()
+    func advance(_ seconds: TimeInterval) {
+        now = now.addingTimeInterval(seconds)
+        a.tick(now: now); pump()
+    }
+    advance(0.1); advance(0.1)
+    try Check.that(recoveredOffers == 0, "an initially up hardware button cannot commit a drag")
+    hardwareDown = true; advance(0.01)
+    hardwareDown = false; advance(0.01)
+    hardwareDown = true; advance(0.015)
+    try Check.that(recoveredOffers == 0, "transient hardware state cannot release the file")
+    hardwareDown = false; advance(0.01); advance(0.05)
+    try Check.that(recoveredOffers == 1 && a.mode == .controlling, "a missed Finder mouse-up is recovered once from the sender's hardware release")
+    try Check.that(a.localButton(action: .up, button: 0) && messages.isEmpty, "a late physical up is consumed after the drop acknowledgement")
+    a.endSession(); pump()
+    a.finishLocalPickup = nil
     func enter() throws {
         now = now.addingTimeInterval(2)
         let x: Double = a.side == .right ? 999 : 0
@@ -811,6 +842,16 @@ func featureNetworkTests() throws {
     try Check.that(sourceMouse.handle(.leftMouseDragged, event: move) != nil && move.location == sourceEdge,
                    "remote motion keeps the local Finder drag anchored at its accepted edge")
     let release = CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: drift, mouseButton: .left)!
+    receiverMouse.presentingAppDrag = { _ in true }
+    let appDown = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: drift, mouseButton: .left)!
+    appDown.setIntegerValueField(.eventSourceUserData, value: 0)
+    appDown.setIntegerValueField(.eventSourceUnixProcessID, value: Int64(getpid()))
+    try Check.that(receiverMouse.handle(.leftMouseDown, event: appDown) != nil && receiverMouse.mode == .receiving,
+                   "the receiver passes its own unmarked native drag press through to the target")
+    release.setIntegerValueField(.eventSourceUnixProcessID, value: 0)
+    try Check.that(receiverMouse.handle(.leftMouseUp, event: release) == nil && receiverMouse.mode == .receiving && dropID == nil,
+                   "a receiver-only mouse-up during a network transfer neither cancels nor delivers the file")
+    receiverMouse.presentingAppDrag = { _ in false }
     try Check.that(sourceMouse.handle(.leftMouseUp, event: release) != nil && release.location == sourceEdge && sourceMouse.fileDropReleased,
                    "the real event-tap release path starts the network drop before Finder responds")
     waitFor({ done }, seconds: 12)
