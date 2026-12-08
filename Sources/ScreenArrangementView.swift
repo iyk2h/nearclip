@@ -6,7 +6,7 @@ final class ScreenArrangementView: NSView {
     private var peerID: String?
     private var localName = ui("this Mac")
     private var peerName = ui("other Mac")
-    private var shortcut: MacSwitchShortcut = .off
+    private var switchHint = ""
     private var editable = false
     private var draggingLocal: Bool?
     private var dragStart = CGPoint.zero
@@ -28,10 +28,10 @@ final class ScreenArrangementView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, shortcut: MacSwitchShortcut = .off) {
+    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, switchHint: String = "") {
         if self.peerID != peerID || peerSide != side || !editable { cancelDrag() }
         self.peerID = peerID; self.localName = localName; self.peerName = peerName
-        peerSide = side; self.editable = editable; self.shortcut = shortcut
+        peerSide = side; self.editable = editable; self.switchHint = switchHint
         setAccessibilityValue(peerID == nil ? ui("Waiting for the other Mac") : (side == .right ? ui("1: this Mac on the left, 2: %1$@ on the right", "\(peerName)") : ui("1: %1$@ on the left, 2: this Mac on the right", "\(peerName)")))
         window?.invalidateCursorRects(for: self); needsDisplay = true
     }
@@ -104,8 +104,7 @@ final class ScreenArrangementView: NSView {
             drawCard(local: false, rect: frame(local: false, side: side), lifted: false)
             if peerID != nil { drawText("↔", rect: NSRect(x: bounds.midX - 12, y: 61, width: 24, height: 24), size: 16, color: .secondaryLabelColor) }
         }
-        let sides = shortcut == .off ? ui("Left screen  ·  Right screen")
-            : ui("%1$@1 left  ·  %1$@2 right", shortcut.symbols)
+        let sides = switchHint.isEmpty ? ui("Left screen  ·  Right screen") : switchHint
         let caption = peerID == nil ? ui("Connect a Mac to arrange screens") : draggingLocal == nil ? sides : ui("Release to apply on both Macs")
         drawText(caption, rect: NSRect(x: 12, y: 142, width: bounds.width - 24, height: 16), size: 10, color: .secondaryLabelColor)
         if window?.firstResponder === self, editable {

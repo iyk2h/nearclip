@@ -1,5 +1,18 @@
 # Validation
 
+## Build 69 — custom shortcuts and pointer handoff
+
+The regression suite passed 1,097 checks. The signed app passed 85 lifecycle checks in each language, including recording a shortcut in Settings. Packaged tests also passed for pairing, clipboard transfer, file transfer, and screen layout.
+
+| Test | Build 68 | Build 69 |
+| --- | ---: | ---: |
+| Firm push at the shared edge until the sender receives the other side’s acceptance | 160.8 ms | 33.7 ms |
+| Receiver processing time per mouse event | 19.15 µs | 0.41 µs |
+| Mean wait for the sender to submit a 125 Hz motion event on a free channel | 4.28 ms | 0 ms |
+| Delivery of 24 input frames while copying 20 MiB on loopback | 5 ms | 6 ms |
+
+The edge test ran both input controllers over authenticated TCP on one Mac. Each build received the same 10-point outward movement every 16 ms. The table gives the median of nine handoffs. The receiver test replayed motion events in an optimized build without posting a system cursor event. The sender test used a simulated clock and 1,000 events. Physical two-Mac Wi-Fi and on-screen latency remain unmeasured for this build.
+
 ## Build 35 — local recovery, updater, and status improvements
 
 694 regression checks, 59 packaged lifecycle checks, and packaged Bonjour/clipboard/file/layout smoke passed. The network-only subset passed 95 checks. A separate regression fixture restored the old duplicate-hello behavior and failed the new real-socket test at the expected assertion. Both architectures compiled with warnings as errors. Dark main-window and light settings renders were inspected.

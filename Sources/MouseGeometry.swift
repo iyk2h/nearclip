@@ -23,3 +23,43 @@ enum ScreenGeometry {
         return displays.map { clamp(p, to: $0) }.min(by: { hypot($0.x - p.x, $0.y - p.y) < hypot($1.x - p.x, $1.y - p.y) }) ?? p
     }
 }
+
+// Display topology changes independently of input. Keep the same Quartz coordinate
+// system as mouse events and invalidate it when AppKit announces a display change.
+final class DisplayBoundsCache {
+    private let read: () -> [CGRect]
+    private var snapshot: [CGRect]?
+    init(read: @escaping () -> [CGRect]) { self.read = read }
+    func bounds() -> [CGRect] {
+        if let snapshot { return snapshot }
+        let current = read()
+        if !current.isEmpty { snapshot = current }
+        return current
+    }
+    func refresh() -> Bool {
+        let previous = snapshot
+        snapshot = nil
+        let current = bounds()
+        guard let previous else { return false }
+        return current.isEmpty || previous.count != current.count || !previous.allSatisfy(current.contains)
+    }
+}
+
+// Count outward movement at the edge, not the impact that brought the cursor there.
+struct EdgePush {
+    private var began: Date?
+    private var previous: Date?
+    private var distance = 0.0
+    var active: Bool { began != nil }
+
+    mutating func advance(delta: Double, at now: Date) -> Double {
+        if let previous, !(0...0.25).contains(now.timeIntervalSince(previous)) { self = EdgePush() }
+        self.previous = now
+        let start = began ?? now
+        began = start
+        distance += min(8, abs(delta))
+        let elapsed = now.timeIntervalSince(start)
+        let quick = min(distance / 24, elapsed / 0.03)
+        return min(1, max(elapsed / 0.15, quick))
+    }
+}

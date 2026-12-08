@@ -508,6 +508,27 @@ func mouseSharingTests() throws {
 }
 
 func mousePacingTests() throws {
+    var reads = 0
+    let screen = CGRect(x: -800, y: 0, width: 800, height: 600)
+    var topology = [screen]
+    let cache = DisplayBoundsCache { reads += 1; return reads == 1 ? [] : topology }
+    try Check.that(cache.bounds().isEmpty && cache.bounds() == [screen] && cache.bounds() == [screen] && reads == 2,
+                   "transient empty topology is retried and valid geometry is reused across moves")
+    try Check.that(!cache.refresh() && cache.bounds() == [screen] && reads == 3, "same display notification keeps the current session")
+    topology.append(CGRect(x: 0, y: 0, width: 1024, height: 768))
+    try Check.that(cache.refresh() && cache.bounds() == topology, "a new display refreshes input geometry")
+    topology.reverse()
+    try Check.that(!cache.refresh(), "display enumeration order does not end a session")
+    let base = Date(timeIntervalSinceReferenceDate: 10)
+    var push = EdgePush()
+    try Check.that(push.advance(delta: 200, at: base) < 1 && push.advance(delta: 20, at: base.addingTimeInterval(0.016)) < 1 &&
+                   push.advance(delta: 20, at: base.addingTimeInterval(0.032)) == 1,
+                   "a deliberate edge push crosses in 32 ms; the initial impact alone cannot cross")
+    push = EdgePush()
+    try Check.that(push.advance(delta: 1, at: base) < 1 && push.advance(delta: 1, at: base.addingTimeInterval(0.04)) < 1 &&
+                   push.advance(delta: 1, at: base.addingTimeInterval(0.16)) == 1, "light pressure keeps the usual dwell")
+    try Check.that(push.advance(delta: 20, at: base.addingTimeInterval(2)) < 1, "separate edge contacts cannot combine")
+
     let mouse = MouseSharing(local: "A", native: false)
     defer { mouse.stop() }
     var sent: [MousePacket] = []

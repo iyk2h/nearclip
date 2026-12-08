@@ -168,6 +168,23 @@ func keyboardAdapterTests() throws {
 }
 
 func numberedMacSwitchTests() throws {
+    let suite = "nearclip-shortcuts-test-" + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("controlShift", forKey: "macSwitchShortcut")
+    try Check.that(InputBindings.load(from: defaults).left?.flags == 0x60000, "build 68 alternate shortcut migrates")
+    defaults.set("off", forKey: "macSwitchShortcut")
+    var custom = InputBindings.load(from: defaults)
+    try Check.that(custom.left == nil && custom.right == nil, "build 68 disabled slots stay disabled")
+    try Check.that(custom.replacing(.left, with: custom.stop) == nil && custom.replacing(.bringBack, with: nil) == nil,
+                   "recorder rejects duplicate and missing required bindings")
+    try Check.that(InputChord.fromEvent(code: 0, flags: 0) == nil && InputChord.fromEvent(code: 53, flags: 0x180000) == nil,
+                   "bare text and the system Force Quit chord are never assigned")
+    custom = custom.replacing(.right, with: InputChord(code: 40, flags: 0x140000))!
+    custom = custom.replacing(.bringBack, with: InputChord(code: 15, flags: 0x80000))!
+    custom = custom.replacing(.stop, with: InputChord(code: 1, flags: 0xC0000))!
+    defaults.set(try JSONEncoder().encode(custom), forKey: InputBindings.preferenceKey)
+    try Check.that(InputBindings.load(from: defaults) == custom, "custom combinations and disabled slots survive relaunch")
     let a = MouseSharing(local: "A", native: false), b = MouseSharing(local: "B", native: false)
     var packets: [(MouseSharing, String, MousePacket)] = []
     a.send = { _, packet, reply in packets.append((b, "A", packet)); reply(true) }
@@ -188,8 +205,8 @@ func numberedMacSwitchTests() throws {
     a.placeCursor = { warpsA.append($0) }; b.placeCursor = { warpsB.append($0) }
     var keys: [KeyboardPacket] = []
     a.sendKeyboard = { _, packet, reply in keys.append(packet); reply(true) }
-    let chord = MacSwitchShortcut.controlOption.modifiers.rawValue
-    let alternate = MacSwitchShortcut.controlShift.modifiers.rawValue
+    let chord = UInt64(0xC0000)
+    let alternate = UInt64(0x60000)
     func press(_ mac: MouseSharing, _ code: Int, _ flags: UInt64 = 0) -> Bool {
         let consumed = mac.localKey(action: .down, keyCode: code, flags: flags)
         _ = mac.localKey(action: .up, keyCode: code, flags: flags)
@@ -220,6 +237,13 @@ func numberedMacSwitchTests() throws {
     try pump()
     try Check.that(a.mode == .local && b.mode == .local && warpsA == [startA] && a.enabled && b.enabled,
                    "return restores the exact source point, even inside the normal edge inset")
+    a.bindings = custom
+    try Check.that(press(a, 40, 0x140000), "a recorded non-digit switches Macs")
+    try pump()
+    try Check.that(a.mode == .controlling && press(a, 15, 0x80000), "the recorded return chord yields control")
+    try pump()
+    try Check.that(!a.active && !b.active && a.enabled && press(a, 1, 0xC0000) && !a.enabled, "recorded stop revokes input sharing")
+    a.bindings = InputBindings(); try a.setEnabled(true); try pump()
     _ = press(a, 19, chord); _ = press(a, 18, chord); try pump()
     try Check.that(!a.active && !b.active, "reversing a selection before the reply cancels cleanly")
     _ = press(a, 19, chord); try pump()
@@ -231,14 +255,15 @@ func numberedMacSwitchTests() throws {
     try pump()
     try Check.that(b.mode == .controlling && a.indicatorPoint == startA, "both keyboards agree on slot order after a layout edit")
     _ = press(b, 83, chord); try pump()
-    a.switchShortcut = .controlShift
+    a.bindings.left = InputChord(code: 18, flags: alternate)
+    a.bindings.right = InputChord(code: 19, flags: alternate)
     try Check.that(!press(a, 18, chord) && !press(a, 20, alternate) && !press(a, 18, alternate | 0x100000) && packets.isEmpty,
                    "alternate mapping leaves the old binding, slot 3, and extra modifiers available")
     try Check.that(press(a, 18, alternate), "alternate modifier choice selects the left Mac")
     try pump(); _ = press(a, 19, alternate); try pump()
-    a.switchShortcut = .off
+    a.bindings.left = nil; a.bindings.right = nil
     try Check.that(!press(a, 18, chord) && packets.isEmpty, "turning off numbered shortcuts leaves the keys alone")
-    a.switchShortcut = .controlOption
+    a.bindings = InputBindings()
     let event = CGEvent(keyboardEventSource: nil, virtualKey: 18, keyDown: true)!
     event.flags = [.maskControl, .maskAlternate]
     try Check.that(a.handle(.keyDown, event: event) == nil && a.mode == .requesting, "native key events reach the slot selector")

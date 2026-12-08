@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 69
+
+Record your own shortcuts in **Settings → Keyboard shortcuts**. Existing shortcuts carry over. A firm, sustained push crosses the shared edge sooner. NearClip reuses display bounds between changes and sends regularly spaced pointer events as they arrive.
+
 ## 0.4.4 build 68
 
 Press **⌥Esc** (Option–Escape) on the controlling Mac to bring the pointer and keyboard back. Sharing stays on. **⌃⌥Esc** still turns off input sharing. Update each Mac whose keyboard you use to control the other.
