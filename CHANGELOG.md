@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 65
+
+Settings now shows one update button. Choose **Check for Updates** to look for a release, **Update…** to review one, or **Restart to Update** when the update is ready.
+
 ## 0.4.4 build 64
 
 Enable **Settings → Install updates when idle** on each Mac to download updates in the background. NearClip checks that both connected Macs have been idle for five minutes and waits for sharing and file transfers to finish before restarting. A disconnected Mac can update on its own. Install build 64 on each Mac to get started.

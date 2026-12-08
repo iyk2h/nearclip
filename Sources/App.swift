@@ -29,10 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var inputHealth: InputHealth?
     private let updateChecker = UpdateChecker()
     private var updateTimer: Timer?
-    private var updateDownload: URL?
+    private var updateAvailable = false
+    private var openingUpdater = false
     private let updateLabel = NSTextField(wrappingLabelWithString: ui("Check for updates and install the latest beta here."))
     private var updateButton: NSButton!
-    private var updateDownloadButton: NSButton!
     private var autoUpdateToggle: NSButton!
     private var idleInstallToggle: NSButton!
     private let idleInstaller = IdleUpdateInstaller()
@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var idlePeerCount = 0
     private var automaticRestartRequested = false
     private var quitQuery: UUID?
-    private var updateMenu: NSMenuItem?
+    private var updateMenus: [NSMenuItem] = []
     private var fileButton: NSButton!
     private var fileCancel: NSButton!
     private var fileActions: NSView!
@@ -292,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         item(ui("Find Mac Again"), #selector(retry), menu: menu)
         menu.addItem(.separator())
         item(ui("Settings…"), #selector(showSettings), menu: menu, key: ",")
-        updateMenu = item(ui("Check for Updates…"), #selector(checkUpdates), menu: menu)
+        updateMenus = [item(ui("Check for Updates…"), #selector(checkUpdates), menu: menu)]
         item(ui("Help"), #selector(help), menu: menu)
         item(ui("Quit NearClip"), #selector(quit), menu: menu, key: "q")
         menu.autoenablesItems = false
@@ -300,7 +300,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let main = NSMenu()
         let appMenu = NSMenu(); let appItem = NSMenuItem(); appItem.submenu = appMenu; main.addItem(appItem)
         item(ui("About NearClip"), #selector(about), menu: appMenu)
-        item(ui("Check for Updates…"), #selector(checkUpdates), menu: appMenu)
+        appMenu.autoenablesItems = false
+        updateMenus.append(item(ui("Check for Updates…"), #selector(checkUpdates), menu: appMenu))
         item(ui("Settings…"), #selector(showSettings), menu: appMenu, key: ",")
         appMenu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: appMenu, key: "q")
@@ -502,7 +503,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         relayToggle = NSButton(checkboxWithTitle: ui("Keep received clipboard items on this Mac"), target: self, action: #selector(toggleAppleRelay))
         relayToggle.state = preventAppleRelay ? .on : .off
         updateButton = button(ui("Check for Updates"), action: #selector(checkUpdates))
-        updateDownloadButton = button(ui("Update and Restart…"), action: #selector(downloadUpdate)); updateDownloadButton.isHidden = true
         autoUpdateToggle = NSButton(checkboxWithTitle: ui("Check for updates daily"), target: self, action: #selector(toggleAutomaticUpdates))
         autoUpdateToggle.state = (UserDefaults.standard.object(forKey: "automaticUpdateChecks") as? Bool ?? true) ? .on : .off
         idleInstallToggle = NSButton(checkboxWithTitle: ui("Install updates when idle"), target: self, action: #selector(toggleIdleInstall))
@@ -519,7 +519,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             row([label(ui("Language"), size: 14, weight: .semibold), language]),
             label(ui("Changes take effect the next time you open NearClip."), size: 11, color: .secondaryLabelColor),
             separator(), label(ui("Updates"), size: 14, weight: .semibold), autoUpdateToggle, idleInstallToggle, updateLabel,
-            row([updateButton, updateDownloadButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]),
+            row([updateButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]),
             label(ui("Turn this on once on each Mac. NearClip downloads updates in the background and restarts after five idle minutes on both connected Macs."), size: 11, color: .secondaryLabelColor),
             separator(), label(ui("Connection Diagnostics"), size: 14, weight: .semibold), peerVersionLabel, healthLabel,
             row([button(ui("Reconnect"), action: #selector(retry)), button(ui("Universal Control Guide"), action: #selector(universalControlHelp)), flexible(NSView())]),
@@ -1007,7 +1007,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         updateFeaturePeer([recoveryPeer])
         require(mouse.enabled && !mouse.remoteEnabled && mouse.mode == .local, "input reconnect restores local readiness with fresh remote consent")
         require(inputStatusLabel.stringValue == ui("Waiting for peer"), "connected input is not presented as usable before remote consent")
-        require(updateDownloadButton.isHidden && updateButton.isEnabled, "update controls never offer an unchecked download")
+        let updateRow = updateButton.superview as? NSStackView
+        let buttons = updateRow?.arrangedSubviews.compactMap { $0 as? NSButton } ?? []
+        require(buttons.count == 2 && buttons.first === updateButton && buttons.last?.action == #selector(openReleases),
+                "settings has one update action and a separate release notes link")
+        require(updateButton.isEnabled && updateButton.title == ui("Check for Updates"), "settings starts with a manual update check")
+        updateAvailable = true; refreshUpdateAction()
+        require(updateButton.title == ui("Update…") && updateMenus.allSatisfy { $0.title == updateButton.title && $0.action == updateButton.action },
+                "the same button and both menus offer the available update")
+        updateAvailable = false; refreshUpdateAction()
+        require(updateButton.title == ui("Check for Updates"), "the update button returns to check when no new release is available")
         displaySlept(); screenLocked(); sessionDeactivated(); willSleep()
         require(!mouse.enabled && mouseToggle.state == .on, "sleep stops capture while the sharing checkbox retains the choice")
         didWake(); displayWoke(); sessionActivated()
@@ -1597,6 +1606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         guard !preview else { return }
         idleInstaller.onReady = { [weak self] in
             guard let self else { return }
+            self.refreshUpdateAction()
             self.updateLabel.stringValue = ui("Update ready. Waiting for idle time.")
             self.idleInstallTimer?.invalidate()
             let timer = Timer(timeInterval: 10, repeats: true) { [weak self] _ in self?.checkIdleForUpdate() }
@@ -1608,7 +1618,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard let self else { return }
             self.idleInstallTimer?.invalidate(); self.idleInstallTimer = nil
             self.automaticRestartRequested = false
-            if !success { self.updateLabel.stringValue = ui("Automatic update paused. Choose Check for Updates to continue.") }
+            self.refreshUpdateAction()
+            if !success { self.updateLabel.stringValue = ui("Automatic update paused. You can try again manually.") }
         }
         let timer = Timer(timeInterval: 3600, repeats: true) { [weak self] _ in self?.automaticUpdateCheck() }
         updateTimer = timer; RunLoop.main.add(timer, forMode: .common)
@@ -1641,6 +1652,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             idleInstallTimer?.invalidate(); idleInstallTimer = nil
             let wasStaged = idleInstaller.ready
             idleInstaller.cancel()
+            refreshUpdateAction()
             if quitQuery != nil { finishQuitCheck(false) }
             updateLabel.stringValue = wasStaged ? ui("Automatic restarts are off. The prepared update may install when you quit.") : ui("Check for updates and install the latest beta here.")
         }
@@ -1717,24 +1729,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         NSApp.reply(toApplicationShouldTerminate: approved)
     }
 
-    @objc private func checkUpdates() { openUpdater() }
-    private func openUpdater() {
-        guard !preview, !terminating else { return }
+    private func refreshUpdateAction() {
+        let title: String
+        if idleInstaller.ready { title = ui("Restart to Update") }
+        else if idleInstaller.running { title = ui("Preparing Update…") }
+        else { title = updateAvailable ? ui("Update…") : ui("Check for Updates") }
+
+        updateButton.title = title
+        updateButton.isEnabled = !openingUpdater && !updateChecker.checking && (!idleInstaller.running || idleInstaller.ready)
+        for item in updateMenus {
+            item.title = !idleInstaller.running && !updateAvailable ? ui("Check for Updates…") : title
+            item.isEnabled = updateButton.isEnabled
+        }
+    }
+
+    @objc private func checkUpdates() {
+        guard !preview, !terminating, updateButton.isEnabled else { return }
         guard !files.busy else { alert(ui("Finish or cancel the file transfer before updating.")); return }
-        if idleInstaller.running {
-            if idleInstaller.ready {
-                automaticRestartRequested = false
-                _ = idleInstaller.install()
-            } else {
-                updateLabel.stringValue = ui("Preparing the update in the background…")
-            }
+        if idleInstaller.ready {
+            automaticRestartRequested = false
+            _ = idleInstaller.install()
             return
         }
-        updateButton.isEnabled = false; updateDownloadButton.isEnabled = false
+        openingUpdater = true
+        refreshUpdateAction()
         updateLabel.stringValue = ui("Opening the update window…")
         UpdateInstaller.open { [weak self] error in
             guard let self else { return }
-            self.updateButton.isEnabled = true; self.updateDownloadButton.isEnabled = true
+            self.openingUpdater = false
+            self.refreshUpdateAction()
             self.updateLabel.stringValue = error?.localizedDescription ?? ui("Installing the update disconnects sharing and restarts NearClip.")
             if let error { self.alert(error.localizedDescription) }
         }
@@ -1742,31 +1765,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func performUpdateCheck() {
         guard !preview, !updateChecker.checking else { return }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastUpdateAttempt")
-        updateButton.isEnabled = false; updateLabel.stringValue = ui("Checking releases…")
+        updateLabel.stringValue = ui("Checking releases…")
         updateChecker.check { [weak self] result in
             guard let self, !self.terminating else { return }
-            self.updateButton.isEnabled = true
             switch result {
             case .success(let release):
-                self.updateDownload = nil
+                self.updateAvailable = false
                 if let release, let latest = release.version {
                     if AppVersion.current < latest {
-                        self.updateDownload = release.downloadURL
+                        self.updateAvailable = true
                         if self.idleInstallEnabled { self.idleInstaller.start() }
                         self.updateLabel.stringValue = ui("%1$@ is available. Update both Macs.", "\(latest.label)")
                     } else if latest < AppVersion.current { self.updateLabel.stringValue = ui("This build is newer than the public release.") }
                     else { self.updateLabel.stringValue = ui("You have the latest public release.") }
                 } else { self.updateLabel.stringValue = ui("No public release is available yet.") }
-                self.updateDownloadButton.isHidden = self.updateDownload == nil
-                self.updateMenu?.title = self.updateDownload == nil ? ui("Check for Updates…") : ui("Update Available…")
             case .failure:
                 self.updateLabel.stringValue = ui("Couldn’t check for updates. Check your connection and try again.")
             }
+            self.refreshUpdateAction()
             self.updateWindowSize()
         }
-    }
-    @objc private func downloadUpdate() {
-        openUpdater()
+        refreshUpdateAction()
     }
     @objc private func openReleases() { NSWorkspace.shared.open(UpdateChecker.releasesURL) }
     private func updateSharingUI() {
