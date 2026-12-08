@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 66
+
+The main window shows the connection first. When mouse sharing is ready, NearClip tells you which screen edge to use. Keyboard shortcuts appear when input sharing is on. Settings shows update progress and errors as they happen.
+
 ## 0.4.4 build 65
 
 Settings now shows one update button. Choose **Check for Updates** to look for a release, **Update…** to review one, or **Restart to Update** when the update is ready.
