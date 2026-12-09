@@ -135,6 +135,7 @@ final class FileTransferWorker {
     var onOffer: ((String, FilePacket) -> Void)?
     var onStatus: ((String, Double?, Bool) -> Void)?
     var onComplete: ((URL?) -> Void)?
+    var onReceiveFinished: ((UUID, Bool) -> Void)?
     var busy: Bool { outgoing != nil || incoming != nil }
     var activeID: UUID? { outgoing?.offer.id ?? incoming?.offer.id }
     private var peer: String? { outgoing?.peer ?? incoming?.peer }
@@ -202,6 +203,7 @@ final class FileTransferWorker {
                 try writer.finish(size: job.offer.size!, digest: digest)
                 let destination = writer.destination; incoming = nil
                 emit(FilePacket(kind: .complete, id: message.id), to: peer)
+                onReceiveFinished?(message.id, true)
                 status(ui("File saved · ") + destination.lastPathComponent, progress: 1); onComplete?(destination)
             case .complete:
                 guard outgoing?.finishing == true else { throw ClipError.invalid(ui("Unexpected transfer completion.")) }
@@ -236,6 +238,7 @@ final class FileTransferWorker {
     }
     func cancel() { if busy { fail(ui("File transfer cancelled.")) } }
     private func fail(_ message: String, notify: Bool = true) {
+        if let incoming { onReceiveFinished?(incoming.offer.id, false) }
         let id = activeID, peer = self.peer; outgoing = nil; incoming = nil
         if notify, let id, let peer { emit(FilePacket(kind: .cancel, id: id), to: peer) }
         status(message)
@@ -267,7 +270,9 @@ final class FileTransfer {
     var onOffer: ((String, FilePacket) -> Void)?
     var onStatus: ((String, Double?, Bool) -> Void)?
     var onComplete: ((URL?) -> Void)?
+    var onReceiveFinished: ((UUID, Bool) -> Void)?
     init() {
+        worker.onReceiveFinished = { [weak self] id, success in DispatchQueue.main.async { self?.onReceiveFinished?(id, success) } }
         worker.send = { [weak self] peer, packet, reply in
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

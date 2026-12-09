@@ -2,6 +2,11 @@ import Foundation
 import CoreGraphics
 
 enum ScreenGeometry {
+    static let fileEdgeWidth: CGFloat = 16
+
+    static func fileExit(at point: CGPoint, side: ScreenSide, displays: [CGRect]) -> CGRect? {
+        exit(at: point, deltaX: side == .left ? -1 : 1, side: side, displays: displays, distance: fileEdgeWidth)
+    }
     static func clamp(_ point: CGPoint, to rect: CGRect, inset: CGFloat = 1) -> CGPoint {
         CGPoint(x: min(max(point.x, rect.minX + inset), rect.maxX - inset), y: min(max(point.y, rect.minY + inset), rect.maxY - inset))
     }

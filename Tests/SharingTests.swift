@@ -13,6 +13,21 @@ func testFolder() throws -> URL {
 }
 
 func sharingProtocolTests() throws {
+    let receiptID = UUID()
+    var pending = PendingDropReceipts()
+    pending.begin(receiptID); pending.begin(receiptID)
+    try Check.that(!pending.finish(UUID()) && pending.finish(receiptID) && !pending.finish(receiptID),
+                   "only the first matching final drop receipt counts")
+    for outcome in [DropReceipt.Outcome.appAccepted, .appDeclined, .savedToFolder, .noTarget, .transferFailed, .unconfirmed] {
+        let receipt = DropReceipt(id: receiptID, outcome: outcome)
+        let packet = try FeaturePacket.decode(FeaturePacket(dropReceipt: receipt).encoded())
+        try Check.that(packet.dropReceipt?.outcome == outcome && packet.dropReceipt?.id == receiptID &&
+                       packet.feature == SharingFeature.dropReceipt && !packet.usesInputChannel,
+                       "final drop outcomes round-trip separately from pointer traffic")
+        try Check.rejects("reject a receipt mixed with a mouse packet") {
+            try FeaturePacket(mouse: MousePacket(kind: .heartbeat, token: UUID()), dropReceipt: receipt).validate()
+        }
+    }
     for name in ["../escape", "a/b", "a\\b", "..", ".", "a:b", "a\u{0}b", String(repeating: "a", count: 256)] {
         try Check.that(!FilePacket.safeName(name), "reject unsafe incoming file name")
     }
@@ -430,7 +445,7 @@ func mouseSharingTests() throws {
         _ = a.localMove(point: CGPoint(x: x, y: 300), dx: dx, dy: 0, now: now); pump()
         try Check.that(a.mode == .controlling && b.mode == .receiving, "each mouse scenario starts with an accepted handoff")
     }
-    let returnEdge = CGPoint(x: 1, y: 900)
+    let returnEdge = CGPoint(x: 13, y: 900)
     try enter()
     _ = a.localButton(action: .down, button: 0); pump()
     try Check.that(!b.startFileDrag(named: "photo.png", at: returnEdge, now: now), "an older controller cannot start a return drag")
@@ -442,13 +457,14 @@ func mouseSharingTests() throws {
     try Check.that(!b.startFileDrag(named: "photo.png", at: returnEdge, now: now), "remote pickup requires a held left button")
     _ = a.localButton(action: .down, button: 0); pump()
     try Check.that(!b.startFileDrag(named: "photo.png", at: CGPoint(x: 500, y: 400), now: now), "remote pickup requires the return edge")
+    try Check.that(!b.startFileDrag(named: "photo.png", at: CGPoint(x: 17, y: 900), now: now), "file pickup stays inside the native drop strip")
     _ = b.localKey(action: .modifiers, keyCode: 56, flags: 0); pump()
     try Check.that(b.canPickUpRemoteDrag, "an unmatched modifier release preserves the remote Finder pickup")
     var returnID: UUID?, returnPoint: CGPoint?, offers = 0
     b.onFileDragAccepted = { returnID = $0 }
     a.onFileDropPosition = { _, point in returnPoint = point; return false }
     b.onFileDropReady = { _, _ in offers += 1 }
-    try Check.that(b.startFileDrag(named: "photo.png", at: returnEdge, now: now), "pick up a file on the controlled Mac")
+    try Check.that(b.startFileDrag(named: "photo.png", at: returnEdge, now: now), "first Finder callback inside the 16-point strip picks up the file")
     pump()
     try Check.that(a.returningFile && a.indicatorPoint.y == 450 && returnID.map(a.isReceivingDrop) == true, "return cursor preserves the relative height and prepares the file")
     _ = b.localKey(action: .modifiers, keyCode: 0); pump()
@@ -471,6 +487,31 @@ func mouseSharingTests() throws {
     _ = a.localKey(action: .down, keyCode: 53); pump()
     try Check.that(offers == 1 && a.mode == .local && b.mode == .local && returnID.map(a.isReceivingDrop) == false,
                    "Escape discards the held return drag before committing a file")
+    func moveReturnPointer(_ dx: Double) {
+        now = now.addingTimeInterval(0.05)
+        _ = a.localMove(point: .zero, dx: dx, dy: 0, now: now)
+        a.tick(now: now); pump()
+    }
+    try enter()
+    moveReturnPointer(60)
+    _ = a.localButton(action: .down, button: 0); pump()
+    var captured = false
+    b.onFileEdge = { point, _ in captured = b.startFileDrag(named: "archive.zip", at: point, now: now) }
+    moveReturnPointer(-51)
+    try Check.that(captured && a.returningFile && b.returningFile, "one held motion into the drop strip negotiates a return with the archive")
+    _ = a.localButton(action: .up, button: 0, at: folderPoint); pump()
+    try Check.that(offers == 2 && returnPoint == folderPoint, "the one-pass return produces one additional file offer")
+    b.onFileEdge = nil
+    try enter()
+    moveReturnPointer(60)
+    _ = a.localButton(action: .down, button: 0); pump()
+    moveReturnPointer(-100)
+    _ = a.localButton(action: .up, button: 0); pump()
+    for _ in 0..<5 { moveReturnPointer(-8) }
+    try Check.that(offers == 2 && b.mode == .receiving, "trailing motion after an uncaptured drag cannot return only the cursor")
+    moveReturnPointer(60)
+    for _ in 0..<6 { moveReturnPointer(-20) }
+    try Check.that(b.mode == .local, "a fresh ordinary edge crossing still returns the pointer")
     a.onFileDropPosition = nil; b.onFileDragAccepted = nil; b.onFileDropReady = nil
     try enter()
     try Check.that(a.mode == .controlling && b.mode == .receiving, "edge dwell and handshake transfer control")
@@ -755,6 +796,7 @@ func featureNetworkTests() throws {
     defer { fa.stop(); fb.stop(); a.stop(); b.stop() }
     var features: Set<String> = [], done = false, inputDuringFile = false, gestureDuringFile = false, inputSent = false
     let idleID = UUID()
+    var receivedOutcome: DropReceipt.Outcome?
     var peerIdle: Bool?
     b.onListening = { a.connectLoopback(port: $0, expected: idB) }
     a.onPeerDetails = { features = $0.first?.features ?? [] }
@@ -762,6 +804,7 @@ func featureNetworkTests() throws {
     fb.send = { peer, packet, reply in b.sendFeature(FeaturePacket(file: packet), to: peer, completion: reply) }
     a.onFeature = { peer, packet in
         if let file = packet.file { fa.receive(file, from: peer) }
+        if peer == idB, packet.dropReceipt?.id == idleID { receivedOutcome = packet.dropReceipt?.outcome }
         if let query = packet.idleUpdate, query.id == idleID { peerIdle = query.idle }
     }
     b.onFeature = { peer, packet in
@@ -783,6 +826,10 @@ func featureNetworkTests() throws {
     a.start(); b.start(); waitFor({ a.peerCount == 1 && b.peerCount == 1 })
     try Check.that(features.isSuperset(of: [SharingFeature.files, SharingFeature.mouse, SharingFeature.fileDrag]), "authenticated ready negotiates file and mouse capabilities")
     try Check.that(features.contains(SharingFeature.idleUpdate), "authenticated peers negotiate idle checks on the existing connection")
+    try Check.that(features.contains(SharingFeature.dropReceipt), "peers negotiate drop receipts even with all gesture capabilities enabled")
+    b.sendFeature(FeaturePacket(dropReceipt: DropReceipt(id: idleID, outcome: .appAccepted)), to: idA)
+    waitFor { receivedOutcome != nil }
+    try Check.that(receivedOutcome == .appAccepted, "an authenticated recipient can report app acceptance to the sending Mac")
     a.sendFeature(FeaturePacket(idleUpdate: IdleUpdateQuery(id: idleID)), to: idB)
     waitFor { peerIdle != nil }
     try Check.that(peerIdle == true, "idle query and matching answer cross the separate encrypted bulk socket")
