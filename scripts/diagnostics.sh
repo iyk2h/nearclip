@@ -13,4 +13,4 @@ fi
 # Only fixed event names, reason codes, counts, and durations from NearClip.
 # Do not collect system-wide logs, clipboard content, keys, paths, or addresses.
 /usr/bin/log show --last "$duration" --style compact \
-  --predicate 'subsystem == "dev.nearclip.mac" AND (category == "input" OR category == "transport")'
+  --predicate 'subsystem == "dev.nearclip.mac" AND (category == "input" OR category == "transport" OR category == "drop")'

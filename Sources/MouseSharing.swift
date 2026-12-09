@@ -162,6 +162,7 @@ final class MouseSharing {
     private var entryRect = CGRect.zero
     private var position = CGPoint.zero
     private var returnArmed = false
+    private var draggingAtReturnEdge = false
     private var pressed: Set<Int> = []
     private var pressedKeys: Set<Int> = []
     private var receivedKeyFlags: UInt64 = 0
@@ -664,7 +665,8 @@ final class MouseSharing {
         }
         if mode == .requesting {
             let edge = side == .left ? originRect.minX : originRect.maxX
-            if (!requestedAtPointer && abs(point.x - edge) > 8) || (buttonsDown && draggedFileName == nil) { endSession(reason: .handoffCancelled) }
+            let allowedDistance: CGFloat = fileDragAnchor == nil ? 8 : ScreenGeometry.fileEdgeWidth
+            if (!requestedAtPointer && abs(point.x - edge) > allowedDistance) || (buttonsDown && draggedFileName == nil) { endSession(reason: .handoffCancelled) }
             return false
         }
         guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || protectedPointerAvailable, flags == 0, now >= cooldown,
@@ -686,7 +688,7 @@ final class MouseSharing {
 
     func startFileDrag(named name: String, at point: CGPoint, now: Date = Date()) -> Bool {
         if canPickUpRemoteDrag, enabled, remoteEnabled, !observeSecureInput(), FilePacket.safeName(name),
-           let token, let rect = ScreenGeometry.exit(at: point, deltaX: entrySide == .left ? -1 : 1, side: entrySide, displays: displays()),
+           let token, let rect = ScreenGeometry.fileExit(at: point, side: entrySide, displays: displays()),
            rect == entryRect {
             returningFile = true; draggedFileName = name; position = point
             if native { logger.notice("return_drag_source_captured") }
@@ -695,7 +697,7 @@ final class MouseSharing {
         }
         guard supportsFileDrag, enabled, remoteEnabled, mode == .local, now >= cooldown, !observeSecureInput(),
               !remoteSecureInputBlocked, localHeldKeys.isEmpty, FilePacket.safeName(name),
-              let rect = ScreenGeometry.exit(at: point, deltaX: side == .left ? -1 : 1, side: side, displays: displays()) else { return false }
+              let rect = ScreenGeometry.fileExit(at: point, side: side, displays: displays()) else { return false }
         fileDragAnchor = point
         draggedFileName = name
         requestHandoff(at: point, rect: rect, now: now)
@@ -1064,6 +1066,8 @@ final class MouseSharing {
                 edgePush = EdgePush()
             }
             position = ScreenGeometry.project(next, displays: displays())
+            draggingAtReturnEdge = canPickUpRemoteDrag && packet.flags == 0 &&
+                ScreenGeometry.fileExit(at: position, side: entrySide, displays: displays()) == entryRect
             if canPickUpRemoteDrag, packet.flags == 0,
                ScreenGeometry.exit(at: position, deltaX: packet.dx, side: entrySide, displays: displays(), distance: 120) == entryRect {
                 onFileEdge?(position, entrySide)
@@ -1073,7 +1077,13 @@ final class MouseSharing {
         case .down:
             guard !pressed.contains(packet.button) else { return }; pressed.insert(packet.button)
             edgePush = EdgePush()
-        case .up: guard pressed.contains(packet.button) else { return }; pressed.remove(packet.button)
+        case .up:
+            guard pressed.remove(packet.button) != nil else { return }
+            if packet.button == 0 && draggingAtReturnEdge {
+                // Finder did not accept this pickup. Trailing motion must not return an empty cursor.
+                returnArmed = false; edgePush = EdgePush(); draggingAtReturnEdge = false
+                if native { logger.notice("return_edge_released_without_pickup") }
+            }
         case .scroll: break
         }
         onInput?(packet, position)
@@ -1135,6 +1145,7 @@ final class MouseSharing {
         updateTimer()
         lastMoveObserved = .distantPast
         returnArmed = false
+        draggingAtReturnEdge = false
         cooldown = Date().addingTimeInterval(0.7)
         onEdgeProgress?(nil, side, 0)
         releaseRemoteKeys(token: oldToken)

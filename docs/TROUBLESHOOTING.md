@@ -67,6 +67,17 @@ A receiving Mac running build 46 saves ordinary drops directly in Desktop, Docum
 
 ## File transfer fails
 
+To check a drag on build 76 or later, install the update on both Macs. In Console, search the sending Mac for `peer_drop_result`. Match its ID to `file_drop_committed`. The entry contains the result without the filename or folder path.
+
+| Result | What happened |
+| --- | --- |
+| `appAccepted` | The receiving app accepted the verified file through macOS drag and drop. The chat app handles any later upload or message submission. |
+| `appDeclined` or `noTarget` | The app declined the drop, or NearClip could not identify a destination. |
+| `savedToFolder` | NearClip finished writing and verifying the file in the selected folder. |
+| `transferFailed` or `unconfirmed` | The transfer failed, or NearClip could not confirm the final drop. |
+
+If the sender has no receipt, check the receiving Mac for `local_drop_result` with the same ID. An older recipient cannot send a receipt.
+
 Use Send File, then choose a destination on the recipient. Finder Copy does not send files automatically. Send one regular file up to 2 GiB; compress folders first. Symbolic links are not sent.
 
 Choose a new destination name. NearClip does not replace existing files, even if the save dialog offers replacement. Use a local Mac folder if an external/network volume does not support the required safe-save operations or quarantine attributes. Keep the source file unchanged during transfer. Cancellation, disconnect, timeout, and digest failure remove the partial file during normal operation. A process crash can leave a private `.nearclip-*.part` file in the selected folder.

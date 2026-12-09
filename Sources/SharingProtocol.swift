@@ -30,8 +30,30 @@ enum SharingFeature {
     static let inputMetrics = "input-metrics-v1"
     static let inputDiagnostics = "input-diagnostics-v1"
     static let idleUpdate = "idle-update-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, idleUpdate]
+    static let dropReceipt = "drop-receipt-v1"
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, idleUpdate, dropReceipt]
     static let maxPacket = 128 * 1024
+}
+
+struct DropReceipt: Codable {
+    enum Outcome: String, Codable { case appAccepted, appDeclined, noTarget, savedToFolder, transferFailed, unconfirmed }
+    let id: UUID
+    let outcome: Outcome
+}
+
+// A delayed or duplicate receipt must not describe a different drop or a new peer.
+struct PendingDropReceipts {
+    private(set) var ids: [UUID] = []
+    mutating func begin(_ id: UUID) {
+        guard !ids.contains(id) else { return }
+        if ids.count == 32 { ids.removeFirst() }
+        ids.append(id)
+    }
+    mutating func finish(_ id: UUID) -> Bool {
+        guard let i = ids.firstIndex(of: id) else { return false }
+        ids.remove(at: i)
+        return true
+    }
 }
 
 struct FeaturePacket: Codable {
@@ -41,10 +63,14 @@ struct FeaturePacket: Codable {
     var gesture: DockSwipePacket? = nil
     var dragImage: FilePacket? = nil
     var idleUpdate: IdleUpdateQuery? = nil
-    var usesInputChannel: Bool { file == nil && dragImage == nil && idleUpdate == nil }
-    var feature: String { idleUpdate != nil ? SharingFeature.idleUpdate : dragImage != nil ? SharingFeature.dragImage : gesture != nil ? SharingFeature.gestures : file != nil ? SharingFeature.files : keyboard != nil ? SharingFeature.keyboard : SharingFeature.mouse }
+    var dropReceipt: DropReceipt? = nil
+    var usesInputChannel: Bool { file == nil && dragImage == nil && idleUpdate == nil && dropReceipt == nil }
+    var feature: String {
+        if dropReceipt != nil { return SharingFeature.dropReceipt }
+        return idleUpdate != nil ? SharingFeature.idleUpdate : dragImage != nil ? SharingFeature.dragImage : gesture != nil ? SharingFeature.gestures : file != nil ? SharingFeature.files : keyboard != nil ? SharingFeature.keyboard : SharingFeature.mouse
+    }
     func validate() throws {
-        guard [idleUpdate != nil, dragImage != nil, file != nil, mouse != nil, keyboard != nil, gesture != nil].filter({ $0 }).count == 1 else { throw ClipError.invalid(ui("Invalid sharing message.")) }
+        guard [dropReceipt != nil, idleUpdate != nil, dragImage != nil, file != nil, mouse != nil, keyboard != nil, gesture != nil].filter({ $0 }).count == 1 else { throw ClipError.invalid(ui("Invalid sharing message.")) }
         if let dragImage {
             try dragImage.validate()
             if dragImage.kind == .offer, !FilePacket.canPrepareImage(name: dragImage.name, size: dragImage.size) {

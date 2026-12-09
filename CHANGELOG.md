@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 build 76
+
+Finder can hand off a file as soon as it enters the shared edge. When you bring a file back, NearClip prepares the drop area before moving the remote pointer into it. If Finder misses the pickup, releasing the button there keeps the pointer on that Mac.
+
+Both Macs now log the same drop ID and the receiving app’s final drag result. A save to a Finder folder has its own result. Update both Macs to see the receipt on the sending Mac.
+
 ## 0.4.4 build 75
 
 A file drag could disappear over the other Mac’s chat window before the attachment arrived. The receiving Mac now ignores a stray mouse-button release during the drag. The sending Mac also checks the physical button if Finder misses the release. Clicking the receiving Mac’s mouse still takes control back.

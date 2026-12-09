@@ -151,11 +151,24 @@ private final class WebDropFixture: NSObject, WKScriptMessageHandler {
                 const bytes = new Uint8Array(await file.arrayBuffer());
                 window.webkit.messageHandlers.result.postMessage(btoa(String.fromCharCode(...bytes)));
             };
+            if (\(CommandLine.arguments.contains("--decline-target"))) {
+                let checked = false;
+                document.ondragover = event => {
+                    event.preventDefault(); event.dataTransfer.dropEffect = 'none';
+                    if (!checked) setTimeout(() => window.webkit.messageHandlers.result.postMessage('declined'), 1500);
+                    checked = true;
+                };
+                document.ondrop = () => window.webkit.messageHandlers.result.postMessage('unexpected drop');
+            }
             </script>
             """, baseURL: nil)
         return view
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if CommandLine.arguments.contains("--decline-target") {
+            guard message.body as? String == "declined" else { exit(1) }
+            print("PASS: composer declined the file without attaching it"); fflush(stdout); exit(0)
+        }
         if CommandLine.arguments.contains("--cancel-target") {
             guard message.body as? String == "cancelled" else { exit(1) }
             print("PASS: hover ended without delivering the file"); fflush(stdout); exit(0)
@@ -251,11 +264,32 @@ final class AppDropSmoke: NSView {
         let id = UUID(), child = Process()
         child.executableURL = executable; child.arguments = ["--app-drop-test-window", id.uuidString]
         let cancel = CommandLine.arguments.contains("--cancel-drag")
+        let decline = CommandLine.arguments.contains("--decline-target")
         let held = CommandLine.arguments.contains("--held-drop-smoke")
+        let verifyReceipt = CommandLine.arguments.contains("--verify-receipt")
+        var sender: LocalTransport?, receiver: LocalTransport?, peerOutcome: DropReceipt.Outcome?
+        let senderID = UUID().uuidString, receiverID = UUID().uuidString
+        if verifyReceipt {
+            do {
+                let code = try PairCode.create()
+                let a = try LocalTransport(code: code, device: senderID, name: "Drop sender", discovery: false)
+                let b = try LocalTransport(code: code, device: receiverID, name: "Drop receiver", discovery: false)
+                var pending = PendingDropReceipts()
+                pending.begin(id)
+                a.onFeature = { peer, packet in
+                    if peer == receiverID, let receipt = packet.dropReceipt, pending.finish(receipt.id) {
+                        peerOutcome = receipt.outcome
+                    }
+                }
+                b.onListening = { [weak a] in a?.connectLoopback(port: $0, expected: receiverID) }
+                sender = a; receiver = b; a.start(); b.start()
+            } catch { print("FAIL: could not start drop receipt peers"); exit(1) }
+        }
         if CommandLine.arguments.contains("--edge-target") { child.arguments?.append("--edge-target") }
         let refresh = CommandLine.arguments.contains("--refresh-target")
         if refresh { child.arguments?.append("--refresh-target") }
         if cancel { child.arguments?.append("--cancel-target") }
+        if decline { child.arguments?.append("--decline-target") }
         let web = held || CommandLine.arguments.contains("--web-drop-smoke")
         if held { child.arguments?.append("--held-target") }
         child.arguments?.append(contentsOf: CommandLine.arguments.filter { ["--movie-fixture", "--zip-fixture"].contains($0) })
@@ -309,7 +343,13 @@ final class AppDropSmoke: NSView {
                 }
                 var completed = false
                 let icon = WebDropFixture.type == .png ? NSImage(data: bytes) : NSWorkspace.shared.icon(for: WebDropFixture.type)
-                drop.deliver(preview: held ? icon : nil, returningDrag: returning, authorized: { child.isRunning }) { completed = ($0 != cancel) }
+                drop.deliver(preview: held ? icon : nil, returningDrag: returning, authorized: { child.isRunning }) { [weak drop] accepted in
+                    completed = accepted == (!cancel && !decline)
+                    if let receiver, let drop {
+                        let result = drop.outcome(accepted: accepted, verifiedFile: !held || drop.releasedVerifiedFile)
+                        receiver.sendFeature(FeaturePacket(dropReceipt: DropReceipt(id: id, outcome: result)), to: senderID)
+                    }
+                }
                 if held && !CommandLine.arguments.contains("--edge-target") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
                         guard drop.canReleaseHeld(at: point),
@@ -331,6 +371,12 @@ final class AppDropSmoke: NSView {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                     try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
                     let received = !child.isRunning && child.terminationStatus == 0
+                    if verifyReceipt {
+                        sender?.stop(); receiver?.stop()
+                        let expected: DropReceipt.Outcome = cancel ? .unconfirmed : (decline ? .appDeclined : .appAccepted)
+                        guard peerOutcome == expected else { print("FAIL: missing or incorrect final drop receipt"); exit(1) }
+                        print("PASS: sending peer received \(expected.rawValue) for the matching native drop")
+                    }
                     if !received { drop.abort() }
                     if child.isRunning { child.terminate() }
                     withExtendedLifetime(drop) { print(completed && received ? "PASS: native drop completed" : "FAIL: native drop did not complete"); exit(completed && received ? 0 : 1) }

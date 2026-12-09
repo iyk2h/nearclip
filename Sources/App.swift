@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 import ServiceManagement
 
 final class WindowBackground: NSView {
@@ -22,6 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var fileDestination: (id: UUID, name: String, folder: URL?, directory: ReceiveDirectory?, date: Date)?
     private var approvedDropDirectory: ReceiveDirectory?
     private var lastFileDropID: UUID?
+    private let dropLog = Logger(subsystem: "dev.nearclip.mac", category: "drop")
+    private var outgoingReceipts = PendingDropReceipts()
+    private var incomingReceipts = PendingDropReceipts()
+    private var folderDropID: UUID?
     private var appDrop: AppFileDrop?
     private var featurePeer: ConnectedPeer?
     private let peerVersionLabel = NSTextField(wrappingLabelWithString: "")
@@ -791,6 +796,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             }
             transport.onFeature = { [weak self] peer, packet in
                 guard let self, peer == self.featurePeer?.device else { return }
+                if let receipt = packet.dropReceipt {
+                    if self.outgoingReceipts.finish(receipt.id) {
+                        self.dropLog.notice("peer_drop_result id=\(receipt.id.uuidString, privacy: .public) outcome=\(receipt.outcome.rawValue, privacy: .public)")
+                    }
+                    return
+                }
                 if let query = packet.idleUpdate { self.receiveIdleQuery(query, from: peer); return }
                 if let image = packet.dragImage {
                     if image.kind == .offer && (!self.enabled || !self.mouse.isReceivingDrop(image.id) || self.mouse.draggedFileName != image.name || self.preparedDrop != nil) {
@@ -1356,7 +1367,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let url = source.url
             guard let self, let peer = self.featurePeer, self.enabled, !self.files.busy,
                   self.draggingFile == nil,
-                  ScreenGeometry.exit(at: point, deltaX: self.mouse.side == .left ? -1 : 1, side: self.mouse.side, displays: self.mouse.displays()) != nil,
                   let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                   values.isRegularFile == true, values.isSymbolicLink == false,
                   let size = values.fileSize, size <= FilePacket.maxSize else { return false }
@@ -1391,7 +1401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouse.onFileEdge = { [weak self] point, side in
             guard let self, !self.headlessDiagnostics, !self.showingFileEdge, !self.fileEdge.isVisible else { return }
             self.showingFileEdge = true
-            DispatchQueue.main.async {
+            let present = {
                 defer { self.showingFileEdge = false }
                 guard self.enabled, !self.files.busy, self.mouse.enabled, self.mouse.remoteEnabled,
                       self.mouse.side == side, self.mouse.canPickUpRemoteDrag || (self.mouse.mode == .local && NSEvent.pressedMouseButtons & 1 == 1),
@@ -1399,6 +1409,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 self.fileEdge.present(at: point, side: side)
                 self.fileEdge.dismissWhenDragEnds { [weak self] in self?.mouse.canPickUpRemoteDrag == true }
             }
+            // Network input is already on the main queue. Install the destination before posting
+            // the dragged event, including when a single large movement reaches the edge.
+            if self.mouse.canPickUpRemoteDrag { present() }
+            else { DispatchQueue.main.async(execute: present) }
         }
         mouse.onFileDragAccepted = { [weak self] id in
             guard let self, let peer = self.featurePeer, peer.features.contains(SharingFeature.dragImage),
@@ -1417,6 +1431,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouse.onFileDropReady = { [weak self] id, prepared in
             guard let self, self.mouse.fileDropReleased, let drag = self.draggingFile, self.enabled,
                   let peer = self.featurePeer, peer.connection == drag.connection else { return }
+            let expectsReceipt = peer.features.contains(SharingFeature.dropReceipt)
+            if expectsReceipt { self.outgoingReceipts.begin(id) }
+            self.dropLog.notice("file_drop_committed id=\(id.uuidString, privacy: .public) expects_receipt=\(expectsReceipt, privacy: .public)")
             if self.preparingImageID == id {
                 self.preparingImageID = nil
                 if prepared { self.dragImages.releaseImage(id: id); return }
@@ -1424,7 +1441,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             }
             self.directDrop = true
             do { try self.files.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source) }
-            catch { self.directDrop = false; self.alert(error.localizedDescription) }
+            catch {
+                self.directDrop = false
+                _ = self.outgoingReceipts.finish(id)
+                self.dropLog.notice("file_drop_offer_failed id=\(id.uuidString, privacy: .public)")
+                self.alert(error.localizedDescription)
+            }
         }
         mouse.onFileDragMove = { [weak self] point in
             guard let self, let name = self.mouse.draggedFileName else { return false }
@@ -1487,6 +1509,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 self.startHeldDropIfReady()
             }
         }
+        dragImages.onReceiveFinished = { [weak self] id, success in
+            guard let self, !success, let image = self.preparedDrop, image.id == id, image.released else { return }
+            self.reportDrop(id, .transferFailed)
+        }
         dragImages.onStatus = { [weak self] text, progress, busy in
             guard let self, !busy, progress == nil, let image = self.preparedDrop, !image.usesFileTransfer else { return }
             if image.released {
@@ -1511,12 +1537,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self?.fileStatus(text, progress: progress, busy: busy)
         }
         files.onOffer = { [weak self] _, offer in self?.receiveFile(offer) }
+        files.onReceiveFinished = { [weak self] id, success in
+            guard let self else { return }
+            if self.folderDropID == id {
+                self.folderDropID = nil
+                self.reportDrop(id, success ? .savedToFolder : .transferFailed)
+            } else if !success { self.reportDrop(id, .transferFailed) }
+        }
         files.onComplete = { [weak self] url in
             guard let self else { return }
             let direct = self.directDrop; self.directDrop = false
             if let staged = self.preparedDrop, let url, staged.transferURL == url, staged.released {
                 do { try staged.commitReceivedFile(url) }
                 catch {
+                    self.reportDrop(staged.id, .transferFailed)
                     self.discardPreparedDrop()
                     self.fileLabel.stringValue = error.localizedDescription
                     return
@@ -1532,6 +1566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     private func releaseFileDrop(id: UUID, name: String, at point: CGPoint) -> Bool {
+        incomingReceipts.begin(id)
         lastFileDropID = id
         if let pending = heldDrop, !pending.isDragging { pending.abort() }
         fileBadge.dismiss()
@@ -1580,6 +1615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         staged.releaseForTransfer()
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self, weak staged] in
             guard let self, let staged, self.preparedDrop === staged, staged.releasedAt != nil else { return }
+            self.reportDrop(staged.id, .transferFailed)
             self.discardPreparedDrop()
             if self.appDrop?.id == staged.id { self.appDrop = nil }
         }
@@ -1612,15 +1648,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self.heldDrop = nil
             if image.released && image.verified {
                 self.preparedDrop = nil
-                if !accepted, drop.releasedVerifiedFile, let target = self.appDrop, target.id == image.id {
-                    // Some apps check for the file on drag-enter. Offer its verified URL once more at the pinned target.
+                if !accepted, let target = self.appDrop, target.id == image.id {
+                    // Recheck the pinned window and pointer before offering the verified URL once.
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.appDrop === target else { return }
                         self.deliverAppDrop(target, url: image.url)
                     }
                 } else {
                     self.appDrop = nil
-                    self.finishAppDrop(accepted: accepted, url: image.url)
+                    let outcome = drop.outcome(accepted: accepted, verifiedFile: drop.releasedVerifiedFile)
+                    self.reportDrop(image.id, outcome)
+                    self.finishAppDrop(accepted: outcome == .appAccepted, url: image.url)
                 }
             }
         }
@@ -1641,7 +1679,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         preparedDrop = nil
         if let drop = appDrop, drop.id == image.id { deliverAppDrop(drop, url: url) }
-        else { finishAppDrop(accepted: false, url: url) }
+        else { reportDrop(image.id, .noTarget); finishAppDrop(accepted: false, url: url) }
     }
     private func deliverAppDrop(_ drop: AppFileDrop, url: URL) {
         drop.deliver(file: url, authorized: { [weak self, weak drop] in
@@ -1650,6 +1688,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }) { [weak self, weak drop] accepted in
             guard let self, let drop, self.appDrop === drop else { return }
             self.appDrop = nil
+            self.reportDrop(drop.id, drop.outcome(accepted: accepted, verifiedFile: true))
             self.finishAppDrop(accepted: accepted, url: url)
         }
     }
@@ -1698,6 +1737,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     func pathControl(_ pathControl: NSPathControl, shouldDrag pathItem: NSPathControlItem, with pasteboard: NSPasteboard) -> Bool {
         pathControl === retryFile && !retryFile.isHidden && receivedFile != nil && pathItem.url == receivedFile
     }
+    private func reportDrop(_ id: UUID, _ outcome: DropReceipt.Outcome) {
+        guard incomingReceipts.finish(id) else { return }
+        dropLog.notice("local_drop_result id=\(id.uuidString, privacy: .public) outcome=\(outcome.rawValue, privacy: .public)")
+        guard let peer = featurePeer, peer.features.contains(SharingFeature.dropReceipt) else { return }
+        transport?.sendFeature(FeaturePacket(dropReceipt: DropReceipt(id: id, outcome: outcome)), to: peer.device) { [weak self] sent in
+            if !sent { self?.dropLog.notice("drop_receipt_not_sent id=\(id.uuidString, privacy: .public)") }
+        }
+    }
     private func finishAppDrop(accepted: Bool, url: URL) {
         fileLabel.stringValue = accepted ? Self.fileHint : ui("Drag the file below into your app.")
         showReceivedFile(accepted ? nil : url, forRetry: !accepted)
@@ -1713,7 +1760,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             idlePeerCount = peers.count
         }
         if inputChanged { lastFileDropID = nil; discardPreparedDrop(); preparingImageID = nil; dragImages.disconnected(); appDrop = nil; fileDestination = nil; approvedDropDirectory = nil }
-        if parentChanged { files.disconnected() }
+        if parentChanged {
+            for id in outgoingReceipts.ids { dropLog.notice("peer_drop_unconfirmed id=\(id.uuidString, privacy: .public)") }
+            outgoingReceipts = PendingDropReceipts(); incomingReceipts = PendingDropReceipts(); folderDropID = nil
+            files.disconnected()
+        }
         if inputChanged {
             inputHealth = nil
             // Clear remote consent and held input before an independent socket
@@ -2096,6 +2147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         appDrop = nil
         let finder = target.flatMap { mouse.isReceivingDrop(offer.id) && $0.id == offer.id && $0.name == offer.name && Date().timeIntervalSince($0.date) < 5 ? $0 : nil }
         if lastFileDropID == offer.id, finder == nil {
+            reportDrop(offer.id, .noTarget)
             files.decline(id: offer.id)
             fileLabel.stringValue = ui("Drop over a file attachment field or a Finder folder.")
             return
@@ -2103,6 +2155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let folder = finder?.folder
         if let folder, let name = offer.name, let approved = finder?.directory ?? approvedDropDirectory, approved.matches(folder) {
             directDrop = true
+            folderDropID = offer.id
             files.accept(id: offer.id, destination: folder.appendingPathComponent(name), directory: approved, keepBoth: true)
             return
         }
@@ -2118,6 +2171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             defer { self.mouse.resume(.fileApproval) }
             if response == .OK, let url = panel.url, self.enabled, self.featurePeer?.connection == connection, self.files.activeID == offer.id {
                 if folder != nil, remember.state == .on { self.approvedDropDirectory = try? ReceiveDirectory(url.deletingLastPathComponent()) }
+                if self.incomingReceipts.ids.contains(offer.id) { self.folderDropID = offer.id }
                 self.files.accept(id: offer.id, destination: url)
             }
             else { self.files.decline(id: offer.id) }

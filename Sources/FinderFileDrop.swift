@@ -51,12 +51,13 @@ final class FinderFileDrop: NSView {
         candidate = nil; accepted = false
         return draggingUpdated(sender)
     }
+    override func wantsPeriodicDraggingUpdates() -> Bool { true }
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         // Finder parks the drag here while the pointer moves on the other Mac.
         sender.resetSpringLoading()
         guard sender.draggingSourceOperationMask.contains(.copy) else { return [] }
         let board = sender.draggingPasteboard
-        if candidate?.sequence != sender.draggingSequenceNumber || candidate?.revision != board.changeCount {
+        if candidate?.source == nil || candidate?.sequence != sender.draggingSequenceNumber || candidate?.revision != board.changeCount {
             guard !accepted else { return [] }
             let source = DragSourceFile(from: board)
             candidate = (sender.draggingSequenceNumber, board.changeCount, source)
@@ -97,7 +98,7 @@ final class FinderFileDrop: NSView {
 }
 
 final class FileEdgePanel: NSPanel {
-    let target = FinderFileDrop(frame: NSRect(x: 0, y: 0, width: 16, height: 64))
+    let target = FinderFileDrop(frame: NSRect(x: 0, y: 0, width: ScreenGeometry.fileEdgeWidth, height: 64))
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
@@ -290,6 +291,11 @@ final class AppFileDrop: NSObject, NSDraggingSource {
     private var releaseElement: AXUIElement?
     private var releasePoint: CGPoint?
     private(set) var releasedVerifiedFile = false
+    private var targetReturnedOperation = false
+    func outcome(accepted: Bool, verifiedFile: Bool) -> DropReceipt.Outcome {
+        guard targetReturnedOperation, verifiedFile else { return .unconfirmed }
+        return accepted ? .appAccepted : .appDeclined
+    }
     var didBegin: (() -> Void)?
     var isDragging: Bool { session != nil }
     private var authorized: (() -> Bool)?
@@ -503,6 +509,7 @@ final class AppFileDrop: NSObject, NSDraggingSource {
         }
     }
     func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        targetReturnedOperation = true
         postedDown = false; self.session = nil; panel?.orderOut(nil); panel = nil
         let finished = completion; completion = nil; authorized = nil
         if !operation.contains(.copy) { logger.notice("file_drop_not_accepted") }
