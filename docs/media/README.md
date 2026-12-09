@@ -1,21 +1,20 @@
 # NearClip walkthrough
 
-The [40-second film](nearclip-connected.mp4?raw=true) shows the connection screen, screen arrangement, clipboard workflow, mouse and keyboard handoff, and file selection. The [GIF](nearclip-connected.gif) is the silent README preview.
+The [40-second film with sound](nearclip-connected.mp4) and the [silent preview](nearclip-connected.gif) show the same steps in NearClip 0.4.4, build 77.
 
-## Captures and editing
+| Start | In the film |
+| --- | --- |
+| 0:00 | Two paired Macs on the local network |
+| 0:05 | Match the screen order to the desk |
+| 0:11 | Copy a line in TextEdit and paste it into a draft on the other Mac |
+| 0:19 | Press ⌃⌥2 to control the right Mac |
+| 0:24 | Pick up Tidepool.png in Finder and drag it back into the draft on the left |
+| 0:34 | Press ⌥Esc to return control and see where to change the shortcuts |
 
-The NearClip screens come from the English interface in build 36, rendered with sample connection data. The macOS TextEdit and file picker captures use demo content. Both display views were composed on one Mac. The pointer movement, edge indicators, timing, and transitions were added during editing.
+## How it was made
 
-The file scene ends at selection. For measured input timing, see [Input performance](../INPUT-PERFORMANCE.md).
+The connection, layout, and keyboard shortcut screens come from build 77 in English with sample device names. Finder and TextEdit show a local PNG and document made for the film. The two displays, pointer path, and clipboard sequence were composed on one Mac.
 
-## Soundtrack provenance
+The attachment scene uses a local WebKit draft. NearClip's native drop test delivered the 720 × 480 PNG to that draft. The draft checked its bytes against the original and captured the attachment. The sending peer received the matching `appAccepted` result. The draft stayed local.
 
-The soundtrack was synthesized for this film by [soundtrack.py](soundtrack.py), using Python's standard library. It combines sine waves, an original programmed note pattern, and short synthesized accents. No external song, sound recording, sample pack, or music service was used. There is no third-party music asset to attribute or license in this soundtrack.
-
-Run `python3 soundtrack.py` to generate `soundtrack.wav` beside the script. The script checks duration, channel count, and peak amplitude. The generated WAV is not stored in this repository. macOS interface artwork and trademarks remain those of their respective owners.
-
-## Validation
-
-- MP4: 40 seconds, 1920 × 1080, with video and audio tracks. Frames from all six chapters decoded successfully.
-- GIF: 960 × 540, 400 frames, 40 seconds. Every frame decoded successfully.
-- Soundtrack: 40 seconds, stereo, 48 kHz; measured peak approximately −22.8 dBFS.
+The [original score](soundtrack.py) uses synthesized notes and percussion. Run `python3 soundtrack.py` to generate the 40-second stereo WAV. The MP4 includes the score. The README preview plays silently.

@@ -6,9 +6,9 @@ NearClip is free and ad-free. It encrypts transfers and keeps no clipboard histo
 
 [**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build77/NearClip-0.4.4-build77-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
-![A pointer crosses between two Macs, followed by a clipboard paste and a file transfer](docs/media/nearclip-connected.gif)
+[![NearClip on two Macs. Copy a line of text, switch to the right Mac, then drag a Finder image back into the draft on the left.](docs/media/nearclip-connected.gif?v=77)](docs/media/nearclip-connected.mp4)
 
-*40-second demo, recorded on an earlier beta and edited to show both screens.*
+*40 seconds · Build 77. Select the animation for the full-size video with sound.*
 
 ## Install and pair
 
