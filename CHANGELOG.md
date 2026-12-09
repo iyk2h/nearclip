@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 77
+
+When you drag a photo back from the other Mac, chat apps can recognize its file URL as soon as it enters the window. NearClip puts the verified original at that URL after you release the button. If it needs to repeat the drop, it waits for macOS to finish the first drag and checks the destination again.
+
 ## 0.4.4 build 76
 
 Finder can hand off a file as soon as it enters the shared edge. When you bring a file back, NearClip prepares the drop area before moving the remote pointer into it. If Finder misses the pickup, releasing the button there keeps the pointer on that Mac.

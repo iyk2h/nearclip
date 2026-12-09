@@ -1,6 +1,7 @@
 import UniformTypeIdentifiers
 import WebKit
 import AppKit
+import CryptoKit
 
 // Opt-in diagnostic with synthetic identities. Never touches the user's clipboard or Keychain.
 final class BundledSmoke {
@@ -136,7 +137,9 @@ private final class WebDropFixture: NSObject, WKScriptMessageHandler {
                 document.ondragleave = () => { if (fileHover !== undefined)
                     setTimeout(() => window.webkit.messageHandlers.result.postMessage('cancelled'), 400); };
             }
+            let drops = 0;
             document.ondrop = async event => {
+                if (++drops > 1) { window.webkit.messageHandlers.result.postMessage('duplicate drop'); return; }
                 if (\(CommandLine.arguments.contains("--cancel-target"))) {
                     window.webkit.messageHandlers.result.postMessage('unexpected drop'); return;
                 }
@@ -155,7 +158,7 @@ private final class WebDropFixture: NSObject, WKScriptMessageHandler {
                 let checked = false;
                 document.ondragover = event => {
                     event.preventDefault(); event.dataTransfer.dropEffect = 'none';
-                    if (!checked) setTimeout(() => window.webkit.messageHandlers.result.postMessage('declined'), 1500);
+                    if (!checked) setTimeout(() => window.webkit.messageHandlers.result.postMessage('declined'), 3150);
                     checked = true;
                 };
                 document.ondrop = () => window.webkit.messageHandlers.result.postMessage('unexpected drop');
@@ -301,9 +304,11 @@ final class AppDropSmoke: NSView {
                 print("FAIL: test drop window unavailable"); exit(1)
             }
             do {
-                let file = try drop.stage()
                 let bytes = web ? Data(base64Encoded: WebDropFixture.expected)! : Data(id.uuidString.utf8)
-                try (WebDropFixture.type != .png && held ? Data() : bytes).write(to: file)
+                let staged = held && WebDropFixture.type == .png && !CommandLine.arguments.contains("--edge-target")
+                    ? try PreparedDragFile(offer: FilePacket(kind: .offer, id: id, name: drop.name, size: Int64(bytes.count))) : nil
+                let file = try staged?.url ?? drop.stage()
+                if staged == nil { try (WebDropFixture.type != .png && held ? Data() : bytes).write(to: file) }
                 if refresh {
                     let fixture = AXUIElementCreateApplication(child.processIdentifier)
                     var before: AXUIElement?, after: AXUIElement?
@@ -342,13 +347,26 @@ final class AppDropSmoke: NSView {
                     }
                 }
                 var completed = false
+                let retryHover = CommandLine.arguments.contains("--retire-hover")
+                var retryTarget: AppFileDrop?
+                var retried = false
                 let icon = WebDropFixture.type == .png ? NSImage(data: bytes) : NSWorkspace.shared.icon(for: WebDropFixture.type)
-                drop.deliver(preview: held ? icon : nil, returningDrag: returning, authorized: { child.isRunning }) { [weak drop] accepted in
+                func finish(_ accepted: Bool, _ source: AppFileDrop, verified: Bool) {
                     completed = accepted == (!cancel && !decline)
-                    if let receiver, let drop {
-                        let result = drop.outcome(accepted: accepted, verifiedFile: !held || drop.releasedVerifiedFile)
+                    if let receiver {
+                        let result = source.outcome(accepted: accepted, verifiedFile: verified)
                         receiver.sendFeature(FeaturePacket(dropReceipt: DropReceipt(id: id, outcome: result)), to: senderID)
                     }
+                }
+                drop.deliver(file: file, preview: held ? icon : nil, returningDrag: returning, authorized: { child.isRunning }) { [weak drop] accepted in
+                    guard let drop else { return }
+                    if !decline, !cancel, !accepted, !retried, let target = retryTarget {
+                        guard !drop.isDragging, staged?.verified == true else { print("FAIL: retry raced the first drag"); exit(1) }
+                        retried = true
+                        DispatchQueue.main.async {
+                            target.deliver(file: file, authorized: { child.isRunning }) { finish($0, target, verified: true) }
+                        }
+                    } else { finish(accepted, drop, verified: !held || drop.releasedVerifiedFile) }
                 }
                 if held && !CommandLine.arguments.contains("--edge-target") {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
@@ -361,7 +379,21 @@ final class AppDropSmoke: NSView {
                             print("FAIL: target changed while hovering"); exit(1)
                         }
                         if cancel { drop.abort() }
-                        else if WebDropFixture.type != .png {
+                        else if let staged {
+                            guard drop.pinRelease(at: point) else { exit(1) }
+                            retryTarget = AppFileDrop(id: id, name: drop.name, point: point, expectedPID: child.processIdentifier)
+                            staged.released = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.55) {
+                                do {
+                                    let writer = try ReceivedFile(destination: staged.transferURL)
+                                    try writer.append(bytes, offset: 0, size: Int64(bytes.count))
+                                    try writer.finish(size: Int64(bytes.count), digest: Data(SHA256.hash(data: bytes)))
+                                    try staged.commitReceivedFile(writer.destination)
+                                    guard staged.take() == file else { exit(1) }
+                                } catch { print(error); exit(1) }
+                                if retryHover || !drop.releaseWhenVerified() { drop.abort() }
+                            }
+                        } else if WebDropFixture.type != .png {
                             guard drop.pinRelease(at: point) else { exit(1) }
                             do { try bytes.write(to: file, options: .atomic) } catch { exit(1) }
                             guard drop.releaseWhenVerified() else { exit(1) }
@@ -374,7 +406,12 @@ final class AppDropSmoke: NSView {
                     if verifyReceipt {
                         sender?.stop(); receiver?.stop()
                         let expected: DropReceipt.Outcome = cancel ? .unconfirmed : (decline ? .appDeclined : .appAccepted)
-                        guard peerOutcome == expected else { print("FAIL: missing or incorrect final drop receipt"); exit(1) }
+                        guard peerOutcome == expected else {
+                            print("FAIL: expected \(expected.rawValue), received \(peerOutcome?.rawValue ?? "no receipt")")
+                            drop.abort()
+                            if child.isRunning { child.terminate() }
+                            exit(1)
+                        }
                         print("PASS: sending peer received \(expected.rawValue) for the matching native drop")
                     }
                     if !received { drop.abort() }
