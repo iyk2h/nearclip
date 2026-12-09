@@ -288,8 +288,10 @@ final class AppFileDrop: NSObject, NSDraggingSource {
     private var session: NSDraggingSession?
     private var heldPoint: CGPoint?
     private var postedDown = false
+    private var aborting = false
     private var releaseElement: AXUIElement?
     private var releasePoint: CGPoint?
+    private(set) var pinnedTarget: AppFileDrop?
     private(set) var releasedVerifiedFile = false
     private var targetReturnedOperation = false
     func outcome(accepted: Bool, verifiedFile: Bool) -> DropReceipt.Outcome {
@@ -334,13 +336,29 @@ final class AppFileDrop: NSObject, NSDraggingSource {
         guard canReleaseHeld(at: location) else { return false }
         releaseElement = Self.hit(location)
         releasePoint = location
+        pinnedTarget = AppFileDrop(id: id, name: name, point: location)
         return true
     }
     func releaseWhenVerified() -> Bool {
-        guard let point = releasePoint, authorized?() == true, canReleaseHeld(at: point) else { return false }
+        guard let point = releasePoint, authorized?() == true else {
+            logger.notice("file_drop_release_expired id=\(self.id.uuidString, privacy: .public)"); return false
+        }
+        guard canReleaseHeld(at: point) else {
+            logger.notice("file_drop_release_target_unavailable id=\(self.id.uuidString, privacy: .public)"); return false
+        }
         if let releaseElement {
-            guard let current = Self.hit(point), CFEqual(current, releaseElement) else { return false }
-        } else if !originalWindow(at: point) { return false }
+            let current = Self.hit(point)
+            // Web views replace the hovered child when they display their attachment area.
+            // During a native drag, bind that replacement to the window and content
+            // process under the physical release, including out-of-process web views.
+            let sameElement = current.map { CFEqual($0, releaseElement) } == true
+            guard pinnedTarget?.originalWindow(at: point) != false,
+                  sameElement || pinnedTarget?.matchesRebuiltComposer(current, at: point) == true else {
+                logger.notice("file_drop_release_element_changed id=\(self.id.uuidString, privacy: .public)"); return false
+            }
+        } else if !originalWindow(at: point) {
+            logger.notice("file_drop_release_window_changed id=\(self.id.uuidString, privacy: .public)"); return false
+        }
         releasedVerifiedFile = true
         releaseHeld(at: point)
         return true
@@ -375,6 +393,13 @@ final class AppFileDrop: NSObject, NSDraggingSource {
         // Remove empty directories left by interrupted transfers. Retain completed files.
         if let destination { _ = rmdir(destination.deletingLastPathComponent().path) }
     }
+    private func matchesRebuiltComposer(_ element: AXUIElement?, at location: CGPoint) -> Bool {
+        guard ProcessInfo.processInfo.systemUptime - capturedAt <= 2.5,
+              let cursor = CGEvent(source: nil)?.location, hypot(cursor.x - point.x, cursor.y - point.y) < 4,
+              originalWindow(at: cursor), originalWindow(at: location),
+              let priorOwner = Self.owner(of: target), Self.owner(of: element) == priorOwner else { return false }
+        return true
+    }
     private func deliveryPoint() -> CGPoint? {
         guard let cursor = CGEvent(source: nil)?.location, originalWindow(at: point), originalWindow(at: cursor) else {
             logger.notice("file_drop_window_changed"); return nil
@@ -391,13 +416,33 @@ final class AppFileDrop: NSObject, NSDraggingSource {
         return nil
     }
     func deliver(file: URL? = nil, preview: NSImage? = nil, returningDrag: Bool = false, authorized: @escaping () -> Bool, completion: @escaping (Bool) -> Void) {
+        guard let destination = file ?? destination, destination.lastPathComponent == name else {
+            logger.notice("file_drop_file_unavailable"); completion(false); return
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.25
+        func start() {
+            guard !aborting, authorized() else { logger.notice("file_drop_authorization_ended"); completion(false); return }
+            guard CGPreflightPostEventAccess() else { logger.notice("file_drop_permission_missing"); completion(false); return }
+            // A synthetic button-up may still be queued after AppKit ends the hover.
+            // Never wait for a user's held button or start over a different target.
+            let buttons = NSEvent.pressedMouseButtons
+            if preview == nil, buttons == 1, !CGEventSource.buttonState(.hidSystemState, button: .left),
+               ProcessInfo.processInfo.systemUptime < deadline {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016, execute: start)
+                return
+            }
+            guard buttons == 0 || (returningDrag && preview != nil && buttons == 1) else {
+                logger.notice("file_drop_button_busy"); completion(false); return
+            }
+            beginDelivery(destination, preview: preview, returningDrag: returningDrag, authorized: authorized, completion: completion)
+        }
+        start()
+    }
+    private func beginDelivery(_ destination: URL, preview: NSImage?, returningDrag: Bool, authorized: @escaping () -> Bool, completion: @escaping (Bool) -> Void) {
         self.authorized = authorized
         func buttonsReady() -> Bool {
             let buttons = NSEvent.pressedMouseButtons
             return buttons == 0 || (returningDrag && preview != nil && buttons == 1)
-        }
-        guard let destination = file ?? destination, destination.lastPathComponent == name, authorized(), CGPreflightPostEventAccess(), buttonsReady() else {
-            logger.notice("file_drop_unavailable"); completion(false); return
         }
         guard let cursor = deliveryPoint() else {
             logger.notice("file_drop_target_changed"); completion(false); return
@@ -457,15 +502,27 @@ final class AppFileDrop: NSObject, NSDraggingSource {
         MouseSharing.makeEvent(MousePacket(kind: .input, token: id, action: .up, button: 0), at: location, pressed: [])?.post(tap: .cghidEventTap)
     }
     func abort() {
+        guard !aborting else { return }
+        aborting = true
         (panel?.contentView as? FileDragSourceView)?.begin = nil
+        authorized = nil
         if isDragging && postedDown {
-            authorized = nil
             for action in [KeyboardPacket.Action.down, .up] {
                 MouseSharing.makeKeyboardEvent(KeyboardPacket(token: id, action: action, keyCode: 53))?.post(tap: .cghidEventTap)
             }
         }
         postUp(at: CGEvent(source: nil)?.location ?? point)
         panel?.orderOut(nil)
+        if isDragging {
+            // endedAt owns the actual result. Starting a replacement drag before it
+            // arrives races the old mouse-up and can also attach the same file twice.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.75) { [self] in
+                guard isDragging, let finished = completion else { return }
+                logger.notice("file_drop_end_unconfirmed")
+                completion = nil; finished(false)
+            }
+            return
+        }
         let finished = completion; completion = nil
         finished?(false)
     }
@@ -519,8 +576,8 @@ final class AppFileDrop: NSObject, NSDraggingSource {
 
 // The private copy is disposable until the user releases the drag over an app.
 final class PreparedDragFile {
-    let transferURL: URL?
-    var usesFileTransfer: Bool { transferURL != nil }
+    let transferURL: URL
+    let usesFileTransfer: Bool
     private(set) var releasedAt: Date?
     let id: UUID
     let url: URL
@@ -529,12 +586,11 @@ final class PreparedDragFile {
     var released = false
     private var retained = false
 
-    init(offer: FilePacket) throws {
+    convenience init(offer: FilePacket) throws {
         guard offer.kind == .offer, let name = offer.name, FilePacket.canPrepareImage(name: name, size: offer.size) else {
             throw ClipError.invalid(ui("Invalid file message."))
         }
-        transferURL = nil
-        id = offer.id; url = try AppFileDrop.cacheURL(for: name)
+        try self.init(name: name, id: offer.id, usesFileTransfer: false)
     }
     static func stagedFileType(_ name: String) -> UTType? {
         guard FilePacket.safeName(name),
@@ -542,17 +598,20 @@ final class PreparedDragFile {
               type.conforms(to: .movie) || type == .zip else { return nil }
         return type
     }
-    init?(fileNamed name: String, id: UUID) {
-        guard Self.stagedFileType(name) != nil, let destination = try? AppFileDrop.cacheURL(for: name) else { return nil }
-        // WebKit checks that a file URL exists on drag-enter. Expose an empty file
-        // until the verified download can replace it atomically in the same directory.
+    convenience init?(fileNamed name: String, id: UUID) {
+        guard Self.stagedFileType(name) != nil else { return nil }
+        try? self.init(name: name, id: id, usesFileTransfer: true)
+    }
+    private init(name: String, id: UUID, usesFileTransfer: Bool) throws {
+        let destination = try AppFileDrop.cacheURL(for: name)
         let folder = destination.deletingLastPathComponent()
         let incoming = folder.appendingPathComponent(".incoming", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             try Data().write(to: destination, options: .withoutOverwriting)
-        } catch { try? FileManager.default.removeItem(at: folder); return nil }
+        } catch { try? FileManager.default.removeItem(at: folder); throw error }
         transferURL = incoming.appendingPathComponent(name)
+        self.usesFileTransfer = usesFileTransfer
         self.id = id; url = destination
     }
     func commitReceivedFile(_ received: URL) throws {

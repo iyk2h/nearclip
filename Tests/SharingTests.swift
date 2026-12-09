@@ -50,15 +50,16 @@ func sharingProtocolTests() throws {
     try Check.that(!movie.consumeTransferOffer(wrongFile) && !movie.consumeTransferOffer(offer, now: release.addingTimeInterval(6)), "movie handoff checks the released name and deadline")
     try Check.that(movie.consumeTransferOffer(offer) && !movie.consumeTransferOffer(offer), "movie over 20 MiB is accepted once through the regular file channel")
     let original = Data([1, 2, 3])
-    guard let incoming = movie.transferURL else { throw ClipError.invalid("Missing movie transfer URL") }
+    let incoming = movie.transferURL
     try original.write(to: incoming)
     try movie.commitReceivedFile(incoming)
     try Check.that((try Data(contentsOf: movie.url)) == original && movie.verified, "verified movie atomically replaces the empty hover file")
     let zipID = UUID()
-    guard let zip = PreparedDragFile(fileNamed: "sample.ZIP", id: zipID), let incomingZip = zip.transferURL else {
+    guard let zip = PreparedDragFile(fileNamed: "sample.ZIP", id: zipID) else {
         throw ClipError.invalid("ZIP hover staging failed")
     }
     let zipBytes = Data(repeating: 0xAB, count: 274_000)
+    let incomingZip = zip.transferURL
     let zipOffer = FilePacket(kind: .offer, id: zipID, name: "sample.ZIP", size: Int64(zipBytes.count))
     try Check.that(!zip.consumeTransferOffer(zipOffer) && (try Data(contentsOf: zip.url)).isEmpty, "ZIP hover advertises a local URL before release")
     zip.releaseForTransfer()
@@ -67,15 +68,20 @@ func sharingProtocolTests() throws {
     try zip.commitReceivedFile(incomingZip)
     try Check.that((try Data(contentsOf: zip.url)) == zipBytes, "ZIP drop publishes the received bytes at the hover URL")
     var staged: PreparedDragFile? = try PreparedDragFile(offer: imageOffer)
+    try Check.that(FileManager.default.fileExists(atPath: staged!.url.path), "image advertises an existing file URL on the first drag-enter")
     let discarded = staged!.url.deletingLastPathComponent()
     staged!.verified = true
     try Check.that(staged!.take() == nil, "finishing before release cannot deliver an image")
     staged = nil
     try Check.that(!FileManager.default.fileExists(atPath: discarded.path), "cancelling a prepared drag removes its private directory")
     let earlyRelease = try PreparedDragFile(offer: imageOffer)
+    try original.write(to: earlyRelease.transferURL)
+    try Check.rejects("image bytes cannot replace the hover file before release") { try earlyRelease.commitReceivedFile(earlyRelease.transferURL) }
+    try Check.that((try Data(contentsOf: earlyRelease.url)).isEmpty, "incoming image bytes remain private until committed")
     earlyRelease.released = true
     try Check.that(earlyRelease.take() == nil, "release waits for verified bytes")
-    earlyRelease.verified = true
+    try earlyRelease.commitReceivedFile(earlyRelease.transferURL)
+    try Check.that((try Data(contentsOf: earlyRelease.url)) == original, "verified PNG appears at the URL advertised on drag-enter")
     try Check.that(earlyRelease.take() == earlyRelease.url && earlyRelease.take() == nil, "verified release can deliver only once")
     try FileManager.default.removeItem(at: earlyRelease.url.deletingLastPathComponent())
     try Check.rejects("reject oversized file offers") { try FilePacket(kind: .offer, id: UUID(), name: "a", size: FilePacket.maxSize + 1).validate() }

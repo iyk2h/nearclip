@@ -1041,13 +1041,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let offer = FilePacket(kind: .offer, id: UUID(), name: "preview.png", size: 1)
         do {
             let image = try PreparedDragFile(offer: offer)
-            try Data([0]).write(to: image.url)
+            try Data([0]).write(to: image.transferURL)
             defer { try? FileManager.default.removeItem(at: image.url.deletingLastPathComponent()) }
             preparedDrop = image
             let outside = CGPoint(x: -100000, y: -100000)
             require(releaseFileDrop(id: offer.id, name: "preview.png", at: outside),
                     "an unresolved image drop keeps its pending transfer")
-            dragImages.onComplete?(image.url)
+            dragImages.onComplete?(image.transferURL)
             require(receivedFile == image.url && !retryFile.isHidden && receivePanel == nil && !files.busy,
                     "an unresolved image can be retried locally without opening a save sheet")
         } catch { require(false, "prepare synthetic drop") }
@@ -1524,9 +1524,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self.fileBadge.setThumbnail(nil)
         }
         dragImages.onComplete = { [weak self] url in
-            guard let self, let image = self.preparedDrop, image.url == url else { return }
-            image.verified = true
-            if image.released { self.deliverPreparedDrop() }
+            guard let self, let image = self.preparedDrop, !image.usesFileTransfer, let url, image.transferURL == url else { return }
+            self.completePreparedDrop(image, received: url)
         }
         files.send = { [weak self] peer, packet, reply in
             guard let transport = self?.transport else { reply(false); return }
@@ -1548,14 +1547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard let self else { return }
             let direct = self.directDrop; self.directDrop = false
             if let staged = self.preparedDrop, let url, staged.transferURL == url, staged.released {
-                do { try staged.commitReceivedFile(url) }
-                catch {
-                    self.reportDrop(staged.id, .transferFailed)
-                    self.discardPreparedDrop()
-                    self.fileLabel.stringValue = error.localizedDescription
-                    return
-                }
-                self.deliverPreparedDrop()
+                self.completePreparedDrop(staged, received: url)
                 return
             }
             if let drop = self.appDrop, let url, drop.destination == url {
@@ -1575,10 +1567,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let image = preparedDrop
         let matchesImage = image?.id == id && image?.url.lastPathComponent == name
         if matchesImage, let image, let held = heldDrop, held.id == id, held.pinRelease(at: point) {
-            appDrop = AppFileDrop(id: id, name: name, point: point)
+            appDrop = held.pinnedTarget
             if image.usesFileTransfer { awaitFileOffer(image); return false }
             image.released = true
-            dragImages.accept(id: id, destination: image.url)
+            dragImages.accept(id: id, destination: image.transferURL)
             return true
         }
         heldDrop?.abort()
@@ -1601,7 +1593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         // An unresolved app drop keeps the verified file available for a local retry.
         image.released = true
-        dragImages.accept(id: id, destination: image.url)
+        dragImages.accept(id: id, destination: image.transferURL)
         if mouse.returningFile {
             // AppKit can start the local drop once the physical mouse-up has cleared the event tap.
             DispatchQueue.main.async { [weak self] in
@@ -1648,7 +1640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self.heldDrop = nil
             if image.released && image.verified {
                 self.preparedDrop = nil
-                if !accepted, let target = self.appDrop, target.id == image.id {
+                if !accepted, !drop.isDragging, let target = self.appDrop, target.id == image.id {
                     // Recheck the pinned window and pointer before offering the verified URL once.
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.appDrop === target else { return }
@@ -1664,11 +1656,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     private func discardPreparedDrop() {
-        heldDrop?.abort(); heldDrop = nil
+        let oldHover = heldDrop
+        heldDrop = nil
+        oldHover?.abort()
         guard let image = preparedDrop else { return }
         preparedDrop = nil
         if !image.usesFileTransfer { dragImages.decline(id: image.id) }
         fileBadge.setThumbnail(nil)
+    }
+    private func completePreparedDrop(_ image: PreparedDragFile, received: URL) {
+        do { try image.commitReceivedFile(received) }
+        catch {
+            reportDrop(image.id, .transferFailed)
+            discardPreparedDrop()
+            if appDrop?.id == image.id { appDrop = nil }
+            fileLabel.stringValue = error.localizedDescription
+            return
+        }
+        deliverPreparedDrop()
     }
     private func deliverPreparedDrop() {
         guard let image = preparedDrop, let url = image.take() else { return }
@@ -2130,10 +2135,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func receiveFile(_ offer: FilePacket) {
         guard !preview, enabled, window.attachedSheet == nil else { files.decline(id: offer.id); return }
-        if let staged = preparedDrop, let destination = staged.transferURL, mouse.isReceivingDrop(offer.id),
+        if let staged = preparedDrop, staged.usesFileTransfer, mouse.isReceivingDrop(offer.id),
            staged.consumeTransferOffer(offer) {
             directDrop = true
-            files.accept(id: offer.id, destination: destination)
+            files.accept(id: offer.id, destination: staged.transferURL)
             return
         }
         let target = fileDestination
