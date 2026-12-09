@@ -25,6 +25,8 @@ Tests use temporary pasteboards and local TCP connections. They do not read or w
 
 The suite covers text and image round trips, concurrent copies, pause, reconnection, framing limits, authentication, replay, numeric pairing, direct pairing, address validation, shutdown, file consent/integrity/cleanup, screen layout convergence, mouse handoff, watchdog return, and legacy capability negotiation. Intel builds are compiled; runtime tests depend on the host architecture.
 
+On each push and pull request, the macOS tests hold back the final packet of a returning PNG until the pointer is home. They check that the original bytes appear once at the file URL advertised during the drag.
+
 ## Preview
 
 ```sh
@@ -109,6 +111,8 @@ Use the same signing certificate and stable Keychain helper. Increase `CFBundleV
 2. Copy the ZIP and DMG to filenames `NearClip-VERSION-buildBUILD-macOS.zip` and `.dmg` in the package directory. Recreate `SHA256SUMS.txt` for those two files.
 3. Commit the reviewed source and release notes.
 4. Run `bash scripts/release-update.sh PATH_TO_PACKAGE PATH_TO_RELEASE_NOTES`.
+
+Before publishing, the release script tests the packaged app against a local WebKit attachment field. Run it in an unlocked desktop session on the signing Mac with NearClip's usual input permissions. Leave the pointer still while it runs. The checks cover PNG drops in both directions, a retry after a drag ends, rejection, and cancellation. Each case checks the receiving field and the receipt on the sender. To repeat them independently, run `python3 scripts/check-file-drops.py PATH_TO_PACKAGE/NearClip.app`.
 
 The release script verifies the app signature and public update key, signs the archive and appcast, uploads a GitHub prerelease, then commits and pushes the signed feed. The feed is served from GitHub's raw HTTPS endpoint; no separate server or Pages configuration is required. A failure leaves the previous feed intact. Inspect any draft/release before retrying; the script does not overwrite existing assets.
 
