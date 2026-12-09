@@ -20,6 +20,7 @@ dmg="$package/NearClip-$version-build$build-macOS.dmg"
 (cd "$package" && shasum -a 256 -c SHA256SUMS.txt)
 lipo "$package/NearClip.app/Contents/MacOS/NearClip" -verify_arch arm64 x86_64
 bash scripts/verify-updater.sh "$package/NearClip.app"
+python3 scripts/check-file-drops.py "$package/NearClip.app"
 python3 scripts/prepare-update.py "$package/NearClip.app" "$zip" "$package/appcast.xml"
 git push origin HEAD:main
 gh release create "$tag" "$zip" "$dmg" "$package/SHA256SUMS.txt" --repo iyk2h/nearclip \

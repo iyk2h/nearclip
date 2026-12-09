@@ -989,6 +989,82 @@ func featureNetworkTests() throws {
     waitFor({ completed }, seconds: 12)
     try Check.that(completed && (try Data(contentsOf: preparedURL)) == pngBytes, "release delivers the verified original")
     try Check.that(skippedSecondOffer, "release acknowledges the staged image without sending the file again")
+    waitFor { !earlySender.busy && !earlyReceiver.busy }
+    try returnedPNGWithDelayedFinish(photo, original: pngBytes, controller: sourceMouse, controlled: receiverMouse,
+                                    local: a, remote: b, release: release)
+}
+
+// Start with the local pointer controlling the other Mac. Hold the real finish
+// packet so the receiver cannot verify the PNG until after the pointer returns.
+private func returnedPNGWithDelayedFinish(_ photo: URL, original: Data, controller: MouseSharing, controlled: MouseSharing,
+                                         local: LocalTransport, remote: LocalTransport, release: CGEvent) throws {
+    let sender = FileTransfer(), recipient = FileTransfer()
+    var staged: PreparedDragFile?
+    var heldFinish: FilePacket?
+    var receivedURL: URL?
+    var transferError: Error?
+    defer {
+        local.onFeature = nil; remote.onFeature = nil
+        controller.onFileDropPosition = nil
+        controlled.onFileDragAccepted = nil; controlled.onFileDropReady = nil
+        sender.stop(); recipient.stop()
+        if let staged { try? FileManager.default.removeItem(at: staged.url.deletingLastPathComponent()) }
+    }
+    sender.send = { peer, file, reply in remote.sendFeature(FeaturePacket(dragImage: file), to: peer, completion: reply) }
+    recipient.send = { peer, file, reply in local.sendFeature(FeaturePacket(dragImage: file), to: peer, completion: reply) }
+    local.onFeature = { peer, packet in
+        if let mouse = packet.mouse { controller.receive(mouse, from: peer) }
+        if let file = packet.dragImage {
+            if file.kind == .finish { heldFinish = file }
+            else { recipient.receive(file, from: peer) }
+        }
+    }
+    remote.onFeature = { peer, packet in
+        if let mouse = packet.mouse { controlled.receive(mouse, from: peer) }
+        if let file = packet.dragImage { sender.receive(file, from: peer) }
+    }
+    controlled.onFileDragAccepted = { id in
+        do { try sender.offer(url: photo, to: local.device, id: id, preparePreview: true) }
+        catch { transferError = error }
+    }
+    recipient.onOffer = { _, offer in
+        guard controller.isReceivingDrop(offer.id), offer.name == controller.draggedFileName else { return }
+        do { staged = try PreparedDragFile(offer: offer) }
+        catch { transferError = error }
+    }
+    controller.onFileDropPosition = { id, _ in
+        guard let image = staged, image.id == id else { return false }
+        image.released = true
+        recipient.accept(id: id, destination: image.transferURL)
+        return true
+    }
+    controlled.onFileDropReady = { id, prepared in if prepared { sender.releaseImage(id: id) } }
+    recipient.onComplete = { url in
+        guard let image = staged, let url else { return }
+        do { try image.commitReceivedFile(url); receivedURL = image.take() }
+        catch { transferError = error }
+    }
+    _ = controller.localButton(action: .down, button: 0)
+    waitFor { controlled.canPickUpRemoteDrag }
+    try Check.that(controlled.startFileDrag(named: photo.lastPathComponent, at: CGPoint(x: 13, y: 320)),
+                   "pick up the returning PNG on its first crossing into the Finder drop strip")
+    waitFor { staged != nil || transferError != nil }
+    if let transferError { throw transferError }
+    guard let image = staged else { throw ClipError.invalid("Returning PNG did not receive a preview offer") }
+    let hoverURL = image.url
+    try Check.that((try Data(contentsOf: hoverURL)).isEmpty && !image.released, "return hover advertises a real, empty PNG before release")
+    try Check.that(controller.handle(.leftMouseUp, event: release) == nil, "one hardware release commits the return drag")
+    waitFor({ heldFinish != nil }, seconds: 12)
+    guard let finish = heldFinish else { throw ClipError.invalid("Returning PNG never reached verification") }
+    try Check.that(controller.mode == .local && controller.isReceivingDrop(finish.id) && finish.id == image.id,
+                   "the released PNG stays authorized after the pointer returns home")
+    try Check.that(image.released && image.take() == nil && (try Data(contentsOf: hoverURL)).isEmpty,
+                   "delayed verification cannot expose partial bytes at the chat attachment URL")
+    recipient.receive(finish, from: remote.device)
+    waitFor { receivedURL != nil || transferError != nil }
+    if let transferError { throw transferError }
+    try Check.that(receivedURL == hoverURL && (try Data(contentsOf: hoverURL)) == original && image.take() == nil,
+                   "the original PNG becomes available exactly once at the same URL after verification")
 }
 
 func legacyCapabilityTests() throws {
