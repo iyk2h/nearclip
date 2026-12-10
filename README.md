@@ -6,9 +6,9 @@ NearClip is free and ad-free. It encrypts transfers and keeps no clipboard histo
 
 [**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build79/NearClip-0.4.4-build79-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
-[![NearClip on two Macs. Copy a line of text, switch to the right Mac, then drag a Finder image back into the draft on the left.](docs/media/nearclip-connected.gif?v=77)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
+[![Pair two Macs, find the connected Mac in the menu bar, and drag a Finder image into a draft on the other screen.](docs/media/nearclip-connected.gif?v=79)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
-*40 seconds · Build 77. Select the preview to download the 1080p video with sound.*
+*40 seconds · Build 79. Select the preview to download the 1080p video with sound.*
 
 ## Install and pair
 
@@ -16,7 +16,7 @@ NearClip is free and ad-free. It encrypts transfers and keeps no clipboard histo
 2. Connect both Macs to the same Wi-Fi or Ethernet network. Allow local network access when prompted. Click **Connect** next to the other Mac. If the six digits match, confirm on both screens.
 3. Copy text or an image with **⌘C** and paste it on the other Mac with **⌘V**. To share something you copied before connecting, click **Send Now**.
 
-Starting with build 79, the pairing window closes after the Macs connect. Open the NearClip menu bar icon to see which Mac is connected. **Pair Another Mac…** replaces your saved Mac after you confirm on both Macs. **Forget Paired Mac…** stops sharing until you pair again. Choose **Open NearClip…** to see the sharing controls.
+Starting with build 79, the pairing window closes after the Macs connect. Open the NearClip menu bar icon to see which Mac is connected. If it shows **Offline**, choose **Find Mac Again**. **Pair Another Mac…** replaces your saved Mac after you confirm on both Macs. **Forget Paired Mac…** stops sharing until you pair again. Choose **Open NearClip…** to see the sharing controls.
 
 To share a screenshot, press **⌃⇧⌘4**, select an area, and paste on the other Mac.
 
