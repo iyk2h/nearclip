@@ -421,3 +421,37 @@
 "NearClip waits for five idle minutes on each Mac and for file transfers to finish." = "파일 전송을 마치고 5분 동안 Mac을 사용하지 않으면 설치해요. 연결 중에는 두 Mac 모두 사용하지 않아야 해요.";
 "Stops Apple’s Universal Clipboard from sharing new items you receive through NearClip." = "NearClip으로 새로 받은 내용은 Apple 공통 클립보드로 다시 공유하지 않아요.";
 "Couldn’t hold the pointer on the controlling Mac" = "조작 중인 Mac에서 포인터를 고정할 수 없어요.";
+
+"NearClip Preferences" = "NearClip 환경설정";
+"Preferences" = "환경설정";
+"Preferences…" = "환경설정…";
+"Shortcuts" = "단축키";
+"Privacy" = "개인정보 보호";
+"Connection" = "연결";
+"Crash reports" = "충돌 보고서";
+"Show new crash reports in the menu bar" = "메뉴 막대에 새 충돌 보고서 표시";
+"Review the summary on this Mac before sharing it on GitHub." = "GitHub에 공유하기 전에 이 Mac에서 요약을 확인하세요.";
+"Review Crash Report…" = "충돌 보고서 확인…";
+"Input permissions" = "입력 권한";
+"Couldn’t read crash reports on this Mac." = "이 Mac의 충돌 보고서를 읽을 수 없어요.";
+"No readable NearClip crash report found on this Mac." = "이 Mac에서 읽을 수 있는 NearClip 충돌 보고서를 찾지 못했어요.";
+"Crash report preview" = "충돌 보고서 미리보기";
+"Opening a draft sends the summary below to GitHub. You choose whether to publish the issue." = "초안을 열면 아래 요약이 GitHub로 전송돼요. 이슈를 공개할지는 GitHub에서 선택하세요.";
+"Open GitHub Draft…" = "GitHub에서 초안 열기…";
+"Couldn’t open GitHub in your browser." = "브라우저에서 GitHub를 열 수 없어요.";
+"When the sharing window closes" = "공유 창을 닫을 때";
+"Privacy Details…" = "개인정보 처리 안내…";
+"Crash report privacy" = "충돌 보고서와 개인정보";
+"The summary includes app and macOS versions, the crash type, and locations in the NearClip executable. Clipboard contents, keystrokes, file paths, and device identifiers are excluded. Only opening a GitHub draft sends the summary. Posting the issue makes it public." = "요약에는 앱과 macOS 버전, 충돌 유형, NearClip 실행 파일에서 충돌이 발생한 위치가 담겨요. 클립보드 내용, 키 입력, 파일 경로, 기기 식별자는 제외해요. GitHub 초안을 열면 요약이 GitHub로 전송되고, 이슈를 게시하면 공개돼요.";
+
+"Pair a Mac…" = "Mac 페어링…";
+"Pair Another Mac…" = "다른 Mac 페어링…";
+"Forget Paired Mac…" = "페어링 해제…";
+"Forget %1$@?" = "%1$@와의 페어링을 해제할까요?";
+"Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar." = "연결을 누르고 두 Mac의 숫자를 비교하세요. 페어링 후에는 메뉴 막대에서 NearClip을 열 수 있어요.";
+"Connected · %1$@" = "연결됨 · %1$@";
+"Paused · %1$@" = "공유 일시정지 · %1$@";
+"Offline · %1$@" = "오프라인 · %1$@";
+"No paired Mac" = "페어링된 Mac 없음";
+"Pairing removed." = "페어링을 해제했어요.";
+"Screen Layout…" = "화면 배치…";

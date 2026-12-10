@@ -16,7 +16,7 @@ These steps follow [Apple's app-opening instructions](https://support.apple.com/
 
 1. Run NearClip 0.3 or later on both Macs.
 2. Allow NearClip under **System Settings → Privacy & Security → Local Network**, if that setting is available on your macOS version.
-3. If a Mac has a saved pairing, click **Change Mac** to make it available for a new pairing.
+3. If a Mac has a saved pairing, choose **Pair Another Mac…** in the menu bar (or **Change Mac…** in the sharing window) to make it available for a new pairing.
 4. Click **Search Again**.
 5. If discovery still fails, open **Can’t see your Mac?** on both Macs. Enter one Mac's displayed address through **Connect by Address** on the other.
 
@@ -53,7 +53,7 @@ On the controlling Mac, press `⌥Esc` to bring the pointer back. Builds 59–67
 
 ## Mouse control returns immediately
 
-NearClip ignores receiver mouse events with zero movement. Settings → Connection diagnostics shows the last return reason after control ends. Install the current build on both Macs to see the reason from either side.
+NearClip ignores receiver mouse events with zero movement. Preferences → Connection shows the last return reason after control ends. Install the current build on both Macs to see the reason from either side.
 
 Leave the receiving Mac's mouse, trackpad, and keyboard untouched. Push the controlling Mac's pointer across the configured edge. If it returns, note which Mac ended control and the reason shown. The reason distinguishes local input, the return edge, a rejected handoff, a timeout, and a send failure. It stays in memory and clears on the next handoff. This diagnostic does not record clipboard contents or input history.
 
@@ -96,7 +96,7 @@ The existing pairing secret is preserved. For a new pairing, use 0.3 or later on
 
 ## Remove NearClip
 
-Quit the app, then move it from Applications to the Trash. To revoke the old pairing first, select **Settings → Forget Mac**. This replaces the old secret with a new random secret and removes the saved peer address.
+Quit the app, then move it from Applications to the Trash. To revoke the old pairing first, choose **Forget Paired Mac…** in the NearClip menu. This replaces the old secret with a new random secret and removes the saved peer address.
 
 To remove the remaining Keychain item, use Keychain Access to delete the item with service name `local.nearclip.pairing.v1`.
 

@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var directDrop = false
     private let fileProgress = NSProgressIndicator()
     private var receivePanel: NSSavePanel?
+    private var sendPanel: NSOpenPanel?
     private var receivedFile: URL?
     private var menuMouseStop: NSMenuItem!
     private var menuMouseToggle: NSMenuItem!
@@ -99,10 +100,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var bodyHeight: NSLayoutConstraint!
     private var bodyScroll: NSScrollView!
     private var bodyContent: NSStackView!
-    private var settingsContent: NSView!
-    private var settingsButton: NSButton!
+    private var preferencesWindow: PreferencesWindow!
+    private let preferencesPermissions = NSTextField(wrappingLabelWithString: "")
+    private var crashReminder: NSButton!
+    private var crashReview: NSButton!
+    private var crashMenu: NSMenuItem!
+    private let crashStatus = NSTextField(wrappingLabelWithString: "")
+    private static let crashCutoffKey = "checkCrashReportsSince"
     private var statusSummary: NSView!
-    private var settingsExpanded = false
     private var mouseDetails: NSView!
     private var mouseDetailsExpanded = false
     private var mouseDisclosure: NSButton!
@@ -113,7 +118,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var peerLabel = NSTextField(labelWithString: "")
     private var peerDetail = NSTextField(wrappingLabelWithString: "")
     private let pairingHint = NSTextField(wrappingLabelWithString: "")
-    private var settingsHeading: NSTextField!
     private var inputShortcuts: NSTextField!
     private var bindingButtons: [ShortcutAction: NSButton] = [:]
     private var restoreShortcutsButton: NSButton!
@@ -128,6 +132,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var toggle: NSButton!
     private var menuStatus: NSMenuItem!
     private var menuToggle: NSMenuItem!
+    private var menuPair: NSMenuItem!
+    private var menuForget: NSMenuItem!
+    private var menuSendFile: NSMenuItem!
+    private var preferencesForget: NSButton!
+    private var unpairedView: NSView!
+    private var hideSetupAfterAuthentication = false
+    private var confirmingForget = false
     private var sendButton: NSButton!
     private var menuSend: NSMenuItem!
     private var pauseButton: NSButton!
@@ -135,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var addressButton: NSButton!
     private var copyAddressButton: NSButton!
     private var hasLocalAddress = false
-    private var previewCloseBehavior: CloseBehavior = .ask
+    private var previewCloseBehavior: CloseBehavior = .keepRunning
     private var localAddress = NSTextField(wrappingLabelWithString: ui("Getting address…"))
     private var closePicker = NSPopUpButton(frame: .zero, pullsDown: false)
     private var loginToggle: NSButton!
@@ -148,12 +159,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var pendingRoute: DirectPeer?
     private var deviceName: String { Host.current().localizedName ?? "Mac" }
     private var closeBehavior: CloseBehavior {
-        get { preview ? previewCloseBehavior : (CloseBehavior(rawValue: UserDefaults.standard.integer(forKey: "closeBehavior")) ?? .ask) }
+        get {
+            if preview { return previewCloseBehavior }
+            return (UserDefaults.standard.object(forKey: "closeBehavior") as? Int).flatMap(CloseBehavior.init(rawValue:)) ?? .keepRunning
+        }
         set { if preview { previewCloseBehavior = newValue } else { UserDefaults.standard.set(newValue.rawValue, forKey: "closeBehavior") } }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(headlessDiagnostics ? .accessory : .regular)
+        NSApp.setActivationPolicy(.accessory)
         if CommandLine.arguments.contains("--app-drop-smoke") || CommandLine.arguments.contains("--web-drop-smoke") || CommandLine.arguments.contains("--held-drop-smoke") { AppDropSmoke.start(); return }
         if let i = CommandLine.arguments.firstIndex(of: "--app-drop-test-window"),
            i + 1 < CommandLine.arguments.count, let id = UUID(uuidString: CommandLine.arguments[i + 1]) {
@@ -201,7 +215,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true
                 preventAppleRelay = UserDefaults.standard.object(forKey: "preventAppleRelay") as? Bool ?? true
                 pairedName = UserDefaults.standard.string(forKey: "pairedMacName")
-                access = PairingAccess(hasTrustedPeer: pairedName != nil || UserDefaults.standard.data(forKey: "directPeer") != nil)
+                let hasSavedPeer = pairedName != nil || UserDefaults.standard.data(forKey: "directPeer") != nil
+                access = PairingAccess(hasTrustedPeer: saved != nil && hasSavedPeer,
+                                       previouslyPaired: UserDefaults.standard.bool(forKey: "previouslyPaired"))
+                if saved == nil && hasSavedPeer {
+                    pairedName = nil
+                    UserDefaults.standard.removeObject(forKey: "pairedMacName")
+                    UserDefaults.standard.removeObject(forKey: "directPeer")
+                }
                 let clock = UInt64(UserDefaults.standard.string(forKey: "logicalClock") ?? "0") ?? 0
                 sync = ClipboardSync(device: device, clock: min(clock, UInt64.max - 100_000), backgroundIO: true, persist: {
                     UserDefaults.standard.set(String($0), forKey: "logicalClock")
@@ -215,9 +236,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let lastIdleRestart = UserDefaults.standard.double(forKey: "idleUpdateRelaunchTime")
             let sinceRestart = Date().timeIntervalSince1970 - lastIdleRestart
             if !preview { UserDefaults.standard.removeObject(forKey: "idleUpdateRelaunchTime") }
-            if !preview && (0...120).contains(sinceRestart) {
-                NSApp.setActivationPolicy(.accessory)
-            } else { showWindow() }
+            if preview && CommandLine.arguments.contains("--settings") {
+                showSettings()
+                if CommandLine.arguments.contains("--privacy") { preferencesWindow.select(.privacy) }
+            } else if preview && !CommandLine.arguments.contains("--lifecycle-smoke") {
+                showWindow()
+            } else {
+                presentAtLaunch(afterIdleUpdate: (0...120).contains(sinceRestart))
+            }
             if preview {
                 if CommandLine.arguments.contains("--lifecycle-smoke") {
                     DispatchQueue.main.async { self.lifecycleSmoke() }
@@ -252,6 +278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenLocked), name: NSNotification.Name("com.apple.screenIsLocked"), object: nil)
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenUnlocked), name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil)
             configureUpdates()
+            if let since = UserDefaults.standard.object(forKey: Self.crashCutoffKey) as? Date {
+                findCrash(after: since, manual: false)
+            }
         } catch {
             alert(error.localizedDescription)
             NSApp.terminate(nil)
@@ -287,19 +316,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         statusItem.button?.imagePosition = .imageOnly
         let menu = NSMenu()
         menuStatus = NSMenuItem(title: ui("Waiting for a connection"), action: nil, keyEquivalent: ""); menu.addItem(menuStatus)
+        menuStatus.isEnabled = false
+        menu.addItem(.separator())
+        menuPair = item(ui("Pair a Mac…"), #selector(pairMac), menu: menu)
+        menuForget = item(ui("Forget Paired Mac…"), #selector(forgetPairing), menu: menu)
+        menu.addItem(.separator())
+        menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
+        menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
+        menuSend = item(ui("Send Current Clipboard"), #selector(sendNow), menu: menu)
+        let input = NSMenu(title: ui("Mouse & Keyboard"))
+        input.autoenablesItems = false
+        let inputItem = NSMenuItem(title: input.title, action: nil, keyEquivalent: "")
+        inputItem.submenu = input
+        menu.addItem(inputItem)
+        menuMouseToggle = item(ui("Share Mouse & Keyboard"), #selector(toggleMouseFromMenu), menu: input)
+        menuScreenOrder = NSMenuItem(title: ui("Screen Layout · Waiting for a Mac"), action: nil, keyEquivalent: "")
+        input.addItem(menuScreenOrder)
+        menuSwapScreens = item(ui("Swap Left and Right Screens"), #selector(swapScreenOrder), menu: input)
+        item(ui("Screen Layout…"), #selector(showSharing), menu: input)
+        menuMouseStop = item(ui("Stop Input Sharing  %1$@", mouse.bindings.stop.label), #selector(stopInput), menu: input)
         menu.addItem(.separator())
         item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
-        menuSend = item(ui("Send Current Clipboard"), #selector(sendNow), menu: menu)
-        menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
-        menuMouseToggle = item(ui("Share Mouse & Keyboard"), #selector(toggleMouseFromMenu), menu: menu)
-        menuScreenOrder = NSMenuItem(title: ui("Screen Layout · Waiting for a Mac"), action: nil, keyEquivalent: "")
-        menu.addItem(menuScreenOrder)
-        menuSwapScreens = item(ui("Swap Left and Right Screens"), #selector(swapScreenOrder), menu: menu)
-        item(ui("Files and Screen Layout…"), #selector(showSharing), menu: menu)
-        menuMouseStop = item(ui("Stop Input Sharing  %1$@", mouse.bindings.stop.label), #selector(stopInput), menu: menu)
         item(ui("Find Mac Again"), #selector(retry), menu: menu)
-        menu.addItem(.separator())
-        item(ui("Settings…"), #selector(showSettings), menu: menu, key: ",")
+        item(ui("Preferences…"), #selector(showSettings), menu: menu, key: ",")
+        crashMenu = item(ui("Review Crash Report…"), #selector(reviewCrash), menu: menu)
+        crashMenu.isHidden = true
         updateMenus = [item(ui("Check for Updates…"), #selector(checkUpdates), menu: menu)]
         item(ui("Help"), #selector(help), menu: menu)
         item(ui("Quit NearClip"), #selector(quit), menu: menu, key: "q")
@@ -310,7 +351,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         item(ui("About NearClip"), #selector(about), menu: appMenu)
         appMenu.autoenablesItems = false
         updateMenus.append(item(ui("Check for Updates…"), #selector(checkUpdates), menu: appMenu))
-        item(ui("Settings…"), #selector(showSettings), menu: appMenu, key: ",")
+        item(ui("Preferences…"), #selector(showSettings), menu: appMenu, key: ",")
         appMenu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: appMenu, key: "q")
         let edit = NSMenu(title: ui("Edit")); let editItem = NSMenuItem(title: ui("Edit"), action: nil, keyEquivalent: ""); editItem.submenu = edit; main.addItem(editItem)
@@ -376,11 +417,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func makeWindow() {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 540),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "NearClip"; window.isReleasedWhenClosed = false
+        window.title = "NearClip"; window.isReleasedWhenClosed = false; window.isRestorable = false
         window.delegate = self; window.center()
         let root = WindowBackground(); window.contentView = root
-        settingsHeading = label(ui("Settings"), size: 16, weight: .semibold)
-        settingsButton = button(ui("Settings"), action: #selector(toggleSettings))
+        let settingsButton = button(ui("Preferences"), action: #selector(showSettings))
         settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settingsButton.imagePosition = .imageLeading
         statusLabel.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -394,7 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         connectionHint.font = .systemFont(ofSize: 11); connectionHint.textColor = .secondaryLabelColor
         connectionHint.maximumNumberOfLines = 3
         statusSummary = row([statusIcon, flexible(statusLabel), pauseButton])
-        let heading = row([flexible(statusSummary), flexible(settingsHeading), settingsButton])
+        let heading = row([flexible(statusSummary), settingsButton])
 
         cancelButton = button(ui("Stop Searching"), action: #selector(cancelDiscovery))
         cancelButton.controlSize = .regular
@@ -435,6 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             symbol("laptopcomputer", size: 26), flexible(column([peerLabel, peerDetail], spacing: 4)),
             button(ui("Change Mac…"), action: #selector(openDiscovery))
         ]))
+        unpairedView = row([button(ui("Pair a Mac…"), action: #selector(pairMac)), flexible(NSView())])
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
         arrangement.onCommit = { [weak self] side in
             guard let self, self.featurePeer?.features.contains(SharingFeature.mouse) == true, !self.mouse.active else { return }
@@ -499,7 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         sharingContent = sharing
         closePicker.addItems(withTitles: [ui("Ask each time"), ui("Keep running in the menu bar"), ui("Quit NearClip on close")])
         closePicker.selectItem(at: closeBehavior.rawValue); closePicker.target = self; closePicker.action = #selector(changeCloseBehavior)
-        closePicker.setAccessibilityLabel(ui("When the window closes"))
+        closePicker.setAccessibilityLabel(ui("When the sharing window closes"))
         loginToggle = NSButton(checkboxWithTitle: ui("Start NearClip at login"), target: self, action: #selector(toggleLogin))
         loginToggle.state = !preview && SMAppService.mainApp.status == .enabled ? .on : .off
         relayToggle = NSButton(checkboxWithTitle: ui("Keep received clipboard items on this Mac"), target: self, action: #selector(toggleAppleRelay))
@@ -525,7 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let general = column([
             label(ui("General"), size: 14, weight: .semibold),
             row([flexible(label(ui("Language"))), language]), languageHint,
-            row([flexible(label(ui("When the window closes"))), closePicker]),
+            row([flexible(label(ui("When the sharing window closes"))), closePicker]),
             loginToggle
         ], spacing: 8)
         let updates = column([
@@ -538,17 +579,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             label(ui("Stops Apple’s Universal Clipboard from sharing new items you receive through NearClip."), size: 11, color: .secondaryLabelColor),
             row([button(ui("Apple Clipboard Settings"), action: #selector(appleClipboardHelp)), flexible(NSView())])
         ], spacing: 8)
+        preferencesForget = button(ui("Forget Paired Mac…"), action: #selector(forgetPairing))
         let diagnostics = column([
             label(ui("Connection Diagnostics"), size: 14, weight: .semibold), peerVersionLabel, healthLabel,
             row([button(ui("Reconnect"), action: #selector(retry)), button(ui("Universal Control Guide"), action: #selector(universalControlHelp)), flexible(NSView())]),
             row([button(ui("Network Settings"), action: #selector(networkSettings)), button(ui("Keychain Help"), action: #selector(keychainHelp)), flexible(NSView())]),
-            separator(), row([flexible(label(ui("Paired Mac"))), button(ui("Forget Mac…"), action: #selector(forgetPairing))])
+            separator(), row([flexible(label(ui("Paired Mac"))), preferencesForget])
         ], spacing: 8)
         healthLabel.toolTip = ui("Round-trip time measures the input connection. NearClip keeps the last 60 samples in memory.")
         healthLabel.setAccessibilityHelp(healthLabel.toolTip)
-        settingsContent = column([shortcutSettings(), general, separator(), updates, separator(), clipboard, separator(), diagnostics], spacing: 14)
-        settingsContent.isHidden = true
-        bodyContent = column([column([discoveryView, trustedView], spacing: 0), sharing, settingsContent], spacing: 12, flipped: true)
+        crashReminder = NSButton(checkboxWithTitle: ui("Show new crash reports in the menu bar"), target: self, action: #selector(toggleCrashReminder))
+        crashReminder.state = !preview && UserDefaults.standard.object(forKey: Self.crashCutoffKey) is Date ? .on : .off
+        crashReview = button(ui("Review Crash Report…"), action: #selector(reviewCrash))
+        crashStatus.font = .systemFont(ofSize: 11)
+        crashStatus.textColor = .secondaryLabelColor
+        crashStatus.isHidden = true
+        let reports = column([
+            label(ui("Crash reports"), size: 14, weight: .semibold), crashReminder,
+            label(ui("Review the summary on this Mac before sharing it on GitHub."), size: 11, color: .secondaryLabelColor),
+            row([crashReview, button(ui("Privacy Details…"), action: #selector(crashPrivacyDetails)), flexible(NSView())]), crashStatus
+        ], spacing: 8)
+        let permissionsPane = column([
+            label(ui("Input permissions"), size: 14, weight: .semibold), preferencesPermissions,
+            row([button(ui("Accessibility"), action: #selector(accessibilitySettings)), button(ui("Input Monitoring"), action: #selector(inputSettings)), flexible(NSView())])
+        ], spacing: 8)
+        preferencesWindow = PreferencesWindow(pages: [
+            (ui("General"), column([general, separator(), updates])),
+            (ui("Shortcuts"), shortcutSettings()),
+            (ui("Privacy"), column([clipboard, separator(), reports])),
+            (ui("Connection"), column([diagnostics, separator(), permissionsPane]))
+        ])
+        preferencesWindow.delegate = self
+        bodyContent = column([column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
         bodyScroll = NSScrollView(); bodyScroll.drawsBackground = false
         bodyScroll.hasVerticalScroller = true; bodyScroll.autohidesScrollers = true
         bodyScroll.documentView = bodyContent
@@ -690,7 +752,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if CommandLine.arguments.contains("--invite") { access.open() }
         hasLocalAddress = true
         if CommandLine.arguments.contains("--paused") { enabled = false }
-        if CommandLine.arguments.contains("--settings") { settingsExpanded = true }
         if CommandLine.arguments.contains("--sharing") { mouseDetailsExpanded = true }
         if !peers.isEmpty {
             featurePeer = ConnectedPeer(device: "B0000000-0000-0000-0000-000000000001", name: peers[0], connection: UUID(), features: Set(SharingFeature.supported), appVersion: AppVersion.current)
@@ -729,7 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 UserDefaults.standard.set(try self.pendingRoute.map { try JSONEncoder().encode($0) }, forKey: "directPeer")
                 self.pendingRoute = nil
                 self.pairedName = name; UserDefaults.standard.set(name, forKey: "pairedMacName")
-                self.access.didPair(); self.discoveryDeadline?.invalidate()
+                self.completedPairing()
                 // Stop accepting new requests without interrupting delivery of our confirmation.
                 self.pairing?.endDiscovery()
                 self.lastActivity = ui("Connected to %1$@.", "\(name)"); self.restartTransport()
@@ -766,6 +827,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func restartTransport() {
         guard !preview else { return }
+        transport?.onPeers = nil
         transport?.stop(); transport = nil; peers = []; networkNote = nil; sync.connected = false
         do {
             let transport = try LocalTransport(code: code, device: device, name: deviceName, port: transferPort)
@@ -774,20 +836,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 self?.transferPort = port.rawValue; self?.pairing?.syncPort = port.rawValue
                 UserDefaults.standard.set(Int(port.rawValue), forKey: "transferPort")
             }
-            if let data = UserDefaults.standard.data(forKey: "directPeer"), let peer = try? JSONDecoder().decode(DirectPeer.self, from: data) {
+            if access.hasTrustedPeer, let data = UserDefaults.standard.data(forKey: "directPeer"), let peer = try? JSONDecoder().decode(DirectPeer.self, from: data) {
                 transport.setDirectPeer(peer)
             }
             transport.clockProvider = { [weak self] in self?.sync.clock ?? 0 }
             transport.onClock = { [weak self] clock in self?.sync.observe(clock: clock) }
-            transport.onPeers = { [weak self] peers in
-                guard let self else { return }; self.peers = peers; self.sync.connected = !peers.isEmpty
-                if let name = peers.first {
-                    self.networkNote = nil; self.pairedName = name
-                    UserDefaults.standard.set(name, forKey: "pairedMacName")
-                    self.access.didAuthenticate()
-                    if !self.access.isOpen { self.pairing?.endDiscovery() }
-                }
-                self.refresh()
+            transport.onPeers = { [weak self, weak transport] names in
+                guard let self, let transport, self.transport === transport else { return }
+                self.updateConnectedMacs(names)
             }
             transport.onPeerDetails = { [weak self] peers in self?.updateFeaturePeer(peers) }
             transport.onMetrics = { [weak self] peer, health in
@@ -824,6 +880,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             transport.start(); refresh()
         } catch { alert(error.localizedDescription) }
     }
+    private func presentAtLaunch(afterIdleUpdate: Bool) {
+        if access.needsInitialSetup && !afterIdleUpdate {
+            showWindow()
+            hideSetupAfterAuthentication = true
+        }
+    }
+
+    private func completedPairing() {
+        access.didPair()
+        discoveryDeadline?.invalidate()
+        hideSetupAfterAuthentication = true
+    }
+
+    private func updateConnectedMacs(_ names: [String]) {
+        peers = names
+        sync?.connected = !names.isEmpty
+        if let name = names.first {
+            networkNote = nil
+            pairedName = name
+            if !preview { UserDefaults.standard.set(name, forKey: "pairedMacName") }
+            access.didAuthenticate()
+            if !access.isOpen { pairing?.endDiscovery() }
+            if hideSetupAfterAuthentication {
+                hideSetupAfterAuthentication = false
+                if window.attachedSheet == nil {
+                    window.orderOut(nil)
+                    if !preferencesWindow.isVisible { NSApp.setActivationPolicy(.accessory) }
+                }
+            }
+        }
+        refresh()
+    }
+
     private func refresh() {
         guard !terminating else { return }
         let busy = pairing?.busy ?? false
@@ -836,7 +925,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else if !enabled { text = ui("Sharing paused") }
         else if !peers.isEmpty { text = ui("Connected") }
         else if access.hasTrustedPeer { text = ui("Waiting for your Mac") }
-        else { text = ui("Connect a nearby Mac") }
+        else { text = access.isOpen ? ui("Connect a nearby Mac") : ui("No paired Mac") }
         statusLabel.stringValue = text
         statusLabel.textColor = .labelColor
         statusIcon?.image = NSImage(systemSymbolName: busy ? "number.circle" : (!enabled ? "pause.circle" : (peers.isEmpty ? "circle.dotted" : "checkmark.circle.fill")), accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
@@ -845,20 +934,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else if busy { activityLabel.stringValue = ui("Confirm the connection to start sharing.") }
         else if !peers.isEmpty { activityLabel.stringValue = lastActivity }
         else { activityLabel.stringValue = ui("Text and images sync after you connect.") }
-        connectionHint.isHidden = settingsExpanded || (!peers.isEmpty && !busy)
+        connectionHint.isHidden = (!peers.isEmpty && !busy) || (!access.isOpen && !access.hasTrustedPeer)
         connectionHint.stringValue = networkNote ?? (busy ? ui("Compare the six digits on both Macs.") : ui("Open NearClip on the other Mac and join the same network."))
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
-        sharingContent?.isHidden = settingsExpanded || (!access.hasTrustedPeer && peers.isEmpty)
-        statusSummary?.isHidden = settingsExpanded
-        settingsHeading.isHidden = !settingsExpanded
-        settingsButton?.title = settingsExpanded ? ui("Done") : ui("Settings")
-        settingsButton?.image = NSImage(systemSymbolName: settingsExpanded ? "checkmark" : "gearshape", accessibilityDescription: nil)
-        pairingHint.stringValue = access.hasTrustedPeer ? ui("Pairing is open for two minutes. Confirm on both Macs to replace the saved pairing.") : ui("Choose Connect next to the other Mac, then compare the codes.")
-        discoveryView?.isHidden = settingsExpanded || !access.isOpen
-        trustedView?.isHidden = settingsExpanded || access.isOpen
+        sharingContent?.isHidden = (!access.hasTrustedPeer && peers.isEmpty)
+        pairingHint.stringValue = access.hasTrustedPeer ? ui("Pairing is open for two minutes. Confirm on both Macs to replace the saved pairing.") : ui("Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar.")
+        discoveryView?.isHidden = !access.isOpen
+        trustedView?.isHidden = access.isOpen || !access.hasTrustedPeer
+        unpairedView?.isHidden = access.isOpen || access.hasTrustedPeer
         advancedView?.isHidden = !advanced
         advancedButton?.title = advanced ? ui("Hide Connection Help ▴") : ui("Can't see your Mac? ▾")
-        cancelButton?.isHidden = !access.hasTrustedPeer && !busy
+        cancelButton?.isHidden = access.needsInitialSetup && !busy
         cancelButton?.title = busy ? ui("Cancel Connection") : ui("Stop Searching")
         copyAddressButton?.isEnabled = hasLocalAddress && access.isOpen
         peerLabel.stringValue = peers.first ?? pairedName ?? ui("Saved Mac")
@@ -868,13 +954,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         updateSharingUI()
         updateWindowSize()
-        menuStatus?.title = statusLabel.stringValue
+        let menuText: String
+        if busy { menuText = text }
+        else if let peer = peers.first { menuText = ui(enabled ? "Connected · %1$@" : "Paused · %1$@", peer) }
+        else if access.hasTrustedPeer { menuText = ui("Offline · %1$@", pairedName ?? ui("Saved Mac")) }
+        else { menuText = ui("No paired Mac") }
+        menuStatus?.title = menuText
+        menuPair?.title = access.hasTrustedPeer ? ui("Pair Another Mac…") : ui("Pair a Mac…")
+        menuForget?.isHidden = !access.hasTrustedPeer
+        menuForget?.isEnabled = access.hasTrustedPeer && !busy && !confirmingForget
+        preferencesForget?.isEnabled = menuForget?.isEnabled ?? false
         menuToggle?.title = enabled ? ui("Pause Sharing") : ui("Resume Sharing")
         toggle?.state = enabled ? .on : .off
-        statusItem?.button?.toolTip = "NearClip · " + statusLabel.stringValue
-        statusItem?.button?.setAccessibilityLabel("NearClip · " + statusLabel.stringValue)
+        statusItem?.button?.toolTip = "NearClip · " + menuText
+        statusItem?.button?.setAccessibilityLabel("NearClip · " + menuText)
     }
     @objc private func showWindow() {
+        hideSetupAfterAuthentication = false
         if headlessDiagnostics {
             NSApp.setActivationPolicy(.accessory)
             window?.setFrameOrigin(NSPoint(x: -10000, y: -10000)); window?.orderFront(nil)
@@ -912,7 +1008,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let naturalHeight = ceil(bodyContent.fittingSize.height)
         let fixedHeight = mainStack.fittingSize.height - bodyHeight.constant + 44
         let available = min(820, (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 850)
-        bodyHeight.constant = min(naturalHeight, settingsExpanded ? 520 : .greatestFiniteMagnitude, max(180, available - fixedHeight - 42))
+        bodyHeight.constant = min(naturalHeight, max(180, available - fixedHeight - 42))
         window.contentView?.layoutSubtreeIfNeeded()
         let contentHeight = ceil(mainStack.fittingSize.height + 44)
         if abs((window.contentView?.bounds.height ?? 0) - contentHeight) > 1 {
@@ -924,6 +1020,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     @objc private func toggleAdvanced() { advanced.toggle(); refresh() }
+    @objc private func pairMac() {
+        showWindow()
+        if !access.isOpen { openDiscovery() }
+    }
     @objc private func openDiscovery() {
         access.open(); advanced = false; networkNote = nil; hasLocalAddress = false
         localAddress.stringValue = ui("Getting address…")
@@ -932,11 +1032,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let timer = Timer(timeInterval: 120, repeats: false) { [weak self] _ in self?.cancelDiscovery() }
         discoveryDeadline = timer; RunLoop.main.add(timer, forMode: .common)
         if !preview { pairing?.start() }
-        settingsExpanded = false; refresh(); refresh()
+        refresh()
     }
     @objc private func cancelDiscovery() {
         // A first-time user can cancel a handshake and keep discovering.
-        if !access.hasTrustedPeer { pairing?.cancel(); pendingRoute = nil; refresh(); return }
+        if access.needsInitialSetup { pairing?.cancel(); pendingRoute = nil; refresh(); return }
         access.close(); discoveryDeadline?.invalidate(); pairing?.stop()
         pendingRoute = nil; networkNote = nil; hasLocalAddress = false; refresh()
     }
@@ -961,14 +1061,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     @objc private func newCode() {
-        guard !preview else { return }
         do {
-            let incoming = try PairCode.create(); try KeyStore.save(incoming); mouse.stop(); code = incoming
-            UserDefaults.standard.removeObject(forKey: "directPeer"); pendingRoute = nil
-            pairedName = nil; UserDefaults.standard.removeObject(forKey: "pairedMacName")
-            access = PairingAccess(hasTrustedPeer: false); discoveryDeadline?.invalidate()
-            pairing?.stop(); pairing?.invitationDeadline = nil; pairing?.start()
-            sync.resetSession(); lastActivity = ui("Pairing removed. Choose a Mac to connect."); restartTransport()
+            let incoming = try PairCode.create()
+            if !preview {
+                try KeyStore.save(incoming)
+                UserDefaults.standard.set(true, forKey: "previouslyPaired")
+                UserDefaults.standard.removeObject(forKey: "directPeer")
+                UserDefaults.standard.removeObject(forKey: "pairedMacName")
+            }
+            mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil
+            access = PairingAccess(hasTrustedPeer: false, previouslyPaired: true)
+            hideSetupAfterAuthentication = false
+            discoveryDeadline?.invalidate()
+            pairing?.stop(); pairing?.invitationDeadline = nil
+            sync?.resetSession(); peers = []
+            lastActivity = ui("Pairing removed.")
+            restartTransport(); refresh()
         } catch { alert(error.localizedDescription) }
     }
     @objc private func sendNow() {
@@ -1228,10 +1336,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         resetShortcuts()
         require(restoreShortcutsButton.isHidden && mouse.bindings == InputBindings(), "restoring defaults removes the redundant reset action")
         updateFeaturePeer([])
-        showSettings(); require(!settingsContent.isHidden && sharingContent.isHidden && statusSummary.isHidden, "settings focus on preferences without duplicating sharing controls")
-        require(!settingsHeading.isHidden && connectionHint.isHidden && updateLabel.isHidden, "settings opens without connection instructions or empty update status")
-        window.contentView?.layoutSubtreeIfNeeded()
-        let keyRects = ShortcutAction.allCases.compactMap { action in bindingButtons[action].map { $0.convert($0.bounds, to: settingsContent) } }
+        showSettings()
+        require(preferencesWindow.isVisible && preferencesWindow !== window && !statusSummary.isHidden, "preferences opens independently of sharing")
+        require(preferencesWindow.pane == .general && updateLabel.isHidden && crashReminder.state == .off, "four preferences panes with optional crash reporting off by default")
+        preferencesWindow.select(.shortcuts)
+        preferencesWindow.contentView?.layoutSubtreeIfNeeded()
+        let keyRects = ShortcutAction.allCases.compactMap { action in
+            bindingButtons[action].map { $0.convert($0.bounds, to: preferencesWindow.contentView) }
+        }
         require(keyRects.count == 4 && keyRects.allSatisfy { abs($0.minX - keyRects[0].minX) < 1 && abs($0.width - keyRects[0].width) < 1 && $0.width >= 78 },
                 "all four shortcut buttons share a usable, aligned column")
         let languageTest = NSPopUpButton()
@@ -1245,29 +1357,97 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         require(!updateLabel.isHidden && !updateLabel.stringValue.isEmpty, "update progress is visible in settings")
         setUpdateMessage("")
         require(updateLabel.isHidden, "empty update status takes no space")
-        require(window.frame.height < 760, "settings remain a compact scrollable window")
-        toggleSettings(); require(settingsContent.isHidden, "settings can collapse without leaving sharing")
-        access = PairingAccess(hasTrustedPeer: true); refresh()
-        require(!access.isOpen && discoveryView.isHidden, "trusted peer hides new pairing controls")
-        openDiscovery(); require(access.isOpen && !discoveryView.isHidden, "explicit action opens new pairing")
-        cancelDiscovery(); require(!access.isOpen && discoveryView.isHidden, "cancel closes new pairing")
-        let stableFrame = window.frame
-        for _ in 0..<10 { refresh() }
-        require(window.frame == stableFrame, "repeated status updates keep window position and size stable")
-        closeBehavior = .keepRunning
-        require(windowShouldClose(window), "close can keep menu bar running")
-        window.orderOut(nil)
-        require(NSApp.activationPolicy() == .accessory, "hidden window becomes menu-bar-only app")
-        showWindow(); require(window.isVisible && NSApp.activationPolicy() == (headlessDiagnostics ? .accessory : .regular), "menu-bar app can reopen its window")
+        require(preferencesWindow.frame.height < 500, "preferences fit in a compact window")
         closeBehavior = .quit
-        print("PASS: closing with quit preference requests app termination"); fflush(stdout)
-        _ = windowShouldClose(window)
+        preferencesWindow.performClose(nil)
+        require(!preferencesWindow.isVisible && window.isVisible, "closing preferences keeps the sharing window open even with quit-on-close")
+        showSettings()
+        require(preferencesWindow.isVisible && preferencesWindow.pane == .shortcuts, "reopening preferences preserves the selected pane")
+        let preferencesItem = NSApp.mainMenu?.items.first?.submenu?.items.first { $0.action == #selector(showSettings) }
+        require(preferencesItem?.keyEquivalent == "," && preferencesItem?.keyEquivalentModifierMask == .command, "Command-comma opens preferences")
+        require(crashMenu.isHidden, "crash reminder stays hidden by default")
+        reviewCrash()
+        let deadline = Date().addingTimeInterval(5)
+        Task { @MainActor in
+            while !crashReview.isEnabled && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
+            require(!crashStatus.isHidden && crashStatus.stringValue == ui("No readable NearClip crash report found on this Mac."), "manual review without reports shows a local empty state")
+            presentCrashSummary(CrashReport(summary: "NearClip test fixture"))
+            require(preferencesWindow.attachedSheet != nil && window.attachedSheet == nil, "crash preview belongs to preferences")
+            if let sheet = preferencesWindow.attachedSheet { preferencesWindow.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+            preferencesWindow.close()
+            access = PairingAccess(hasTrustedPeer: true); refresh()
+            require(!access.isOpen && discoveryView.isHidden, "trusted peer hides new pairing controls")
+            openDiscovery(); require(access.isOpen && !discoveryView.isHidden, "explicit action opens new pairing")
+            cancelDiscovery(); require(!access.isOpen && discoveryView.isHidden, "cancel closes new pairing")
+            window.orderOut(nil)
+            presentAtLaunch(afterIdleUpdate: false)
+            require(!window.isVisible, "saved pairing launches without a sharing window")
+            updateConnectedMacs(["Desk Mac"])
+            require(!window.isVisible && menuStatus.title == ui("Connected · %1$@", "Desk Mac"), "background reconnect names the live peer without opening a window")
+            updateConnectedMacs([])
+            require(!window.isVisible && menuStatus.title == ui("Offline · %1$@", "Desk Mac") && menuForget.isEnabled, "offline peer can be identified and forgotten from the menu")
+            NSApp.sendAction(menuPair.action!, to: menuPair.target, from: menuPair)
+            require(window.isVisible && access.isOpen && access.hasTrustedPeer, "menu pairing opens setup and retains the existing pairing")
+            cancelDiscovery()
+            require(!access.isOpen && pairedName == "Desk Mac", "cancelled replacement keeps the saved Mac")
+            forgetPairing()
+            require(confirmingForget && window.attachedSheet != nil, "unpairing requests confirmation on the visible window")
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+            let cancelDeadline = Date().addingTimeInterval(2)
+            while confirmingForget && Date() < cancelDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+            require(!confirmingForget && access.hasTrustedPeer && pairedName == "Desk Mac", "cancelling unpair keeps the stored connection")
+            NSApp.sendAction(menuForget.action!, to: menuForget.target, from: menuForget)
+            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+            let forgetDeadline = Date().addingTimeInterval(2)
+            while confirmingForget && Date() < forgetDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+            require(!access.hasTrustedPeer && !access.isOpen && menuForget.isHidden && !unpairedView.isHidden, "forgetting clears the peer without accepting new invitations")
+            window.orderOut(nil)
+            presentAtLaunch(afterIdleUpdate: false)
+            require(!window.isVisible && menuStatus.title == ui("No paired Mac"), "a deliberately unpaired Mac stays in the menu bar")
+            pairMac()
+            require(window.isVisible && access.isOpen, "menu pairing reopens discovery after forgetting")
+            cancelDiscovery()
+            require(!access.isOpen, "an invitation after unpairing can be cancelled")
+            access = PairingAccess(hasTrustedPeer: false)
+            window.orderOut(nil)
+            presentAtLaunch(afterIdleUpdate: false)
+            require(window.isVisible && access.needsInitialSetup, "first use opens pairing")
+            completedPairing()
+            updateConnectedMacs([])
+            require(window.isVisible, "setup waits for authenticated transport before hiding")
+            updateConnectedMacs(["Desk Mac"])
+            require(!window.isVisible && !hideSetupAfterAuthentication, "successful pairing returns to the menu bar")
+            showWindow()
+            updateConnectedMacs([]); updateConnectedMacs(["Desk Mac"])
+            require(window.isVisible, "ordinary reconnection preserves a manually opened window")
+            let stableFrame = window.frame
+            for _ in 0..<10 { refresh() }
+            require(window.frame == stableFrame, "repeated status updates keep window position and size stable")
+            closeBehavior = .keepRunning
+            require(windowShouldClose(window), "close can keep menu bar running")
+            window.orderOut(nil)
+            require(NSApp.activationPolicy() == .accessory, "hidden window becomes menu-bar-only app")
+            showWindow(); require(window.isVisible && NSApp.activationPolicy() == (headlessDiagnostics ? .accessory : .regular), "menu-bar app can reopen its window")
+            closeBehavior = .quit
+            print("PASS: closing with quit preference requests app termination"); fflush(stdout)
+            _ = windowShouldClose(window)
+        }
     }
-    @objc private func closeWindow() { window.performClose(nil) }
-    private func scrollToTop() { bodyScroll.contentView.scroll(to: .zero); bodyScroll.reflectScrolledClipView(bodyScroll.contentView) }
-    @objc private func toggleSettings() { settingsExpanded.toggle(); refresh(); scrollToTop() }
-    @objc private func showSettings() { showWindow(); settingsExpanded = true; refresh(); scrollToTop() }
-    @objc private func showSharing() { showWindow(); settingsExpanded = false; mouseDetailsExpanded = true; recheckPermissions(); mouseToggle.scrollToVisible(mouseToggle.bounds) }
+    @objc private func closeWindow() { NSApp.keyWindow?.performClose(nil) }
+    @objc private func showSettings() {
+        guard let preferencesWindow else { return }
+        if headlessDiagnostics {
+            preferencesWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+            preferencesWindow.orderFront(nil)
+        } else {
+            NSApp.setActivationPolicy(.regular)
+            preferencesWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+    @objc private func showSharing() { showWindow(); mouseDetailsExpanded = true; recheckPermissions(); mouseToggle.scrollToVisible(mouseToggle.bounds) }
     @objc private func toggleMouseDetails() { mouseDetailsExpanded.toggle(); recheckPermissions() }
     @objc private func recheckPermissions() {
         permissions = preview ? MousePermissions(accessibility: true, posting: true, monitoring: true) : MouseSharing.permissions
@@ -1292,14 +1472,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         loginToggle.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
     @objc private func forgetPairing() {
-        let dialog = NSAlert(); dialog.messageText = ui("Forget this Mac?")
+        guard access.hasTrustedPeer, !confirmingForget, pairing?.busy != true,
+              verificationAlert == nil, NSApp.modalWindow == nil else { return }
+        let originalCode = code
+        let dialog = NSAlert()
+        dialog.messageText = ui("Forget %1$@?", peers.first ?? pairedName ?? ui("Saved Mac"))
         dialog.informativeText = ui("Sharing will stop. To reconnect, compare the codes on both Macs again.")
-        dialog.addButton(withTitle: ui("Forget Mac")); dialog.addButton(withTitle: ui("Cancel"))
-        dialog.beginSheetModal(for: window) { [weak self] result in if result == .alertFirstButtonReturn { self?.newCode() } }
+        dialog.addButton(withTitle: ui("Cancel"))
+        dialog.addButton(withTitle: ui("Forget Mac"))
+        confirmingForget = true
+        refresh()
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak self] result in
+            guard let self else { return }
+            self.confirmingForget = false
+            if result == .alertSecondButtonReturn && self.access.hasTrustedPeer && self.code == originalCode { self.newCode() }
+            self.refresh()
+        }
+        if let parent = [NSApp.keyWindow, preferencesWindow, window].compactMap({ $0 }).first(where: { $0.isVisible && ($0 === window || $0 === preferencesWindow) }) {
+            if parent.attachedSheet == nil { dialog.beginSheetModal(for: parent, completionHandler: finish) }
+            else { finish(.cancel) }
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            finish(dialog.runModal())
+        }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === preferencesWindow {
+            if !window.isVisible { NSApp.setActivationPolicy(.accessory) }
+            return true
+        }
         if closeBehavior == .quit { quit(); return false }
-        if closeBehavior == .keepRunning { NSApp.setActivationPolicy(.accessory); return true }
+        if closeBehavior == .keepRunning {
+            if !preferencesWindow.isVisible { NSApp.setActivationPolicy(.accessory) }
+            return true
+        }
         guard !closingPrompt else { return false }; closingPrompt = true
         let dialog = NSAlert(); dialog.messageText = ui("Quit NearClip?")
         dialog.informativeText = ui("Quitting stops sharing. Keep NearClip in the menu bar to continue.")
@@ -1311,7 +1517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let choice: CloseBehavior = response == .alertFirstButtonReturn ? .quit : .keepRunning
             if dialog.suppressionButton?.state == .on { self.closeBehavior = choice; self.closePicker.selectItem(at: choice.rawValue) }
             if choice == .quit { self.quit() }
-            else { self.window.orderOut(nil); NSApp.setActivationPolicy(.accessory) }
+            else { self.window.orderOut(nil); if !self.preferencesWindow.isVisible { NSApp.setActivationPolicy(.accessory) } }
         }
         return false
     }
@@ -1702,7 +1908,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             if fileCancel.isHidden {
                 pendingProgress = (text, progress)
                 if progressDelay == nil {
-                    fileButton.isEnabled = false
+                    fileButton.isEnabled = false; menuSendFile?.isEnabled = false
                     showReceivedFile(nil)
                     fileLabel.stringValue = Self.fileHint
                     let delay = Timer(timeInterval: 0.55, repeats: false) { [weak self] _ in
@@ -1806,7 +2012,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func setUpdateMessage(_ message: String) {
         updateLabel.stringValue = message
         updateLabel.isHidden = message.isEmpty
-        if settingsExpanded { updateWindowSize() }
     }
     private func configureUpdates() {
         guard !preview else { return }
@@ -1866,7 +2071,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var updateWorkInProgress: Bool {
         mouse?.active == true || files.busy || dragImages.busy || draggingFile != nil ||
         heldDrop != nil || preparedDrop != nil || preparingImageID != nil || receivePanel != nil ||
-        verificationAlert != nil || pairing?.busy == true || NSApp.modalWindow != nil || window?.attachedSheet != nil ||
+        sendPanel != nil || confirmingForget || verificationAlert != nil || pairing?.busy == true || NSApp.modalWindow != nil ||
+        window?.attachedSheet != nil || preferencesWindow?.attachedSheet != nil ||
         sync?.isIdle == false || transport?.transferringClipboard == true
     }
     private func locallyIdle(at now: TimeInterval) -> Bool {
@@ -1997,9 +2203,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func updateSharingUI() {
         guard mouseToggle != nil else { return }
         mouseDetails?.isHidden = !mouseDetailsExpanded
-        settingsContent?.isHidden = !settingsExpanded
         mouseDisclosure?.title = mouseDetailsExpanded ? ui("Screen Layout ▾") : ui("Screen Layout ▸")
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText
+        preferencesPermissions.stringValue = permissionLabel.stringValue
         permissionActions?.isHidden = permissions.granted
         peerVersionLabel.isHidden = featurePeer == nil
         peerVersionLabel.stringValue = AppVersion.current.peerNotice(featurePeer?.appVersion)
@@ -2014,7 +2220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             gestureHint.stringValue = ui("Gestures unavailable · ") + platform + ui("Update the other Mac to check features and macOS compatibility.")
         }
         else { gestureHint.stringValue = ui("For Spaces and Mission Control, swipe with the finger count set on the controlling Mac. Gestures are in beta.") }
-        fileButton.isEnabled = enabled && supportsFiles && !files.busy
+        fileButton.isEnabled = enabled && supportsFiles && !files.busy && sendPanel == nil
+        menuSendFile?.isEnabled = fileButton.isEnabled
         fileActions?.isHidden = fileCancel.isHidden && revealButton.isHidden
         swapScreens.isEnabled = supportsMouse && !mouse.active
         mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse)
@@ -2101,7 +2308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let dialog = NSAlert(); dialog.messageText = ui("Using Apple Universal Control?")
         dialog.informativeText = ui("Universal Control links nearby Macs and iPads on the same Apple Account. To test NearClip on its own, open System Settings → Displays → Advanced and turn off pointer and keyboard sharing temporarily.\n\nFor permission errors, check Accessibility and Input Monitoring first.")
         dialog.addButton(withTitle: ui("Open Displays Settings")); dialog.addButton(withTitle: ui("Close"))
-        dialog.beginSheetModal(for: window) { result in
+        dialog.beginSheetModal(for: NSApp.keyWindow ?? preferencesWindow) { result in
             if result == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.displays")!) }
         }
     }
@@ -2114,7 +2321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let dialog = NSAlert(); dialog.messageText = ui("Apple Universal Clipboard")
         dialog.informativeText = ui("Turn on clipboard protection to keep new items received through NearClip on this Mac. Other apps and items you copy again can still use Universal Clipboard.\n\nTo turn off Universal Clipboard system-wide, open System Settings → General → AirDrop & Handoff and turn off Handoff. This also affects other Continuity features.")
         dialog.addButton(withTitle: ui("Open General Settings")); dialog.addButton(withTitle: ui("Close"))
-        dialog.beginSheetModal(for: window) { result in
+        dialog.beginSheetModal(for: NSApp.keyWindow ?? preferencesWindow) { result in
             if result == .alertFirstButtonReturn { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.General-Settings.extension")!) }
         }
     }
@@ -2125,14 +2332,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func accessibilitySettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
     @objc private func inputSettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!) }
     @objc private func sendFile() {
-        guard !preview, enabled, let peer = featurePeer, peer.features.contains(SharingFeature.files), !files.busy else { return }
+        guard !preview, enabled, let peer = featurePeer, peer.features.contains(SharingFeature.files), !files.busy, sendPanel == nil else { return }
         let panel = NSOpenPanel(); panel.title = ui("Choose a File to Send"); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
         panel.message = ui("Send one file up to 2 GiB. The original stays on this Mac.")
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard let self, response == .OK, let url = panel.url, self.enabled, self.featurePeer?.connection == peer.connection else { return }
+        sendPanel = panel
+        updateSharingUI()
+        presentFilePanel(panel) { [weak self] response in
+            guard let self else { return }
+            self.sendPanel = nil
+            defer { self.updateSharingUI() }
+            guard response == .OK, let url = panel.url, self.enabled, !self.files.busy, self.featurePeer?.connection == peer.connection else { return }
             do { try self.files.offer(url: url, to: peer.device) } catch { self.alert(error.localizedDescription) }
         }
     }
+    private func presentFilePanel(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        if window.isVisible && window.attachedSheet == nil {
+            panel.beginSheetModal(for: window, completionHandler: completion)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.begin(completionHandler: completion)
+        }
+    }
+
     private func receiveFile(_ offer: FilePacket) {
         guard !preview, enabled, window.attachedSheet == nil else { files.decline(id: offer.id); return }
         if let staged = preparedDrop, staged.usesFileTransfer, mouse.isReceivingDrop(offer.id),
@@ -2165,13 +2386,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             return
         }
         let connection = featurePeer?.connection
-        mouse.suspend(.fileApproval); showSharing()
+        mouse.suspend(.fileApproval)
         let panel = NSSavePanel(); panel.title = ui("Receive File"); panel.nameFieldStringValue = offer.name ?? ui("File")
         let remember = NSButton(checkboxWithTitle: ui("Allow drops into this folder until disconnect"), target: nil, action: nil)
         if let folder { panel.directoryURL = folder; panel.accessoryView = remember }
         panel.message = ui("From %1$@ · ", "\(featurePeer?.name ?? ui("other Mac"))") + ByteCountFormatter.string(fromByteCount: offer.size ?? 0, countStyle: .file) + ui("\nChoose where to save the file to start the transfer. Existing files are protected.")
         panel.prompt = ui("Receive"); panel.canCreateDirectories = true; receivePanel = panel
-        panel.beginSheetModal(for: window) { [weak self] response in
+        presentFilePanel(panel) { [weak self] response in
             guard let self else { return }; self.receivePanel = nil
             defer { self.mouse.resume(.fileApproval) }
             if response == .OK, let url = panel.url, self.enabled, self.featurePeer?.connection == connection, self.files.activeID == offer.id {
@@ -2190,12 +2411,95 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let size = edgePreview.frame.size
             window.contentView = edgePreview; window.setContentSize(size)
         }
-        if settingsExpanded { scrollToTop() }
+        let previewWindow: NSWindow = CommandLine.arguments.contains("--settings") ? preferencesWindow : window
+        previewWindow.contentView?.layoutSubtreeIfNeeded()
         guard let index = CommandLine.arguments.firstIndex(of: "--render-preview"), CommandLine.arguments.count > index + 1,
-              let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { NSApp.terminate(nil); return }
+              let view = previewWindow.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { NSApp.terminate(nil); return }
         view.effectiveAppearance.performAsCurrentDrawingAppearance { view.cacheDisplay(in: view.bounds, to: rep) }
         if let data = rep.representation(using: .png, properties: [:]) { try? data.write(to: URL(fileURLWithPath: CommandLine.arguments[index + 1])) }
         NSApp.terminate(nil)
+    }
+}
+
+private extension AppDelegate {
+    @objc func toggleCrashReminder() {
+        crashMenu.isHidden = true
+        guard !preview else { return }
+        if crashReminder.state == .on {
+            UserDefaults.standard.set(Date(), forKey: Self.crashCutoffKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.crashCutoffKey)
+        }
+    }
+
+    @objc func reviewCrash() {
+        showSettings()
+        preferencesWindow.select(.privacy)
+        guard crashReview.isEnabled, preferencesWindow.attachedSheet == nil else { return }
+        crashReview.isEnabled = false
+        crashStatus.isHidden = true
+        findCrash(after: .distantPast, manual: true)
+    }
+
+    func findCrash(after cutoff: Date, manual: Bool) {
+        let previewOnly = preview
+        DispatchQueue.global(qos: .utility).async {
+            let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
+            let result = Result { previewOnly ? nil : try CrashReport.latest(in: folder, after: cutoff) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if !manual {
+                    guard UserDefaults.standard.object(forKey: Self.crashCutoffKey) as? Date == cutoff else { return }
+                    if case .success(.some) = result { self.crashMenu.isHidden = false }
+                    return
+                }
+                self.crashReview.isEnabled = true
+                switch result {
+                case .failure:
+                    self.crashStatus.stringValue = ui("Couldn’t read crash reports on this Mac.")
+                case .success(nil):
+                    self.crashStatus.stringValue = ui("No readable NearClip crash report found on this Mac.")
+                case .success(let entry?):
+                    guard self.preferencesWindow.isVisible, self.preferencesWindow.attachedSheet == nil else { return }
+                    self.presentCrashSummary(entry.report)
+                    if let previous = UserDefaults.standard.object(forKey: Self.crashCutoffKey) as? Date {
+                        UserDefaults.standard.set(max(previous, entry.date), forKey: Self.crashCutoffKey)
+                    }
+                    self.crashMenu.isHidden = true
+                    return
+                }
+                self.crashStatus.isHidden = false
+            }
+        }
+    }
+
+    @objc func crashPrivacyDetails() {
+        let dialog = NSAlert()
+        dialog.messageText = ui("Crash report privacy")
+        dialog.informativeText = ui("The summary includes app and macOS versions, the crash type, and locations in the NearClip executable. Clipboard contents, keystrokes, file paths, and device identifiers are excluded. Only opening a GitHub draft sends the summary. Posting the issue makes it public.")
+        dialog.addButton(withTitle: ui("Close"))
+        dialog.beginSheetModal(for: preferencesWindow)
+    }
+
+    func presentCrashSummary(_ report: CrashReport) {
+        let dialog = NSAlert()
+        dialog.messageText = ui("Crash report preview")
+        dialog.informativeText = ui("Opening a draft sends the summary below to GitHub. You choose whether to publish the issue.")
+        let summary = NSTextField(wrappingLabelWithString: report.summary)
+        summary.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        summary.isSelectable = true
+        summary.preferredMaxLayoutWidth = 380
+        summary.frame.size = NSSize(width: 380, height: ceil(summary.fittingSize.height))
+        dialog.accessoryView = summary
+        dialog.addButton(withTitle: ui("Close"))
+        dialog.addButton(withTitle: ui("Open GitHub Draft…"))
+        dialog.beginSheetModal(for: preferencesWindow) { [weak self] response in
+            guard response == .alertSecondButtonReturn, self?.preview == false else { return }
+            if !NSWorkspace.shared.open(report.issueDraft) {
+                self?.crashStatus.stringValue = ui("Couldn’t open GitHub in your browser.")
+                self?.crashStatus.isHidden = false
+            }
+        }
     }
 }
 
