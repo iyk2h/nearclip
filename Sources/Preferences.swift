@@ -45,9 +45,14 @@ struct InputConsent: Codable, Equatable {
 // Re-authenticating an existing peer must not cancel an invitation the user opened.
 struct PairingAccess {
     private(set) var hasTrustedPeer: Bool
-    init(hasTrustedPeer: Bool) { self.hasTrustedPeer = hasTrustedPeer }
+    private let previouslyPaired: Bool
+    init(hasTrustedPeer: Bool, previouslyPaired: Bool = false) {
+        self.hasTrustedPeer = hasTrustedPeer
+        self.previouslyPaired = previouslyPaired
+    }
+    var needsInitialSetup: Bool { !hasTrustedPeer && !previouslyPaired }
     private var invited = false
-    var isOpen: Bool { !hasTrustedPeer || invited }
+    var isOpen: Bool { needsInitialSetup || invited }
     mutating func open() { invited = true }
     mutating func close() { invited = false }
     mutating func didPair() { hasTrustedPeer = true; invited = false }

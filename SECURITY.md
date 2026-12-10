@@ -70,3 +70,7 @@ Sparkle handles installation and relaunch. Quitting releases held input and clos
 
 
 Development build 23 negotiates `dock-swipe-v1` for experimental system swipes. It accepts only bounded, typed gesture fields on an authenticated input connection, during an accepted receiving session with both input opt-ins. It does not deserialize arbitrary CGEvent data. Session teardown cancels an active received swipe. The native adapter uses undocumented Dock fields and is disabled on unknown OS generations; physical gesture behavior remains unverified.
+
+## Crash reports
+
+In Preferences → Privacy, you can review the latest readable macOS crash report for NearClip. Optional menu bar reminders are off by default. Enabling them checks for new reports on subsequent launches. The summary can contain the app version and build, macOS version, exception and signal, and up to eight NearClip frame offsets with the binary UUID shared by copies of that build. NearClip omits free-form messages, device and incident IDs, file paths, keyboard input, and clipboard contents. Opening a GitHub draft sends the displayed summary to GitHub in the browser URL. Submitting the issue makes it public.

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4 build 79
+
+NearClip opens the pairing window on first use. Once the Macs connect, the window closes and the menu bar shows the other Mac’s name. Use **Pair Another Mac…** to replace your paired Mac, or **Forget Paired Mac…** to remove it. NearClip remembers when you choose to stay unpaired. Closing the sharing window keeps the app in the menu bar by default. Existing close preferences are preserved.
+
+## 0.4.4 build 78 (included in build 79)
+
+Open Preferences from the menu bar or press **⌘,**. You can change shortcuts, updates, privacy options, and connection settings while the sharing window stays open.
+
+In **Privacy**, review a local crash summary and choose whether to open a GitHub issue draft. You can also turn on menu bar reminders for new crashes. Each Mac keeps its own preference.
+
 ## 0.4.4 build 77
 
 When you drag a photo back from the other Mac, chat apps can recognize its file URL as soon as it enters the window. NearClip puts the verified original at that URL after you release the button. If it needs to repeat the drop, it waits for macOS to finish the first drag and checks the destination again.

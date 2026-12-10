@@ -276,6 +276,11 @@ func pairingAccessTests() throws {
     try Check.that(!fresh.isOpen, "approved pairing closes discovery")
     var saved = PairingAccess(hasTrustedPeer: true)
     try Check.that(!saved.isOpen, "saved pairing starts closed")
+    try Check.that(!saved.needsInitialSetup, "an existing installation with a saved peer skips setup")
+    var forgotten = PairingAccess(hasTrustedPeer: false, previouslyPaired: true)
+    try Check.that(!forgotten.needsInitialSetup && !forgotten.isOpen, "unpaired by choice stays menu-only across launches")
+    forgotten.open(); forgotten.close()
+    try Check.that(!forgotten.isOpen && !forgotten.hasTrustedPeer, "cancelled re-pairing leaves discovery closed")
     saved.open(); saved.didAuthenticate()
     try Check.that(saved.isOpen, "trusted reconnect preserves explicit invitation")
     saved.close()
@@ -393,6 +398,7 @@ struct TestMain {
                 try recoveryWakeTests(); try featureNetworkTests(); try legacyCapabilityTests(); try networkTests(); try cryptoTests()
                 print("All \(Check.count) network and crypto checks passed."); return
             }
+            try crashReportTests()
             try delayedPeerNetworkTest()
             try asynchronousClipboardConvergenceTests(); try clipboardIPCIsolationTests(); try clipboardWorkerTests(); try inputFramingAndCadenceTests(); try finalBoundaryTests(); try clipboardBoundaryTests(); try fileRaceTests(); try inputInterruptionTests(); try inputBoundaryTests(); try persistedInputConsentTests(); try staleRouteTests(); try startupDialElectionTests()
             try inputHandshakeRecoveryTests(); try inputStatusTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try connectionHealthTests(); try updateReleaseTests(); try inputRecoveryNetworkTests(); try sharingProtocolTests(); try fileTransferTests(); try mouseSharingTests(); try mousePacingTests(); try mouseResumeTests(); try mouseAdapterTests(); try keyboardSharingTests(); try numberedMacSwitchTests(); try keyboardAdapterTests(); try gestureSharingTests(); try featureNetworkTests(); try legacyCapabilityTests()
