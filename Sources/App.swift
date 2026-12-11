@@ -1991,7 +1991,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                               supportsKeyboardResume: next?.features.contains(SharingFeature.keyboardResume) == true,
                               supportsSecurePointerEntry: next?.features.contains(SharingFeature.securePointerEntry) == true,
                               supportsSecureDockSwipe: next?.features.contains(SharingFeature.secureDockSwipe) == true,
-                              supportsBrowserKeyboard: next?.features.contains(SharingFeature.browserKeyboard) == true)
+                              supportsBrowserKeyboard: next?.features.contains(SharingFeature.browserKeyboard) == true,
+                              supportsRemoteSecureKeyboard: next?.features.contains(SharingFeature.remoteSecureKeyboard) == true)
             }
         }
         updateSharingUI()

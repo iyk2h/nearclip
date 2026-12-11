@@ -23,6 +23,7 @@ enum SharingFeature {
     static let securePointerEntry = "secure-pointer-entry-v1"
     static let keyboardResume = "keyboard-resume-v1"
     static let browserKeyboard = "browser-keyboard-v1"
+    static let remoteSecureKeyboard = "remote-secure-keyboard-v1"
     static let secureDockSwipe = "secure-dock-swipe-v1"
     static let gestures = "dock-swipe-v1"
     static let inputChannel = "input-channel-v1"
@@ -31,7 +32,7 @@ enum SharingFeature {
     static let inputDiagnostics = "input-diagnostics-v1"
     static let idleUpdate = "idle-update-v1"
     static let dropReceipt = "drop-receipt-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, idleUpdate, dropReceipt]
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt]
     static let maxPacket = 128 * 1024
 }
 

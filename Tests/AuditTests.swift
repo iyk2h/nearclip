@@ -10,7 +10,7 @@ final class InputFixture {
     var gestures: [DockSwipePacket] = []
     var keys: [KeyboardPacket] = []
     var now = Date().addingTimeInterval(3)
-    init(keyboardResume: Bool = false, securePointerEntry: Bool = false, secureDockSwipe: Bool = false, browserKeyboard: Bool = false, desktopShortcuts: [ScreenSide] = []) throws {
+    init(keyboardResume: Bool = false, securePointerEntry: Bool = false, secureDockSwipe: Bool = false, browserKeyboard: Bool = false, remoteSecureKeyboard: Bool = false, desktopShortcuts: [ScreenSide] = []) throws {
         b.desktopShortcuts = { desktopShortcuts }
         a.displays = { [CGRect(x: 0, y: 0, width: 1000, height: 600)] }; b.displays = a.displays
         a.send = { [weak self] _, p, reply in self?.queue.append((true, FeaturePacket(mouse: p))); reply(true) }
@@ -20,8 +20,8 @@ final class InputFixture {
         b.onInput = { [weak self] p, _ in self?.inputs.append(p) }
         b.onGesture = { [weak self] p in self?.gestures.append(p) }
         b.onKeyboardInput = { [weak self] p in self?.keys.append(p) }
-        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe, supportsBrowserKeyboard: browserKeyboard)
-        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe, supportsBrowserKeyboard: browserKeyboard)
+        a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe, supportsBrowserKeyboard: browserKeyboard, supportsRemoteSecureKeyboard: remoteSecureKeyboard)
+        b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsKeyboardResume: keyboardResume, supportsSecurePointerEntry: securePointerEntry, supportsSecureDockSwipe: secureDockSwipe, supportsBrowserKeyboard: browserKeyboard, supportsRemoteSecureKeyboard: remoteSecureKeyboard)
         try pump(); a.setSide(.right); try pump()
         try a.setEnabled(true); try b.setEnabled(true); try pump()
     }
@@ -106,6 +106,111 @@ func keyboardResumeTests() throws {
         f.b.receiveKeyboard(KeyboardPacket(token: firstEpoch, action: .down, keyCode: 17), from: "A")
         try Check.that(f.keys.count == 3 && f.a.keyboardActive && f.b.keyboardActive, "previous keyboard token stays invalid across repeated pauses")
     }
+}
+
+func remoteSecureKeyboardTests() throws {
+    // 1. Active session: non-browser Secure Input on the receiving Mac keeps keyboard sharing active.
+    let f = try InputFixture(keyboardResume: true, securePointerEntry: true, browserKeyboard: true, remoteSecureKeyboard: true)
+    try f.enter()
+    f.b.browserPasswordFocused = { false }
+    f.b.secureInputEnabled = { true }
+    _ = f.a.localKey(action: .down, keyCode: 18)
+    _ = f.a.localKey(action: .up, keyCode: 18)
+    try f.pump()
+    try Check.that(f.a.browserKeyboardActive && f.b.browserKeyboardActive && !f.a.keyboardPausedForSecureInput && !f.b.keyboardPausedForSecureInput && f.keys.map(\.keyCode) == [18, 18],
+                   "non-browser Secure Input on receiver keeps keyboard active before tick")
+    f.b.tick(now: f.now); try f.pump()
+    _ = f.a.localKey(action: .down, keyCode: 19)
+    _ = f.a.localKey(action: .up, keyCode: 19)
+    try f.pump()
+    try Check.that(f.keys.map(\.keyCode) == [18, 18, 19, 19] && !f.a.keyboardPausedForSecureInput,
+                   "non-browser Secure Input on receiver keeps keyboard active after tick")
+
+    // 2. When Secure Input ends on receiver, an in-flight password key is dropped and typing resumes with a fresh token.
+    guard let protectedToken = f.keys.last?.token else { throw ClipError.invalid("Missing protected token") }
+    _ = f.a.localKey(action: .down, keyCode: 20)
+    f.b.secureInputEnabled = { false }
+    try f.pump()
+    try Check.that(f.keys.count == 4 && f.a.keyboardActive && f.b.keyboardActive,
+                   "ending receiver Secure Input drops the in-flight key and rotates the keyboard token")
+    _ = f.a.localKey(action: .up, keyCode: 20)
+    _ = f.a.localKey(action: .down, keyCode: 21)
+    _ = f.a.localKey(action: .up, keyCode: 21)
+    try f.pump()
+    try Check.that(f.keys.suffix(2).map(\.keyCode) == [21, 21] && f.keys.last?.token != protectedToken,
+                   "ordinary typing resumes with a rotated token")
+
+    // 3. Local Secure Input on the sending Mac still pauses forwarding and resumes when cleared.
+    f.b.secureInputEnabled = { true }; f.b.tick(now: f.now); try f.pump()
+    f.a.secureInputEnabled = { true }
+    try Check.that(!f.a.localKey(action: .down, keyCode: 22), "sending Mac keeps locally protected typing local")
+    try f.pump()
+    try Check.that(f.a.keyboardPausedForSecureInput && f.b.keyboardPausedForSecureInput && f.keys.count == 6,
+                   "sending Mac protection pauses remote keyboard even when receiver allows remote Secure Input")
+    f.a.secureInputEnabled = { false }; f.a.tick(now: f.now); try f.pump()
+    try Check.that(f.a.browserKeyboardActive && f.b.browserKeyboardActive && !f.a.keyboardPausedForSecureInput,
+                   "clearing local Secure Input resumes typing into protected receiver")
+    f.a.endSession(); try f.pump()
+
+    // 4. Crossing the edge when receiver already has non-browser Secure Input active keeps keyboard active immediately.
+    f.now = f.now.addingTimeInterval(3)
+    _ = f.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: f.now)
+    _ = f.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: f.now.addingTimeInterval(0.2))
+    try f.pump()
+    try Check.that(f.a.mode == .controlling && f.b.mode == .receiving && !f.a.keyboardPausedForSecureInput && !f.b.keyboardPausedForSecureInput && f.b.browserKeyboardActive,
+                   "edge crossing into protected receiver enters with keyboard active")
+    _ = f.a.localKey(action: .down, keyCode: 23)
+    _ = f.a.localKey(action: .up, keyCode: 23)
+    try f.pump()
+    try Check.that(f.keys.suffix(2).map(\.keyCode) == [23, 23] && f.a.browserKeyboardActive,
+                   "keys work immediately after crossing into protected receiver before tick")
+
+    // 5. Race condition: receiver activates Secure Input while sender is in .requesting.
+    f.a.endSession(); try f.pump()
+    f.b.secureInputEnabled = { false }; f.b.tick(now: f.now); try f.pump()
+    f.now = f.now.addingTimeInterval(3)
+    _ = f.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: f.now)
+    _ = f.a.localMove(point: CGPoint(x: 999, y: 300), dx: 2, dy: 0, now: f.now.addingTimeInterval(0.2))
+    f.b.secureInputEnabled = { true }; f.b.tick(now: f.now)
+    try f.pump()
+    try Check.that(f.a.mode == .controlling && f.b.mode == .receiving && f.a.keyboardActive && f.b.keyboardActive && !f.a.keyboardPausedForSecureInput && !f.b.keyboardPausedForSecureInput,
+                   "handoff race when receiver enters Secure Input during .requesting keeps keyboard active")
+
+    // 6. Numbered Mac switching into protected receiver succeeds, while local protection stays blocked.
+    f.a.endSession(); try f.pump()
+    f.a.cursorLocation = { CGPoint(x: 100, y: 100) }
+    f.b.cursorLocation = { CGPoint(x: 200, y: 200) }
+    let switchChord = UInt64(0xC0000)
+    try Check.that(f.a.localKey(action: .down, keyCode: 19, flags: switchChord),
+                   "numbered switch starts handoff into protected receiver")
+    _ = f.a.localKey(action: .up, keyCode: 19, flags: switchChord)
+    try f.pump()
+    try Check.that(f.a.mode == .controlling && f.b.mode == .receiving && f.a.keyboardActive && f.b.keyboardActive,
+                   "numbered switch into protected receiver keeps keyboard active")
+    f.a.endSession(); try f.pump()
+    f.a.secureInputEnabled = { true }
+    try Check.that(!f.a.localKey(action: .down, keyCode: 19, flags: switchChord) && f.a.mode == .local,
+                   "numbered switch stays blocked when sending Mac has Secure Input active")
+    f.a.secureInputEnabled = { false }; f.a.tick(now: f.now); try f.pump()
+
+    // 7. File drags remain blocked during Secure Input on receiver.
+    let df = try InputFixture(keyboardResume: true, securePointerEntry: true, browserKeyboard: true, remoteSecureKeyboard: true)
+    df.a.setPeer("B", supportsKeyboard: true, supportsGestures: true, supportsFileDrag: true, supportsKeyboardResume: true, supportsSecurePointerEntry: true, supportsBrowserKeyboard: true, supportsRemoteSecureKeyboard: true)
+    df.b.setPeer("A", supportsKeyboard: true, supportsGestures: true, supportsFileDrag: true, supportsKeyboardResume: true, supportsSecurePointerEntry: true, supportsBrowserKeyboard: true, supportsRemoteSecureKeyboard: true)
+    try df.pump(); df.a.setSide(.right); try df.pump()
+    try df.a.setEnabled(true); try df.b.setEnabled(true); try df.pump()
+    df.b.secureInputEnabled = { true }; df.b.tick(now: df.now); try df.pump()
+    df.now = df.now.addingTimeInterval(3)
+    try Check.that(!df.a.startFileDrag(named: "secret.txt", at: CGPoint(x: 999, y: 300), now: df.now),
+                   "file drag cannot start while receiver has Secure Input active")
+    df.b.secureInputEnabled = { false }; df.b.tick(now: df.now); try df.pump()
+    df.now = df.now.addingTimeInterval(3)
+    try Check.that(df.a.startFileDrag(named: "note.txt", at: CGPoint(x: 999, y: 300), now: df.now),
+                   "file drag starts normally when Secure Input is off")
+    try df.pump()
+    df.b.secureInputEnabled = { true }; df.b.tick(now: df.now); try df.pump()
+    try Check.that(df.a.mode == .local && df.b.mode == .local && df.a.lastEndReason == .secureInput,
+                   "active file drag ends with .secureInput when receiver enables Secure Input")
 }
 
 func browserKeyboardTests() throws {
@@ -400,6 +505,7 @@ func desktopShortcutTransitionTests() throws {
 }
 
 func inputBoundaryTests() throws {
+    try remoteSecureKeyboardTests()
     try desktopShortcutTransitionTests()
     try arrowShortcutTests()
     try browserKeyboardTests()
