@@ -480,7 +480,7 @@ final class PeerLink {
             }
             if let clock = message.clock { onClock?(clock) }
             features = Set((message.features ?? []).prefix(32)).intersection(advertisedFeatures)
-            logger.notice("peer_input_build build=\(self.appVersion?.build ?? 0, privacy: .public) browser_keyboard=\(self.features.contains(SharingFeature.browserKeyboard), privacy: .public)")
+            logger.notice("peer_input_build build=\(self.appVersion?.build ?? 0, privacy: .public) browser_keyboard=\(self.features.contains(SharingFeature.browserKeyboard), privacy: .public) remote_secure_keyboard=\(self.features.contains(SharingFeature.remoteSecureKeyboard), privacy: .public)")
             logger.notice("input_capabilities input_only=\(self.inputOnly, privacy: .public) gesture_local=\(self.advertisedFeatures.contains(SharingFeature.gestures), privacy: .public) gesture_peer=\((message.features ?? []).contains(SharingFeature.gestures), privacy: .public) gesture_ready=\(self.features.contains(SharingFeature.gestures), privacy: .public) os_major=\(DockSwipeAdapter.systemMajor, privacy: .public) reported_major=\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion, privacy: .public) peer_os_major=\(message.osMajor ?? 0, privacy: .public)")
             authenticated = true
             handshakeStage = .ready

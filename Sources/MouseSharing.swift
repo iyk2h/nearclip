@@ -41,6 +41,7 @@ final class MouseSharing {
     private(set) var remoteSecureInputBlocked = false
     private(set) var keyboardPausedForSecureInput = false
     private var supportsBrowserKeyboard = false
+    private var supportsRemoteSecureKeyboard = false
     private var localBrowserField = false
     private var remoteBrowserField = false
     var browserKeyboardActive: Bool {
@@ -79,6 +80,9 @@ final class MouseSharing {
     }
     private var supportsSecurePointerEntry = false
     var protectedPointerAvailable: Bool { supportsSecurePointerEntry && (secureInputBlocked || remoteSecureInputBlocked) }
+    private var willPauseOnEntry: Bool {
+        protectedPointerAvailable && (secureInputBlocked || !supportsRemoteSecureKeyboard)
+    }
     private var supportsKeyboardResume = false
     // Only a desktop step may finish crossing the boundary of this keyboard epoch.
     private var pausedKeyboardToken: UUID?
@@ -277,7 +281,7 @@ final class MouseSharing {
             }
         }
     }
-    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false, supportsSecurePointerEntry: Bool = false, supportsSecureDockSwipe: Bool = false, supportsBrowserKeyboard: Bool = false) {
+    func setPeer(_ peer: String?, savedLayout: ScreenLayout? = nil, supportsKeyboard: Bool = false, supportsGestures: Bool = false, supportsFileDrag: Bool = false, supportsReturnFile: Bool = false, supportsKeyboardResume: Bool = false, supportsSecurePointerEntry: Bool = false, supportsSecureDockSwipe: Bool = false, supportsBrowserKeyboard: Bool = false, supportsRemoteSecureKeyboard: Bool = false) {
         if self.peer != peer && enabled { try? applyEnabled(false, reason: .connectionChanged) }
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
@@ -285,6 +289,7 @@ final class MouseSharing {
         localBrowserField = false; remoteBrowserField = false
         remoteDesktopShortcuts = nil; advertisedDesktopShortcuts = []
         self.supportsBrowserKeyboard = supportsKeyboard && supportsKeyboardResume && supportsBrowserKeyboard
+        self.supportsRemoteSecureKeyboard = self.supportsBrowserKeyboard && supportsSecurePointerEntry && supportsRemoteSecureKeyboard
         motionCadence = MotionCadence()
         self.supportsFileDrag = supportsFileDrag
         self.supportsReturnFile = supportsFileDrag && supportsReturnFile
@@ -459,7 +464,7 @@ final class MouseSharing {
     private func observeSecureInput(checkBrowserFocus: Bool = false) -> Bool {
         let blocked = enabled && secureInputEnabled()
         let canReceive = blocked && supportsBrowserKeyboard && mode == .receiving && draggedFileName == nil && !returningFile
-        let browserField = canReceive && (checkBrowserFocus || !secureInputBlocked ? browserPasswordFocused() : localBrowserField)
+        let browserField = canReceive && (supportsRemoteSecureKeyboard || (checkBrowserFocus || !secureInputBlocked ? browserPasswordFocused() : localBrowserField))
         guard blocked != secureInputBlocked || browserField != localBrowserField else { return blocked }
         let leftBrowserField = localBrowserField && !browserField
         localBrowserField = browserField
@@ -497,7 +502,8 @@ final class MouseSharing {
             remoteDesktopShortcuts = packet.desktopShortcuts
             let blocked = packet.secureInputActive == true
             let browserField = supportsBrowserKeyboard && blocked && packet.acceptsBrowserKeyboard == true
-            let acceptsKeys = browserField && mode == .controlling
+            let acceptsKeys = (browserField && mode == .controlling) ||
+                (supportsRemoteSecureKeyboard && mode == .requesting && draggedFileName == nil && !returningFile)
             let rotateKeys = (blocked && !acceptsKeys && (!remoteSecureInputBlocked || remoteBrowserField != browserField)) ||
                 (remoteBrowserField && !browserField)
             remoteSecureInputBlocked = blocked
@@ -512,7 +518,9 @@ final class MouseSharing {
         }
         if packet.kind == .enter {
             observeSecureInput()
-            let protectedEntry = secureInputBlocked || remoteSecureInputBlocked || packet.pointerOnlyEntry == true
+            let receiverOnlySecure = secureInputBlocked && !remoteSecureInputBlocked && packet.pointerOnlyEntry != true &&
+                supportsRemoteSecureKeyboard && packet.draggedFileName == nil
+            let protectedEntry = (!receiverOnlySecure && secureInputBlocked) || remoteSecureInputBlocked || packet.pointerOnlyEntry == true
             if protectedEntry && (!supportsSecurePointerEntry || packet.draggedFileName != nil) {
                 emit(MousePacket(kind: .leave, token: packet.token, endReason: MouseEndReason.secureInput.rawValue)); return
             }
@@ -541,6 +549,7 @@ final class MouseSharing {
             lastHeard = now; lastBeat = .distantPast
             if !atPointer { placeCursor(point) }
             emit(MousePacket(kind: .accepted, token: token, pointerOnlyEntry: keyboardPausedForSecureInput ? true : nil))
+            observeSecureInput()
             resumeKeyboard(); onChange?(); return
         }
         guard let token, token == packet.token, enabled else { return }
@@ -639,7 +648,7 @@ final class MouseSharing {
         guard enabled else { return false }
         observeSecureInput()
         if secureInputBlocked && !keyboardPausedForSecureInput && !protectedPointerAvailable { return false }
-        let flags = keyboardPausedForSecureInput || protectedPointerAvailable ? 0 : flags
+        let flags = keyboardPausedForSecureInput || (protectedPointerAvailable && !browserKeyboardActive) ? 0 : flags
         if mode == .receiving {
             // A position-only event is not evidence of local input. In particular,
             // it must not undo a newly accepted handoff with no physical motion.
@@ -669,7 +678,7 @@ final class MouseSharing {
             if (!requestedAtPointer && abs(point.x - edge) > allowedDistance) || (buttonsDown && draggedFileName == nil) { endSession(reason: .handoffCancelled) }
             return false
         }
-        guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || protectedPointerAvailable, flags == 0, now >= cooldown,
+        guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || willPauseOnEntry, flags == 0, now >= cooldown,
               let rect = ScreenGeometry.exit(at: point, deltaX: dx, side: side, displays: displays()) else {
             if edgePush.active { onEdgeProgress?(nil, side, 0) }
             edgePush = EdgePush(); return false
@@ -717,7 +726,7 @@ final class MouseSharing {
         origin = ScreenGeometry.project(point, displays: [rect]); originRect = rect
         releasedReturn = nil
         token = UUID(); mode = .requesting; edgePush = EdgePush(); lastHeard = now; lastEndReason = nil
-        if protectedPointerAvailable { protectActiveInput() }
+        if willPauseOnEntry || (protectedPointerAvailable && draggedFileName != nil) { protectActiveInput() }
         updateTimer()
         if native { logger.notice("control_request") }
         emit(MousePacket(kind: .enter, token: token, side: side.opposite, fraction: atPointer ? nil : ScreenGeometry.fraction(point.y, in: rect),
@@ -841,7 +850,7 @@ final class MouseSharing {
               draggedFileName == nil, !returningFile, !hasPhysicalButtonDown, controllerButtons.isEmpty,
               sentGesture == nil, localHeldKeys.allSatisfy({ (KeyboardPacket.modifierMasks[$0] ?? 0) & modifiers != 0 }) else { return false }
         if destination == side && (mode == .local || mode == .receiving) {
-            guard keyboardActive, !remoteSecureInputBlocked,
+            guard keyboardActive, !remoteSecureInputBlocked || supportsRemoteSecureKeyboard,
                   let point = cursorLocation(), let rect = displays().first(where: { $0.contains(point) }) else { return false }
             if mode == .receiving { endSession() }
             // The local app saw these modifiers go down. Give it their releases as well.

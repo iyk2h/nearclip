@@ -33,9 +33,9 @@ NearClip skips clipboard entries marked as confidential or transient by their so
 
 ## Mouse entry stops after switching desktops
 
-Check **Mouse & Keyboard** on both Macs. If a password field has enabled macOS Secure Input, enter the password on the Mac that shows the field.
+Check **Mouse & Keyboard** on both Macs. With build 80 on both Macs, shared keyboard input stays active when the receiving Mac turns on macOS Secure Input, including non-browser password fields and system prompts where macOS accepts posted events. If macOS itself blocks remote typing in a protected system prompt, enter the password on the Mac that shows the prompt.
 
-With build 56 or later on both Macs, push the pointer across the shared edge as usual. Pointer movement and left clicks work while the field is open. If the pointer works but swiping between desktops stops while a password field is open, update both Macs to build 57 or later. Use the finger count configured on the controlling Mac. With build 58 on both Macs, you can also try typing in a focused web password field in Safari or Chrome. If keyboard sharing stays paused, enter the password on the Mac that shows the field. Keyboard sharing resumes when both Macs leave Secure Input. If either Mac has an older build and the pointer cannot cross, finish the protected input, leave the field, and try the edge again.
+With build 56 or later on both Macs, push the pointer across the shared edge as usual. Pointer movement and left clicks work while the field is open. If the pointer works but swiping between desktops stops while a password field is open, update both Macs to build 57 or later. Use the finger count configured on the controlling Mac. On builds 58–79, shared keyboard input tries a focused web password field in Safari or Chrome and pauses for other Secure Input fields. Keyboard sharing resumes when both Macs leave Secure Input. If either Mac has an older build and the pointer cannot cross, finish the protected input, leave the field, and try the edge again.
 
 ## Connection fails after sleep or a network change
 

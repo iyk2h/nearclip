@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 80
+
+Keep shared keyboard input active when macOS Secure Input is enabled on the receiving Mac, including non-browser password fields and system prompts where macOS accepts posted events. Update both Macs. If macOS blocks synthetic input in a protected system prompt, type directly on the Mac showing the prompt.
+
 ## 0.4.4 build 79
 
 NearClip opens the pairing window on first use. Once the Macs connect, the window closes and the menu bar shows the other Mac’s name. Use **Pair Another Mac…** to replace your paired Mac, or **Forget Paired Mac…** to remove it. NearClip remembers when you choose to stay unpaired. Closing the sharing window keeps the app in the menu bar by default. Existing close preferences are preserved.

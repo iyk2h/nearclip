@@ -4,7 +4,7 @@ Use one mouse and keyboard with two Macs on the same local network. Copy text or
 
 NearClip is free and ad-free. It encrypts transfers and keeps no clipboard history.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build79/NearClip-0.4.4-build79-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build80/NearClip-0.4.4-build80-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
 [![Pair two Macs, find the connected Mac in the menu bar, and drag a Finder image into a draft on the other screen.](docs/media/nearclip-connected.gif?v=79)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
@@ -29,7 +29,7 @@ Turn on **Mouse & Keyboard** on both Macs. Allow Accessibility and Input Monitor
 | Move the pointer and type | Push the pointer through the shared edge. Press **⌥Esc** to bring it back, or **⌃⌥Esc** to turn off input sharing. |
 | Switch Macs by number | Press **⌃⌥1** for the left Mac or **⌃⌥2** for the right. The pointer stays where you left it on that Mac. Change the shortcut in **Preferences → Shortcuts**. You can also record your own return and stop shortcuts there. |
 | Switch desktops | Press **⌃←** or **⌃→**. On supported systems, use the three- or four-finger swipe set on the Mac with the trackpad. [Gesture compatibility](docs/GESTURES.md) |
-| Type in a password field | Try the shared keyboard in Safari or Chrome. For a macOS system password prompt, use the keyboard on the Mac showing it. |
+| Type in a password field | With build 80 on both Macs, shared keyboard input stays active during Secure Input on the receiving Mac where macOS allows posted events. If a protected system prompt blocks remote typing, use the keyboard on the Mac showing it. |
 
 Mouse, keyboard, and gesture sharing are beta features.
 
