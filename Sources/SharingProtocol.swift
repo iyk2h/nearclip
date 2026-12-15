@@ -116,7 +116,7 @@ struct FilePacket: Codable {
     var chunkWindow: Int? = nil
     var previewPNG: Data? = nil
     var bulk: Bool? = nil
-    // Only an explicitly accepted, non-drag transfer may be resumed.
+    // Only negotiated transfers with an accepted destination can resume.
     var resumable: Bool? = nil
     var continuation: Bool? = nil
     var requiresBulk: Bool { bulk == true || (size ?? 0) > Self.legacyMaxSize || (offset ?? 0) > Self.legacyMaxSize }

@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Darwin
+import OSLog
 
 // Keep the chosen directory open so a later rename or symlink cannot redirect a drop.
 final class ReceiveDirectory {
@@ -133,6 +134,15 @@ private struct FileStamp: Equatable {
 // slowdown relative to this transfer, not on a consistently high-latency LAN.
 struct ReceiptWindow {
     private(set) var limit = FilePacket.bulkWindow
+    // Keep bulk data from filling the LAN queue when interactive RTT climbs.
+    private(set) var inputLimit = FilePacket.bulkWindow
+    private var consecutiveHigh = 0
+    mutating func observeInput(_ ms: Double) {
+        guard ms.isFinite, ms >= 0 else { return }
+        consecutiveHigh = ms >= 120 ? min(2, consecutiveHigh + 1) : 0
+        if ms >= 250 || consecutiveHigh >= 2 { inputLimit = max(4, inputLimit / 2) }
+        else if ms < 80 { inputLimit = min(FilePacket.bulkWindow, inputLimit + 1) }
+    }
     private var baseline: TimeInterval?
     private var slow = 0, fast = 0
     mutating func observe(_ elapsed: TimeInterval) {
@@ -150,6 +160,7 @@ struct ReceiptWindow {
 }
 
 final class FileTransferWorker {
+    private let transferLog = Logger(subsystem: "dev.nearclip.mac", category: "transfer")
     private final class Outgoing {
         let offer: FilePacket
         let peer: String
@@ -213,6 +224,9 @@ final class FileTransferWorker {
     var onReceiveFinished: ((UUID, Bool) -> Void)?
     var busy: Bool { outgoing != nil || incoming != nil || selection != nil }
     var activeID: UUID? { outgoing?.offer.id ?? incoming?.offer.id }
+    var transferSize: Int64? { outgoing?.offer.size ?? incoming?.offer.size }
+    var sending: Bool { outgoing != nil }
+    func observeInput(_ ms: Double) { outgoing?.window.observeInput(ms) }
     private var peer: String? { outgoing?.peer ?? incoming?.peer }
     func stop() { cancel() }
     func offer(url: URL, to peer: String, id: UUID = UUID(), preparePreview: Bool = false, bulk: Bool = false, resumable: Bool = false, name: String? = nil) throws {
@@ -303,7 +317,10 @@ final class FileTransferWorker {
         guard outgoing?.resumable == true || incoming?.resumable == true else {
             fail(ui("Transfer cancelled because the connection closed."), notify: false); return
         }
-        if suspendedAt == nil { suspendedAt = Date() }
+        if suspendedAt == nil {
+            suspendedAt = Date()
+            transferLog.notice("transfer_suspended")
+        }
         status(ui("Waiting to resume transfer…"))
     }
     func reconnected(to device: String, supportsResume: Bool) {
@@ -325,6 +342,7 @@ final class FileTransferWorker {
             return
         }
         suspendedAt = nil; updated = Date()
+        status(ui("Receiving · ") + (job.offer.name ?? ui("File")), progress: Double(writer.count) / Double(max(1, job.offer.size ?? 0)))
         emit(FilePacket(kind: .accept, id: request.id, offset: writer.count, digest: digest,
                         chunkWindow: FilePacket.bulkWindow, bulk: true, resumable: true, continuation: true), to: device)
     }
@@ -334,9 +352,11 @@ final class FileTransferWorker {
               let hash = offset == job.confirmed ? job.confirmedHash : job.pending.first(where: { $0.end == offset })?.hash,
               Data(hash.finalize()) == reply.digest else { throw ClipError.invalid(ui("File verification failed. Send the file again.")) }
         try job.handle.seek(toOffset: UInt64(offset))
+        transferLog.notice("transfer_resumed offset=\(offset, privacy: .public)")
         job.offset = offset; job.confirmed = offset; job.hash = hash; job.confirmedHash = hash
         job.pending.removeAll(); job.window = ReceiptWindow(); job.finishing = false; job.chunkWindow = reply.chunkWindow ?? 1
         suspendedAt = nil; updated = Date()
+        status(ui("Sending · ") + (job.offer.name ?? ui("File")), progress: Double(offset) / Double(max(1, job.offer.size ?? 0)))
         try sendChunks(job)
     }
     func receive(_ message: FilePacket, from peer: String) {
@@ -397,7 +417,7 @@ final class FileTransferWorker {
     private func sendChunks(_ job: Outgoing) throws {
         let size = job.offer.size!
         let capacity = job.offer.bulk == true ? BulkBlock.capacity : FilePacket.chunkSize
-        while outgoing === job && job.pending.count < min(job.chunkWindow, job.window.limit) && job.offset < size {
+        while outgoing === job && job.pending.count < min(job.chunkWindow, job.window.limit, job.window.inputLimit) && job.offset < size {
             let offset = job.offset
             let data = try job.handle.read(upToCount: min(capacity, Int(size - offset))) ?? Data()
             guard !data.isEmpty else { throw ClipError.invalid(ui("The file changed during transfer. Send it again.")) }
@@ -446,7 +466,9 @@ final class FileTransferWorker {
             return
         }
         let waiting = incoming?.writer == nil && incoming != nil || outgoing?.offset == 0 && outgoing?.finishing == false
-        if busy, now.timeIntervalSince(updated) > (waiting ? 120 : 30) { fail(ui("Transfer cancelled after a timeout.")) }
+        // A resumable transfer must survive the transport's 90 s idle detection.
+        let resumable = incoming?.resumable == true || outgoing?.resumable == true
+        if busy, now.timeIntervalSince(updated) > (waiting || resumable ? 120 : 30) { fail(ui("Transfer cancelled after a timeout.")) }
     }
 }
 
@@ -458,6 +480,12 @@ final class FileTransfer {
     private var pendingPackets = 0
     private var overloaded = false
     private var timer: Timer?
+    private(set) var transferSize: Int64?
+    private(set) var sending = false
+    func observeInput(_ ms: Double) {
+        guard busy && sending else { return }
+        queue.async { [self] in worker.observeInput(ms) }
+    }
     private(set) var busy = false
     private(set) var activeID: UUID?
     var send: ((String, FilePacket, @escaping (Bool) -> Void) -> Void)?
@@ -477,9 +505,10 @@ final class FileTransfer {
             }
         }
         worker.onStatus = { [weak self] text, progress, busy in
-            guard let self else { return }; let id = self.worker.activeID
+            guard let self else { return }; let id = self.worker.activeID, size = self.worker.transferSize, sending = self.worker.sending
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.transferSize = size; self.sending = sending
                 self.busy = busy; self.activeID = id; if !busy { self.overloaded = false }; self.onStatus?(text, progress, busy)
             }
         }
@@ -491,11 +520,11 @@ final class FileTransfer {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.checkTimeout() }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
     }
-    func offer(url: URL, to peer: String, id: UUID = UUID(), keeping source: DragSourceFile? = nil, preparePreview: Bool = false, bulk: Bool = false) throws {
+    func offer(url: URL, to peer: String, id: UUID = UUID(), keeping source: DragSourceFile? = nil, preparePreview: Bool = false, bulk: Bool = false, resumable: Bool = false) throws {
         guard !busy else { throw ClipError.invalid(ui("Finish the current file transfer first.")) }
         busy = true; onStatus?(ui("Preparing file…"), nil, true)
         queue.async { [self] in
-            do { try withExtendedLifetime(source) { try worker.offer(url: url, to: peer, id: id, preparePreview: preparePreview, bulk: bulk) } }
+            do { try withExtendedLifetime(source) { try worker.offer(url: url, to: peer, id: id, preparePreview: preparePreview, bulk: bulk, resumable: resumable) } }
             catch { worker.onStatus?(error.localizedDescription, nil, worker.busy) }
         }
     }

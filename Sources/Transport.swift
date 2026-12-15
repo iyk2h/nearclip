@@ -345,7 +345,7 @@ final class PeerLink {
     }
     private func scheduleInputRetry() {
         guard canRecoverInput, !closed, retryInputWork == nil, local.device < (remote?.device ?? "") else { return }
-        let delay = min(8.0, 0.5 * pow(2, Double(min(inputRetry, 4))))
+        let delay = min(8.0, 0.2 * pow(2, Double(min(inputRetry, 6))))
         inputRetry += 1
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.closed else { return }

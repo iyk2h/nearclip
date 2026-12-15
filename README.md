@@ -33,21 +33,17 @@ Turn on **Mouse & Keyboard** on both Macs. Allow Accessibility and Input Monitor
 
 Mouse, keyboard, and gesture sharing are beta features.
 
-## Send a file
+## Send files
 
-Click **Send File…** and choose a file. The other Mac asks where to save it.
+**Drag one file.** With mouse sharing on, drag a file from Finder across the screen edge. Drop it into a folder or a chat that accepts attachments. You can also pick up a file on the other Mac and bring it back. The original stays in place. Chat apps set their own size limits.
 
-With build 84 or later on the receiving Mac, you can use the shared mouse and keyboard to choose a folder and click **Receive**. Only enable input sharing between Macs you trust.
+**Send several items.** Choose **Send File…** and select up to 256 files or folders. NearClip sends them in order and packages each folder as a ZIP. Choose a destination and click **Receive** for each item. You can use the shared mouse and keyboard to do this. To retry only the items that did not arrive, choose **Retry Unsent Items…** in the menu bar.
 
-In build 82, you can choose up to 256 items in **Send File…**. NearClip sends them in order and turns each folder into a ZIP. Confirm each item in its save dialog. To retry a failed or interrupted selection, open the menu bar and choose **Retry Unsent Items…**.
+**Track a transfer.** Keep working while the file transfers. The menu bar icon shows progress. Open the menu for the percentage or an error message. Transfers of 16 MiB or more also show a brief size hint when they take longer than half a second.
 
-If both Macs run build 82, a manually accepted transfer can resume after a brief network interruption. Keep both apps open and reconnect within ten minutes. Dragged items still travel one at a time. NearClip never repeats a drop into an app after reconnecting.
+**After a disconnect.** Keep both apps open and reconnect within ten minutes. With build 85 on both Macs, NearClip can resume an accepted file transfer, including a Finder drop. If a chat drop loses its target, drag the verified file from NearClip’s **Files** section into the chat. NearClip never repeats an attachment automatically. Image previews use a separate channel and cannot resume.
 
-With build 81 or later on both Macs, you can send files larger than 2 GiB if the destination has enough space. NearClip automatically shares clipboard items up to 20 MiB. For larger text or images, click **Send Now** to share up to 128 MiB.
-
-With mouse sharing on, you can also drag a Finder file across the screen edge into a folder or a chat that accepts attachments. To bring a file back, pick it up in the other Mac’s Finder and keep holding the mouse button as you cross back. The original stays in place.
-
-Images can show a thumbnail while you drag. Release to send the original. If a chat declines a drop, drag the filename from NearClip’s **Files** section into the chat. Videos follow the same steps and the chat’s attachment limit still applies.
+Both Macs need build 81 or later for files over 2 GiB. Clipboard sharing has separate limits of 20 MiB for automatic sharing and 128 MiB for **Send Now**.
 
 ## Preferences and updates
 
