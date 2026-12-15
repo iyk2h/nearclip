@@ -100,12 +100,14 @@ struct ClipStamp: Codable, Comparable, Equatable {
 }
 
 struct ClipPayload: Codable, Equatable {
-    static let maxBytes = 20 * 1024 * 1024
+    static let legacyMaxBytes = 20 * 1024 * 1024
+    static let automaticLimit = 20 * 1024 * 1024
+    static let maxBytes = 128 * 1024 * 1024
     let type: String // public.utf8-plain-text or public.png
     let data: Data
     var label: String { type == "public.png" ? ui("image") : ui("text") }
     func validate() throws {
-        guard data.count <= Self.maxBytes, !data.isEmpty else { throw ClipError.invalid(ui("Clipboard items can be up to 20 MiB.")) }
+        guard data.count <= Self.maxBytes, !data.isEmpty else { throw ClipError.invalid(ui("Clipboard items can be up to 128 MiB.")) }
         guard type == "public.png" || type == "public.utf8-plain-text" else { throw ClipError.invalid(ui("This clipboard format isn’t supported.")) }
         if type == "public.utf8-plain-text", String(data: data, encoding: .utf8) == nil {
             throw ClipError.invalid(ui("Couldn’t read the text."))
@@ -174,18 +176,43 @@ final class SessionCipher {
         return data
     }
     // PeerLink serializes outbound frames. Consume this sequence only at socket submission.
-    func prepareClipboard(_ clip: ClipMessage) throws -> Data {
-        try encrypt(Envelope(sequence: sendSequence + 1, kind: "clip", clip: clip, clock: nil))
+    func prepareClipboard(_ clip: ClipMessage, offset: Int? = nil) throws -> Data {
+        if let offset {
+            let body = try BulkBlock.clipboard(clip, offset: offset).encoded()
+            return try encrypt(Envelope(sequence: sendSequence + 1, kind: "bulk", clip: nil, clock: nil, data: body))
+        }
+        return try encrypt(Envelope(sequence: sendSequence + 1, kind: "clip", clip: clip, clock: nil))
     }
     func commitClipboard() { sendSequence += 1 }
     private func encrypt(_ envelope: Envelope) throws -> Data {
-        let plain = try JSONEncoder().encode(envelope)
+        var plain: Data
+        if envelope.kind == "bulk", let body = envelope.data {
+            // NUL distinguishes this format from JSON inside the authenticated ciphertext.
+            plain = Data(capacity: 9 + body.count)
+            plain.append(0)
+            withUnsafeBytes(of: envelope.sequence.bigEndian) { plain.append(contentsOf: $0) }
+            plain.append(body)
+        } else {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.withoutEscapingSlashes]
+            plain = try encoder.encode(envelope)
+        }
         guard let sealed = try AES.GCM.seal(plain, using: outgoing).combined else { throw ClipError.invalid(ui("Encryption failed.")) }
         return sealed
     }
-    func open(_ data: Data) throws -> Envelope {
+    func open(_ data: Data, allowBulk: Bool = false) throws -> Envelope {
         let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: incoming)
-        let envelope = try JSONDecoder().decode(Envelope.self, from: plain)
+        let envelope: Envelope
+        if plain.first == 0 {
+            guard allowBulk, plain.count > 9, plain.count <= 9 + BulkBlock.maxEncodedSize else {
+                throw ClipError.invalid(ui("Invalid sharing message."))
+            }
+            let sequence = plain.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1, as: UInt64.self).bigEndian }
+            envelope = Envelope(sequence: sequence, kind: "bulk", clip: nil, clock: nil, data: plain.dropFirst(9))
+        } else {
+            envelope = try JSONDecoder().decode(Envelope.self, from: plain)
+            guard envelope.kind != "bulk" else { throw ClipError.invalid(ui("Invalid sharing message.")) }
+        }
         guard envelope.sequence == receiveSequence + 1 else { throw ClipError.invalid(ui("Duplicate or out-of-order message.")) }
         receiveSequence = envelope.sequence
         return envelope

@@ -39,7 +39,7 @@ enum ClipboardCodec {
               w > 0, h > 0, w <= 16000, h <= 16000, w * h <= 40_000_000,
               CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary) != nil,
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else {
-            throw ClipError.invalid(ui("Images must be under the 20 MiB and 40-million-pixel limits."))
+            throw ClipError.invalid(ui("Images can be up to 128 MiB and 40 million pixels."))
         }
     }
 
@@ -78,7 +78,10 @@ enum ClipboardCodec {
         if payload.type == "public.png" {
             guard payload.data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { throw ClipError.invalid(ui("Expected a PNG image.")) }
             try validateImage(payload.data)
-            tiff = NSBitmapImageRep(data: payload.data)?.tiffRepresentation
+            // Avoid a second full-size representation for large PNGs.
+            if payload.data.count <= ClipPayload.legacyMaxBytes {
+                tiff = NSBitmapImageRep(data: payload.data)?.tiffRepresentation
+            }
         }
         return Prepared(payload: payload, tiff: tiff)
     }
@@ -129,6 +132,7 @@ final class ClipboardSync {
     var onLocal: ((ClipMessage) -> Void)?
     var onActivity: ((String) -> Void)?
     var preventAppleRelay = true
+    var peerLimit = ClipPayload.maxBytes
     var connected = false { didSet { if oldValue != connected { baseline() } } }
     var enabled = true { didSet { baseline() } }
     private(set) var clock: UInt64 = 0
@@ -201,9 +205,20 @@ final class ClipboardSync {
             clock += 1; persistClock?(clock)
             let stamp = ClipStamp(counter: clock, device: device)
             current = stamp
-            onLocal?(ClipMessage(id: UUID(), stamp: stamp, payload: payload))
-            onActivity?(ui("Sent %1$@ · %2$@", "\(payload.label)", "\(Self.time())"))
+            publish(payload, stamp: stamp, force: force)
         } catch { onActivity?(error.localizedDescription) }
+    }
+    private func publish(_ payload: ClipPayload, stamp: ClipStamp, force: Bool) {
+        guard payload.data.count <= peerLimit else {
+            onActivity?(ui("Update NearClip on both Macs to share clipboard items over 20 MiB."))
+            return
+        }
+        guard force || payload.data.count <= ClipPayload.automaticLimit else {
+            onActivity?(ui("Large clipboard item. Choose Send Now to share it."))
+            return
+        }
+        onLocal?(ClipMessage(id: UUID(), stamp: stamp, payload: payload))
+        onActivity?(ui("Sent %1$@ · %2$@", payload.label, Self.time()))
     }
     @discardableResult func receive(_ message: ClipMessage) -> Bool {
         guard connected else { return false }
@@ -280,8 +295,7 @@ final class ClipboardSync {
                     self.clock += 1; self.persistClock?(self.clock)
                     let next = ClipStamp(counter: self.clock, device: self.device)
                     self.current = next; self.permit.advance()
-                    self.onLocal?(ClipMessage(id: UUID(), stamp: next, payload: payload))
-                    self.onActivity?(ui("Sent %1$@ · %2$@", "\(payload.label)", "\(Self.time())"))
+                    self.publish(payload, stamp: next, force: force)
                 } catch { self.onActivity?(error.localizedDescription) }
             }
         }

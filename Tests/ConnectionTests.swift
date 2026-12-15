@@ -205,6 +205,9 @@ func recoveryWakeTests() throws {
     try Check.that(NetworkNotice.classify(.dns(-65555)) == .recovering, "generic DNS authorization error does not misidentify privacy settings")
     try Check.that(NearbyPairing.failureMessage(.posix(.ETIMEDOUT)) == NetworkNotice.recovering.message, "pairing timeout uses the same factual recovery guidance")
     let code = try PairCode.create()
+    try refusedRouteRecovery(code: code)
+    try oneWayDiscoveryRecovery(code: code)
+    try legacyInboundRecovery(code: code)
     let server = try LocalTransport(code: code, device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", name: "Wake server", discovery: false)
     let client = try LocalTransport(code: code, device: "00000000-0000-0000-0000-000000000001", name: "Wake client", discovery: false)
     defer { server.stop(); client.stop() }
@@ -221,7 +224,7 @@ func recoveryWakeTests() throws {
     client.networkPathChanged(available: false)
     client.networkPathChanged(available: true)
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    client.reconnectNow()
+    client.reconnectNow(refreshDiscovery: true)
     try Check.that(connection == original && note == nil, "path changes and manual retry preserve a healthy authenticated connection and clear warnings")
     server.stop(); waitFor({ client.peerCount == 0 })
     client.networkPathChanged(available: false)
@@ -244,6 +247,91 @@ func recoveryWakeTests() throws {
     try Check.that(client.peerCount == 0, "stop cancels queued path recovery and ignores later wake events")
 }
 
+// The saved address can actively refuse TCP during startup or a peer restart.
+// It must release its connection slot before the 12-second handshake deadline.
+private func refusedRouteRecovery(code: String) throws {
+    let server = try LocalTransport(code: code, device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", name: "Starting", discovery: false)
+    let client = try LocalTransport(code: code, device: "00000000-0000-0000-0000-000000000001", name: "Retry", discovery: false)
+    defer { client.stop(); server.stop() }
+    var port: UInt16?, refused = false
+    server.onListening = { port = $0.rawValue }
+    server.start()
+    waitFor { port != nil }
+    guard let port else { throw ClipError.invalid("Unavailable retry test port") }
+    server.stop()
+    client.onStatus = { if $0 == NetworkNotice.refused.message { refused = true } }
+    client.setDirectPeer(DirectPeer(host: "127.0.0.1", port: port, device: server.device))
+    client.start()
+    waitFor({ refused }, seconds: 3)
+    try Check.that(refused && client.peerCount == 0, "a refused saved address reports a transport error before authentication")
+    server.start()
+    waitFor({ client.separateInputPeerCount == 1 && server.separateInputPeerCount == 1 }, seconds: 5)
+    try Check.that(client.separateInputPeerCount == 1 && server.separateInputPeerCount == 1,
+                   "a refused connection retries and restores input without waiting for handshake timeout")
+}
+
+// The saved destination refuses the preferred dialer. Only the other Mac
+// sees a valid service. Neither process gets a path change or a manual retry.
+private func oneWayDiscoveryRecovery(code: String) throws {
+    let primary = try LocalTransport(code: code, device: "00000000-0000-0000-0000-000000000001", name: "Primary", discovery: false)
+    let secondary = try LocalTransport(code: code, device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", name: "Secondary", discovery: false)
+    defer { primary.stop(); secondary.stop() }
+    var primaryPort: NWEndpoint.Port?, secondaryPort: NWEndpoint.Port?
+    var verified: [DirectPeer] = []
+    primary.onVerifiedRoute = { verified.append($0) }
+    primary.onListening = { primaryPort = $0 }
+    secondary.onListening = { secondaryPort = $0 }
+    primary.start(); secondary.start()
+    waitFor { primaryPort != nil && secondaryPort != nil }
+    guard let primaryPort, let secondaryPort else { throw ClipError.invalid("No test listeners") }
+    let stale = try NWListener(using: LocalTransport.parameters(), on: .any)
+    stale.newConnectionHandler = { $0.cancel() }
+    stale.start(queue: .main)
+    waitFor { stale.port != nil }
+    guard let oldPort = stale.port else { throw ClipError.invalid("No old port") }
+    stale.cancel()
+    primary.setDirectPeer(DirectPeer(host: "127.0.0.1", port: oldPort.rawValue, device: secondary.device))
+    primary.reconnectNow()
+    let started = ProcessInfo.processInfo.systemUptime
+    secondary.discovered(["only-on-secondary": (.hostPort(host: "127.0.0.1", port: primaryPort), primary.device)])
+    try Check.that(verified.isEmpty, "an unverified discovery result cannot replace the saved route")
+    waitFor({ secondary.separateInputPeerCount == 1 && primary.separateInputPeerCount == 1 }, seconds: 7)
+    try Check.that(secondary.separateInputPeerCount == 1 && primary.separateInputPeerCount == 1,
+                   "one-sided discovery restores input even when only the secondary Mac can dial")
+    print("MEASURE: one-sided discovery \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms on local TCP")
+    try Check.that(verified.count == 1 && verified.first?.port == secondaryPort.rawValue && verified.first?.device == secondary.device,
+                   "an incoming parent learns the authenticated listening port, never the ephemeral source port")
+    secondary.stop()
+    waitFor { primary.peerCount == 0 }
+    let retryStarted = ProcessInfo.processInfo.systemUptime
+    secondary.start() // No discovery result or saved address on this side.
+    waitFor({ primary.separateInputPeerCount == 1 && secondary.separateInputPeerCount == 1 }, seconds: 3)
+    try Check.that(primary.separateInputPeerCount == 1 && secondary.separateInputPeerCount == 1 && verified.count == 1,
+                   "the learned port reconnects without discovery or a new pairing")
+    print("MEASURE: learned route \(Int((ProcessInfo.processInfo.systemUptime - retryStarted) * 1000)) ms on local TCP")
+}
+
+private func legacyInboundRecovery(code: String) throws {
+    let id = "00000000-0000-0000-0000-000000000001"
+    let host = try LocalTransport(code: code, device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", name: "Receiving", discovery: false)
+    var port: NWEndpoint.Port?, learned: DirectPeer?
+    host.onListening = { port = $0 }
+    host.onVerifiedRoute = { learned = $0 }
+    host.start()
+    defer { host.stop() }
+    waitFor { port != nil }
+    guard let port else { throw ClipError.invalid("No legacy listener") }
+    // Simulate build 80. It offers an input port but has no syncPortProvider.
+    host.setDirectPeer(DirectPeer(host: "127.0.0.1", port: port.rawValue, device: id))
+    let client = PeerLink(connection: NWConnection(host: "127.0.0.1", port: port, using: LocalTransport.parameters()),
+                          secret: try PairCode.key(code), device: id, name: "Older Mac", expectedDevice: host.device)
+    defer { client.close() }
+    client.start()
+    waitFor { client.hasSeparateInput && host.separateInputPeerCount == 1 }
+    try Check.that(client.hasSeparateInput && host.separateInputPeerCount == 1 && learned == nil,
+                   "older inbound peers can share input without changing the saved port")
+}
+
 func staleRouteTests() throws {
     let code = try PairCode.create()
     let client = try LocalTransport(code: code, device: "00000000-0000-0000-0000-000000000001", name: "Route client", discovery: false)
@@ -257,14 +345,19 @@ func staleRouteTests() throws {
     server.onListening = { realPort = $0 }; server.start(); stalled.start(queue: .main)
     waitFor({ realPort != nil && stalled.port != nil })
     guard let realPort, let oldPort = stalled.port else { throw ClipError.invalid("Route fixture unavailable") }
+    var learned: DirectPeer?
+    client.onVerifiedRoute = { learned = $0 }
     client.setDirectPeer(DirectPeer(host: "127.0.0.1", port: oldPort.rawValue, device: server.device)); client.start()
     waitFor({ !held.isEmpty }, seconds: 2)
+    try Check.that(learned == nil, "TCP alone cannot teach the app a new paired address")
     let started = ProcessInfo.processInfo.systemUptime
     client.discovered(["fresh-service": (.hostPort(host: "127.0.0.1", port: realPort), server.device)])
     waitFor({ client.separateInputPeerCount == 1 && server.separateInputPeerCount == 1 }, seconds: 3)
     try Check.that(client.separateInputPeerCount == 1 && server.separateInputPeerCount == 1,
                    "fresh discovery authenticates input despite a stalled saved-address handshake")
     try Check.that(ProcessInfo.processInfo.systemUptime - started < 3, "working route does not wait for the twelve-second handshake deadline")
+    try Check.that(learned?.device == server.device && learned?.port == realPort.rawValue,
+                   "authenticated discovery replaces the stale direct destination")
     print("MEASURE: stalled-route recovery \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms on local TCP")
     for _ in 0..<5 { client.discovered(["fresh-service": (.hostPort(host: "127.0.0.1", port: realPort), server.device)]) }
     RunLoop.main.run(until: Date().addingTimeInterval(0.9))
@@ -364,7 +457,7 @@ func inputBurstNetworkTests() throws {
         if let data = try? packet.encoded() { received.append(data) }
         server.sendFeature(packet, to: remote)
     }
-    server.onClip = { clipboardArrived = $0.payload.data.count == ClipPayload.maxBytes }
+    server.onClip = { clipboardArrived = $0.payload.data.count == ClipPayload.legacyMaxBytes }
     server.start(); waitFor({ client?.hasSeparateInput == true && server.peerCount == 1 })
     try Check.that(client?.hasSeparateInput == true, "keyboard burst has an authenticated separate input channel")
     let sequence = (0..<4).flatMap { _ in [
@@ -377,7 +470,7 @@ func inputBurstNetworkTests() throws {
     ] }
     // Bulk encryption and writing must not gate the independently sequenced input window.
     client?.send(ClipMessage(id: UUID(), stamp: ClipStamp(counter: 1, device: remote),
-        payload: ClipPayload(type: "public.utf8-plain-text", data: Data(repeating: 65, count: ClipPayload.maxBytes))))
+        payload: ClipPayload(type: "public.utf8-plain-text", data: Data(repeating: 65, count: ClipPayload.legacyMaxBytes))))
     let start = ProcessInfo.processInfo.systemUptime
     for packet in sequence { client?.sendFeature(packet) { callbacks += 1; if !$0 { failed += 1 } } }
     client?.tick() // An interleaved keepalive must not race the cipher's sequence.

@@ -30,7 +30,20 @@ The encrypted `ready` envelope adds an optional `features` array:
 
 A peer without these capabilities continues to exchange clipboard messages. Never send a feature packet unless the authenticated peer advertised that capability. Missing features mean unsupported, not implicit consent.
 
-A `feature` envelope has a Base64 `data` field. Its decoded value is UTF-8 JSON with one payload field named `file`, `mouse`, `keyboard`, or `gesture`. Feature JSON is limited to 128 KiB. The transport queues at most 32 feature packets. File I/O accepts at most eight queued packets and cancels an overloaded transfer.
+A `feature` envelope has a Base64 `data` field. Its decoded value is UTF-8 JSON with one payload field named `file`, `mouse`, `keyboard`, or `gesture`. Feature JSON is limited to 128 KiB. The transport queues at most 32 feature packets. File I/O accepts at most 20 queued packets and cancels an overloaded transfer.
+
+## Binary transfers (build 81)
+
+Both peers must advertise `binary-bulk-v1` in the authenticated handshake. On the parent socket, an encrypted block carries these fields in order.
+
+1. A zero byte distinguishes the plaintext from a JSON envelope.
+2. An unsigned 64-bit big-endian sequence number uses the same counter as the JSON frames.
+3. An unsigned 16-bit big-endian length precedes a UTF-8 JSON header of 1–512 bytes.
+4. The remaining 1–262,144 bytes hold the raw payload.
+
+The header contains one object. The `file` object includes `id`, `offset`, and the Boolean `dragImage`. The `clipboard` object includes `id`, `offset`, `stamp`, `type`, and `total`. Offsets count bytes from zero. Only the last clipboard block may be shorter than 256 KiB. A new first block replaces the previous partial copy. The receiver checks the sender, stamp, type, size and exact next offset before appending. It discards unfinished copies on a `clip-cancel` message, a disconnect or 90 seconds without progress.
+
+The automatic clipboard limit is 20 MiB. Explicit sends can reach 128 MiB over this channel. A peer without this capability uses the original JSON clipboard envelope up to 20 MiB.
 
 ## File transfer
 
@@ -38,9 +51,9 @@ A file packet contains `kind` and UUID `id`. Optional fields are `name`, signed 
 
 | Kind | Fields and meaning |
 | --- | --- |
-| `offer` | Basename and size, from 0 through 2 GiB. No file is created yet. |
-| `accept` | Recipient chose a destination. Optional integer `chunkWindow` allows 1–3 outstanding chunks. If absent, send one at a time. |
-| `chunk` | Exact next offset and 1–49,152 bytes. Acknowledge each chunk in order. |
+| `offer` | Basename and size, up to 2 GiB on the original protocol. With `bulk: true`, any nonnegative signed 64-bit size is valid. No file is created yet. |
+| `accept` | Recipient chose a destination. Echo the offer’s `bulk` flag. The `chunkWindow` permits 1–3 outstanding chunks on the original protocol or 1–16 with binary blocks. If absent, send one at a time. |
+| `chunk` | Exact next offset and 1–49,152 bytes in JSON or 1–262,144 bytes in a binary block. Acknowledge each chunk in order. |
 | `ack` | Next expected offset after the recipient wrote and hashed the chunk. |
 | `finish` | SHA-256 of the full stream. Size and digest must match. |
 | `complete` | Destination was committed successfully. |
@@ -50,7 +63,7 @@ Unanswered offers expire after 120 seconds. Active transfers expire after 30 sec
 
 The recipient chooses the complete destination path. Sender names cannot contain separators, colons, control characters, dot-only names, or more than 255 UTF-8 bytes. A port must also reject its platform's reserved filenames and handle case-insensitive collisions.
 
-The macOS adapter creates a private, exclusive temporary file in the destination directory, writes and verifies it, adds quarantine metadata, and atomically creates the destination without replacing an existing path. It requires a filesystem that supports hard links and extended attributes. It does not restore executable bits or open received files. Cancel/failure removes the partial file during normal operation. An abrupt process crash can leave a private `.nearclip-*.part` file.
+The macOS adapter checks free space on the opened destination volume. It creates a private, exclusive temporary file in the destination directory, writes and verifies it, adds quarantine metadata, and atomically creates the destination without replacing an existing path. It requires a filesystem that supports hard links and extended attributes. It does not restore executable bits or open received files. Cancel/failure removes the partial file during normal operation. An abrupt process crash can leave a private `.nearclip-*.part` file.
 
 Windows needs an equivalent exclusive commit, reserved-name checks, and attachment security metadata such as Mark of the Web. Do not silently weaken these checks to make a transfer succeed.
 
@@ -95,6 +108,10 @@ Each active peer sends a heartbeat every 500 ms. A request times out after one s
 On macOS, Control–Option–Escape disables mouse sharing. Capture uses a session event tap; generated events carry a marker to avoid recapture. The app requests Accessibility and Input Monitoring only when the user enables mouse sharing. It also stops input on sleep, session deactivation, and the available screen-lock notification. Permission, lock-screen, and secure-input behavior still require physical-device validation.
 
 Build 16 negotiates `input-channel-v1`. When both peers support it, the encrypted parent `ready.data` contains Base64-encoded JSON `{"port": <nonzero UInt16>}`. The lower device ID dials that port on the existing connection's resolved remote host. No extra Bonjour service or unencrypted input endpoint is advertised.
+
+Build 81 adds an optional `syncPort` to that encrypted JSON object. It identifies the persistent parent listener. The client uses the actual remote endpoint of an authenticated outbound connection. On an inbound connection, it uses the resolved host and the peer's authenticated `syncPort`. If the field is missing or zero, the receiver keeps its existing address. It never saves the incoming TCP source port or the input port as a reconnect destination. A route update must match the saved device ID.
+
+The lower device ID tries first. After 4.5 seconds either Mac can initiate the parent connection through Bonjour or the saved address. A manual retry skips this delay while offline. The lower device ID still initiates the separate input channel. The two channels can start from opposite Macs.
 
 The child secret is HKDF-SHA256 of the pairing key, with sorted-key JSON for the device-sorted array of both parent hellos as salt, info `NearClip authenticated input channel v1`, and 32 output bytes. The child performs the usual hello/ready exchange with fresh nonces, expected peer identity, independent directional cipher keys, and sequence counters. It advertises only mouse and keyboard capabilities. Every child frame is limited to 4 KiB; files and clipboard are rejected. The peer is published only after both connections authenticate.
 

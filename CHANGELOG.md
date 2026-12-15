@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4 build 81
+
+NearClip can reconnect when only one Mac can find the other. It retries sooner after a refused connection and remembers the working address after it verifies the paired Mac. Update both Macs so either one can restore the connection.
+
+You can turn on **Mouse & Keyboard** while your paired Mac is offline. Sharing starts when that Mac reconnects and both sides are ready.
+
+With build 81 on both Macs, drag or send a file larger than 2 GiB. NearClip checks free space before it accepts the file. Files and large clipboard items use encrypted 256 KiB blocks.
+
+Automatic clipboard sharing stays at 20 MiB. Use **Send Now** for text or images up to 128 MiB. The 40-million-pixel image limit still applies.
+
 ## 0.4.4 build 80
 
 Keep shared keyboard input active when macOS Secure Input is enabled on the receiving Mac, including non-browser password fields and system prompts where macOS accepts posted events. Update both Macs. If macOS blocks synthetic input in a protected system prompt, type directly on the Mac showing the prompt.

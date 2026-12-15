@@ -79,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var window: NSWindow!
     private var sync: ClipboardSync!
     private var transport: LocalTransport?
+    private var awaitingWake = false
     private var pairing: NearbyPairing?
     private var code = ""
     private var device = ""
@@ -127,6 +128,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var sharingContent: NSView!
     private var access = PairingAccess(hasTrustedPeer: false)
     private var pairedName: String?
+    // Only a saved pairing or an authenticated connection supplies this identity.
+    private var pairedInputDevice: String?
+    private var offlineInputDevice: String? {
+        guard enabled, access.hasTrustedPeer, featurePeer == nil, peers.isEmpty,
+              !confirmingForget, pairing?.busy != true, let id = pairedInputDevice,
+              id != device, UUID(uuidString: id) != nil else { return nil }
+        return id
+    }
     private var discoveryDeadline: Timer?
     private var verificationAlert: NSAlert?
     private var toggle: NSButton!
@@ -742,6 +751,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         localAddress.stringValue = "my-mac.local:54321"
         if CommandLine.arguments.contains("--connected") || CommandLine.arguments.contains("--offline") {
             pairedName = "Studio MacBook Pro"; access = PairingAccess(hasTrustedPeer: true)
+            pairedInputDevice = "B0000000-0000-0000-0000-000000000001"
         }
         if CommandLine.arguments.contains("--connected") { peers = ["Studio MacBook Pro"]; lastActivity = ui("Received text · 14:32:08") }
         if CommandLine.arguments.contains("--nearby") {
@@ -788,6 +798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             do {
                 try KeyStore.save(code); self.mouse.stop(); self.code = code; self.sync.resetSession()
                 UserDefaults.standard.set(try self.pendingRoute.map { try JSONEncoder().encode($0) }, forKey: "directPeer")
+                self.pairedInputDevice = self.pendingRoute?.device
                 self.pendingRoute = nil
                 self.pairedName = name; UserDefaults.standard.set(name, forKey: "pairedMacName")
                 self.completedPairing()
@@ -837,7 +848,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 UserDefaults.standard.set(Int(port.rawValue), forKey: "transferPort")
             }
             if access.hasTrustedPeer, let data = UserDefaults.standard.data(forKey: "directPeer"), let peer = try? JSONDecoder().decode(DirectPeer.self, from: data) {
+                pairedInputDevice = peer.device
                 transport.setDirectPeer(peer)
+                transport.onVerifiedRoute = { [weak self, weak transport] route in
+                    guard let self, let transport, self.transport === transport,
+                          self.access.hasTrustedPeer, route.device == peer.device,
+                          let data = try? JSONEncoder().encode(route) else { return }
+                    UserDefaults.standard.set(data, forKey: "directPeer")
+                }
             }
             transport.clockProvider = { [weak self] in self?.sync.clock ?? 0 }
             transport.onClock = { [weak self] clock in self?.sync.observe(clock: clock) }
@@ -1069,7 +1087,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 UserDefaults.standard.removeObject(forKey: "directPeer")
                 UserDefaults.standard.removeObject(forKey: "pairedMacName")
             }
-            mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil
+            mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil; pairedInputDevice = nil
             access = PairingAccess(hasTrustedPeer: false, previouslyPaired: true)
             hideSetupAfterAuthentication = false
             discoveryDeadline?.invalidate()
@@ -1099,18 +1117,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         refresh()
     }
     @objc private func retry() {
-        if let transport { transport.reconnectNow() } else { restartTransport() }
+        if resumeAfterSleepIfNeeded() { refresh(); return }
+        if let transport { transport.reconnectNow(refreshDiscovery: true) } else { restartTransport() }
         if access.isOpen { pairing?.stop(); hasLocalAddress = false; pairing?.start() }
         refresh()
     }
-    @objc private func willSleep() { mouse?.suspend(.sleep); files.cancel(); sync?.stop(); transport?.stop(); pairing?.stop(); sync?.connected = false }
-    @objc private func didWake() { sync?.baseline(); sync?.start(); restartTransport(); mouse?.resume(.sleep); if access.isOpen { pairing?.start() } }
+    @objc private func willSleep() {
+        awaitingWake = true
+        mouse?.suspend(.sleep); files.cancel(); sync?.stop(); transport?.stop(); pairing?.stop(); sync?.connected = false
+    }
+    // A stopped transport ignores reconnectNow(). Whichever wake signal comes
+    // first restarts it once, without clearing screen-lock or session guards.
+    @discardableResult private func resumeAfterSleepIfNeeded() -> Bool {
+        guard awaitingWake, !terminating else { return false }
+        awaitingWake = false
+        sync?.baseline(); sync?.start(); restartTransport(); mouse?.resume(.sleep)
+        if access.isOpen { pairing?.start() }
+        return true
+    }
+    @objc private func didWake() { resumeAfterSleepIfNeeded() }
     @objc private func displaySlept() { mouse?.suspend(.displaySleep) }
-    @objc private func displayWoke() { mouse?.resume(.displaySleep) }
+    @objc private func displayWoke() { resumeAfterSleepIfNeeded(); mouse?.resume(.displaySleep) }
     @objc private func sessionDeactivated() { mouse?.suspend(.inactiveSession) }
-    @objc private func sessionActivated() { mouse?.resume(.inactiveSession) }
+    @objc private func sessionActivated() { resumeAfterSleepIfNeeded(); mouse?.resume(.inactiveSession) }
     @objc private func screenLocked() { mouse?.suspend(.screenLock) }
-    @objc private func screenUnlocked() { mouse?.resume(.screenLock) }
+    @objc private func screenUnlocked() { resumeAfterSleepIfNeeded(); mouse?.resume(.screenLock) }
     @objc private func displaysChanged() { mouse?.endSession(reason: .layoutChanged) }
     @objc private func copyAddress() {
         guard !preview, hasLocalAddress else { return }
@@ -1233,6 +1264,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         require(!mouse.enabled, "wake callbacks cannot resume before screen unlock")
         screenUnlocked()
         require(mouse.enabled, "unlock callback restores input readiness for the same peer")
+        screenLocked(); willSleep(); displayWoke()
+        require(!awaitingWake && !mouse.enabled, "display wake repairs missed system wake but respects the screen lock")
+        screenUnlocked()
+        require(mouse.enabled && !resumeAfterSleepIfNeeded(), "a late wake does not replace the recovered session")
+        willSleep(); sessionActivated()
+        require(!awaitingWake && mouse.enabled, "session activation recovers a stopped transport after sleep")
+        willSleep(); retry()
+        require(!awaitingWake && mouse.enabled, "Find Mac Again recovers even if the wake notification was missed")
         displaySlept(); stopInput(); displayWoke()
         require(!mouse.enabled && mouseToggle.state == .off, "explicit stop while suspended stays off after wake")
         require(menuMouseToggle.isEnabled && menuMouseToggle.state == .off, "menu bar offers input sharing for an eligible connected peer")
@@ -1388,6 +1427,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             require(!window.isVisible && menuStatus.title == ui("Connected · %1$@", "Desk Mac"), "background reconnect names the live peer without opening a window")
             updateConnectedMacs([])
             require(!window.isVisible && menuStatus.title == ui("Offline · %1$@", "Desk Mac") && menuForget.isEnabled, "offline peer can be identified and forgotten from the menu")
+            mouse.stop()
+            updateFeaturePeer([])
+            let savedID = UUID().uuidString
+            pairedInputDevice = savedID
+            refresh()
+            require(mouseToggle.isEnabled && menuMouseToggle.isEnabled && !mouse.sharingRequested, "offline paired Mac can opt in again after an explicit stop")
+            mouseToggle.state = .on; toggleMouse()
+            require(mouse.sharingRequested && !mouse.enabled && mouse.peer == nil && inputStatusLabel.stringValue == ui("Waiting for connection"), "offline switch saves a choice without capturing local input")
+            toggleMouseFromMenu()
+            require(!mouse.sharingRequested && mouseToggle.isEnabled, "menu can revoke and re-enable the offline choice")
+            toggleMouseFromMenu()
+            updateFeaturePeer([ConnectedPeer(device: savedID, name: "Desk Mac", connection: UUID(), features: Set(SharingFeature.supported))])
+            require(mouse.enabled && !mouse.remoteEnabled && mouse.mode == .local, "same paired Mac reconnects without restoring remote control")
+            updateFeaturePeer([])
+            mouse.stop()
+            toggleSharing()
+            require(!mouseToggle.isEnabled && !menuMouseToggle.isEnabled, "global pause prevents offline opt-in")
+            toggleSharing()
             NSApp.sendAction(menuPair.action!, to: menuPair.target, from: menuPair)
             require(window.isVisible && access.isOpen && access.hasTrustedPeer, "menu pairing opens setup and retains the existing pairing")
             cancelDiscovery()
@@ -1403,6 +1460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let forgetDeadline = Date().addingTimeInterval(2)
             while confirmingForget && Date() < forgetDeadline { try? await Task.sleep(nanoseconds: 10_000_000) }
             require(!access.hasTrustedPeer && !access.isOpen && menuForget.isHidden && !unpairedView.isHidden, "forgetting clears the peer without accepting new invitations")
+            require(offlineInputDevice == nil && !mouseToggle.isEnabled && !menuMouseToggle.isEnabled, "forgetting removes the offline input target")
             window.orderOut(nil)
             presentAtLaunch(afterIdleUpdate: false)
             require(!window.isVisible && menuStatus.title == ui("No paired Mac"), "a deliberately unpaired Mac stays in the menu bar")
@@ -1456,6 +1514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     func applicationDidBecomeActive(_ notification: Notification) {
         guard window != nil else { return }
+        resumeAfterSleepIfNeeded()
         recheckPermissions()
     }
     @objc private func changeCloseBehavior() { closeBehavior = CloseBehavior(rawValue: closePicker.indexOfSelectedItem) ?? .ask; refresh() }
@@ -1527,7 +1586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func quit() { automaticRestartRequested = false; NSApp.terminate(nil) }
     @objc private func help() {
         let dialog = NSAlert(); dialog.messageText = ui("Connect two Macs")
-        dialog.informativeText = ui("Open NearClip on both Macs and join the same network. Choose Connect and compare the six digits. If they match, confirm on both Macs. Copy text or an image, then paste it on the other Mac.\n\nAllow Local Network and paste access when prompted. You can change permissions in System Settings. Guest networks may block connections between devices.\n\nClipboard items can be up to 20 MiB. Images can contain up to 40 million pixels. To share something copied before connecting or while paused, choose Send Now. Items marked private by password managers are skipped.")
+        dialog.informativeText = ui("Open NearClip on both Macs and join the same network. Choose Connect and compare the six digits. If they match, confirm on both Macs. Copy text or an image, then paste it on the other Mac.\n\nAllow Local Network and paste access when prompted. You can change permissions in System Settings. Guest networks may block connections between devices.\n\nNearClip automatically shares up to 20 MiB. Choose Send Now for larger items up to 128 MiB or for items copied while paused or offline. Images can contain up to 40 million pixels. Items marked private by password managers are skipped.")
         dialog.informativeText += ui("\n\nOpen Screen Layout to arrange the Macs. Enable mouse and keyboard sharing on both, then push the pointer against the shared edge. Press %1$@ to return the pointer or %2$@ to turn off input sharing. To send a file, choose Send File. The recipient chooses where to save it.", mouse.bindings.bringBack.label, mouse.bindings.stop.label)
         dialog.addButton(withTitle: ui("OK")); dialog.runModal()
     }
@@ -1575,7 +1634,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                   self.draggingFile == nil,
                   let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                   values.isRegularFile == true, values.isSymbolicLink == false,
-                  let size = values.fileSize, size <= FilePacket.maxSize else { return false }
+                  let size = values.fileSize else { return false }
+            guard size <= FilePacket.sizeLimit(bulk: peer.features.contains(SharingFeature.bulk)) else {
+                self.fileLabel.stringValue = ui("Update NearClip on both Macs to send files over 2 GiB.")
+                return false
+            }
             self.draggingFile = (source, peer.connection)
             if self.mouse.startFileDrag(named: url.lastPathComponent, at: point) { return true }
             self.draggingFile = nil
@@ -1626,7 +1689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                   let size = try? drag.source.url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                   FilePacket.canPrepareImage(name: drag.source.url.lastPathComponent, size: Int64(size)) else { return }
             do {
-                try self.dragImages.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source, preparePreview: true)
+                try self.dragImages.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source, preparePreview: true, bulk: peer.features.contains(SharingFeature.bulk))
                 self.preparingImageID = id
             } catch { /* The release can still use the regular file transfer. */ }
         }
@@ -1646,7 +1709,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 self.dragImages.decline(id: id)
             }
             self.directDrop = true
-            do { try self.files.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source) }
+            do { try self.files.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source, bulk: peer.features.contains(SharingFeature.bulk)) }
             catch {
                 self.directDrop = false
                 _ = self.outgoingReceipts.finish(id)
@@ -1966,6 +2029,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let parentChanged = previous?.connection != next?.connection
         let inputChanged = parentChanged || previous?.inputReady != next?.inputReady || previous?.inputSession != next?.inputSession
         featurePeer = next
+        if let next { pairedInputDevice = next.features.contains(SharingFeature.mouse) ? next.device : nil }
+        sync?.peerLimit = peers.allSatisfy { $0.features.contains(SharingFeature.bulk) } ? ClipPayload.maxBytes : ClipPayload.legacyMaxBytes
         if parentChanged || idlePeerCount != peers.count {
             idleGate = IdleUpdateGate(now: ProcessInfo.processInfo.systemUptime)
             idlePeerCount = peers.count
@@ -2225,7 +2290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuSendFile?.isEnabled = fileButton.isEnabled
         fileActions?.isHidden = fileCancel.isHidden && revealButton.isHidden
         swapScreens.isEnabled = supportsMouse && !mouse.active
-        mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse)
+        mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse) || offlineInputDevice != nil
         inputTitle.stringValue = featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse ? ui("Mouse & Keyboard") : ui("Mouse")
         mouseToggle.state = mouse.sharingRequested ? .on : .off
         inputShortcuts.isHidden = !mouse.sharingRequested
@@ -2256,6 +2321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 mouseHint.stringValue = permissions.granted && mouse.offReason != .permissions ? ui("Preference saved. Sharing resumes when this Mac reconnects.") : ui("Open Screen Layout to review permissions.")
             }
         }
+        else if offlineInputDevice != nil { mouseHint.stringValue = ui("Turn on sharing now to start when your paired Mac reconnects.") }
         else if !supportsMouse { mouseHint.stringValue = ui("Connect to share your pointer and keyboard.") }
         else if !mouse.enabled { mouseHint.stringValue = mouseSetupError ?? (mouse.keyboardSupported ? ui("Turn on sharing on both Macs.") : ui("Update the other Mac to share the keyboard.")) }
         else if let pause = mouse.inputPauseMessage { mouseHint.stringValue = pause }
@@ -2290,11 +2356,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func toggleMouse() { setMouseSharing(mouseToggle.state == .on) }
     private func setMouseSharing(_ requested: Bool) {
         mouseSetupError = nil
-        if requested, enabled, let peer = featurePeer,
-           peer.features.contains(SharingFeature.mouse), !peer.inputReady {
-            mouse.requestSharingWhenConnected(to: peer.device)
-            refresh()
-            return
+        if requested {
+            guard enabled else { refresh(); return }
+            if let device = offlineInputDevice {
+                mouse.requestSharingWhenConnected(to: device)
+                if !resumeAfterSleepIfNeeded() { transport?.reconnectNow(refreshDiscovery: true) }
+                refresh()
+                return
+            }
+            guard let peer = featurePeer, peer.features.contains(SharingFeature.mouse) else { refresh(); return }
+            if !peer.inputReady {
+                mouse.requestSharingWhenConnected(to: peer.device)
+                refresh()
+                return
+            }
         }
         do { try mouse.setEnabled(requested) }
         catch {
@@ -2335,7 +2410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func sendFile() {
         guard !preview, enabled, let peer = featurePeer, peer.features.contains(SharingFeature.files), !files.busy, sendPanel == nil else { return }
         let panel = NSOpenPanel(); panel.title = ui("Choose a File to Send"); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        panel.message = ui("Send one file up to 2 GiB. The original stays on this Mac.")
+        panel.message = ui("Choose one file. The original stays on this Mac.")
         sendPanel = panel
         updateSharingUI()
         presentFilePanel(panel) { [weak self] response in
@@ -2343,7 +2418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self.sendPanel = nil
             defer { self.updateSharingUI() }
             guard response == .OK, let url = panel.url, self.enabled, !self.files.busy, self.featurePeer?.connection == peer.connection else { return }
-            do { try self.files.offer(url: url, to: peer.device) } catch { self.alert(error.localizedDescription) }
+            do { try self.files.offer(url: url, to: peer.device, bulk: peer.features.contains(SharingFeature.bulk)) } catch { self.alert(error.localizedDescription) }
         }
     }
     private func presentFilePanel(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {

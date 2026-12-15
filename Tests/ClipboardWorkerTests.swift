@@ -27,6 +27,19 @@ func clipboardWorkerTests() throws {
     worker.resume()
     try waitForClipboardIdle([sync])
     try Check.that(sent.count == 1 && sent[0].payload.data == Data("latest".utf8), "clipboard worker coalesces rapid copies and never publishes stale contents")
+    // Exercise the production background path without touching the general pasteboard.
+    let largeText = String(repeating: "x", count: ClipPayload.automaticLimit + 1)
+    board.clearContents(); board.setString(largeText, forType: .string)
+    let beforeLarge = sent.count
+    sync.poll(); try waitForClipboardIdle([sync])
+    try Check.that(sent.count == beforeLarge, "a large copy stays local without Send Now")
+    sync.peerLimit = ClipPayload.legacyMaxBytes
+    sync.poll(force: true); try waitForClipboardIdle([sync])
+    try Check.that(sent.count == beforeLarge, "Send Now respects the older Mac's clipboard limit")
+    sync.peerLimit = ClipPayload.maxBytes
+    sync.poll(force: true); try waitForClipboardIdle([sync])
+    try Check.that(sent.count == beforeLarge + 1 && sent.last?.payload.data == Data(largeText.utf8),
+                   "Send Now re-reads and shares the large item once with a capable peer")
     let png = try fixturePNG()
     let incoming = ClipMessage(id: UUID(), stamp: ClipStamp(counter: sync.clock + 1, device: "remote"), payload: ClipPayload(type: "public.png", data: png))
     _ = sync.receive(incoming)
