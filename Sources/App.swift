@@ -144,6 +144,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var menuPair: NSMenuItem!
     private var menuForget: NSMenuItem!
     private var menuSendFile: NSMenuItem!
+    private var menuRetryFiles: NSMenuItem!
+    private var menuFileNotice: NSMenuItem!
+    private var menuConnectionIssue: NSMenuItem!
+    private var unsent: (peer: String, urls: [URL])?
+    private func clearTransfers() {
+        files.cancel(); unsent = nil
+        menuRetryFiles?.isHidden = true; menuFileNotice?.isHidden = true
+    }
+    private func fileNotice(_ message: String?) {
+        menuFileNotice?.title = message ?? ""
+        menuFileNotice?.isHidden = message == nil
+    }
     private var preferencesForget: NSButton!
     private var unpairedView: NSView!
     private var hideSetupAfterAuthentication = false
@@ -326,12 +338,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let menu = NSMenu()
         menuStatus = NSMenuItem(title: ui("Waiting for a connection"), action: nil, keyEquivalent: ""); menu.addItem(menuStatus)
         menuStatus.isEnabled = false
+        menuConnectionIssue = item("", #selector(showWindow), menu: menu)
+        menuConnectionIssue.isHidden = true
         menu.addItem(.separator())
         menuPair = item(ui("Pair a Mac…"), #selector(pairMac), menu: menu)
         menuForget = item(ui("Forget Paired Mac…"), #selector(forgetPairing), menu: menu)
         menu.addItem(.separator())
         menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
         menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
+        menuRetryFiles = item(ui("Retry Unsent Items…"), #selector(retryFiles), menu: menu)
+        menuRetryFiles.isHidden = true
+        menuFileNotice = item("", #selector(showWindow), menu: menu)
+        menuFileNotice.isHidden = true
         menuSend = item(ui("Send Current Clipboard"), #selector(sendNow), menu: menu)
         let input = NSMenu(title: ui("Mouse & Keyboard"))
         input.autoenablesItems = false
@@ -796,7 +814,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         pairing.onPaired = { [weak self] code, name in
             guard let self else { return }
             do {
-                try KeyStore.save(code); self.mouse.stop(); self.code = code; self.sync.resetSession()
+                try KeyStore.save(code); self.clearTransfers(); self.mouse.stop(); self.code = code; self.sync.resetSession()
                 UserDefaults.standard.set(try self.pendingRoute.map { try JSONEncoder().encode($0) }, forKey: "directPeer")
                 self.pairedInputDevice = self.pendingRoute?.device
                 self.pendingRoute = nil
@@ -872,6 +890,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 guard let self, peer == self.featurePeer?.device else { return }
                 if let receipt = packet.dropReceipt {
                     if self.outgoingReceipts.finish(receipt.id) {
+                        switch receipt.outcome {
+                        case .appAccepted, .savedToFolder: self.fileNotice(nil)
+                        case .appDeclined: self.fileNotice(ui("Drop declined. Drag again on the receiving Mac."))
+                        case .noTarget: self.fileNotice(ui("No drop target. Try a Finder folder."))
+                        case .transferFailed: self.fileNotice(ui("File transfer failed. Try again."))
+                        case .unconfirmed: self.fileNotice(ui("Drop unconfirmed. Check the other Mac."))
+                        }
                         self.dropLog.notice("peer_drop_result id=\(receipt.id.uuidString, privacy: .public) outcome=\(receipt.outcome.rawValue, privacy: .public)")
                     }
                     return
@@ -978,6 +1003,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else if access.hasTrustedPeer { menuText = ui("Offline · %1$@", pairedName ?? ui("Saved Mac")) }
         else { menuText = ui("No paired Mac") }
         menuStatus?.title = menuText
+        menuConnectionIssue?.title = networkNote ?? ""
+        menuConnectionIssue?.isHidden = !peers.isEmpty || !access.hasTrustedPeer || networkNote == nil
         menuPair?.title = access.hasTrustedPeer ? ui("Pair Another Mac…") : ui("Pair a Mac…")
         menuForget?.isHidden = !access.hasTrustedPeer
         menuForget?.isEnabled = access.hasTrustedPeer && !busy && !confirmingForget
@@ -1087,7 +1114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 UserDefaults.standard.removeObject(forKey: "directPeer")
                 UserDefaults.standard.removeObject(forKey: "pairedMacName")
             }
-            mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil; pairedInputDevice = nil
+            clearTransfers(); mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil; pairedInputDevice = nil
             access = PairingAccess(hasTrustedPeer: false, previouslyPaired: true)
             hideSetupAfterAuthentication = false
             discoveryDeadline?.invalidate()
@@ -1111,7 +1138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             discardPreparedDrop()
             dragImages.cancel()
             appDrop = nil; approvedDropDirectory = nil; fileDestination = nil
-            files.cancel()
+            clearTransfers()
         }
         if !preview { UserDefaults.standard.set(enabled, forKey: "enabled") }
         refresh()
@@ -1124,7 +1151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     @objc private func willSleep() {
         awaitingWake = true
-        mouse?.suspend(.sleep); files.cancel(); sync?.stop(); transport?.stop(); pairing?.stop(); sync?.connected = false
+        mouse?.suspend(.sleep); files.disconnected(); sync?.stop(); transport?.stop(); pairing?.stop(); sync?.connected = false
     }
     // A stopped transport ignores reconnectNow(). Whichever wake signal comes
     // first restarts it once, without clearing screen-lock or session guards.
@@ -1796,6 +1823,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard let self, let image = self.preparedDrop, !image.usesFileTransfer, let url, image.transferURL == url else { return }
             self.completePreparedDrop(image, received: url)
         }
+        files.onFailedItems = { [weak self] peer, urls in
+            guard let self, self.enabled, self.pairedInputDevice == peer || self.featurePeer?.device == peer else { return }
+            self.unsent = urls.isEmpty ? nil : (peer, urls)
+            self.menuRetryFiles?.isHidden = urls.isEmpty
+        }
         files.send = { [weak self] peer, packet, reply in
             guard let transport = self?.transport else { reply(false); return }
             transport.sendFeature(FeaturePacket(file: packet), to: peer, completion: reply)
@@ -2022,6 +2054,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func finishAppDrop(accepted: Bool, url: URL) {
         fileLabel.stringValue = accepted ? Self.fileHint : ui("Drag the file below into your app.")
         showReceivedFile(accepted ? nil : url, forRetry: !accepted)
+        fileNotice(accepted ? nil : ui("Drag the received file again…"))
     }
     private func updateFeaturePeer(_ peers: [ConnectedPeer]) {
         let next = peers.count == 1 ? peers.first : nil
@@ -2037,9 +2070,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         if inputChanged { lastFileDropID = nil; discardPreparedDrop(); preparingImageID = nil; dragImages.disconnected(); appDrop = nil; fileDestination = nil; approvedDropDirectory = nil }
         if parentChanged {
+            if !outgoingReceipts.ids.isEmpty { fileNotice(ui("Drop unconfirmed. Check the other Mac.")) }
             for id in outgoingReceipts.ids { dropLog.notice("peer_drop_unconfirmed id=\(id.uuidString, privacy: .public)") }
             outgoingReceipts = PendingDropReceipts(); incomingReceipts = PendingDropReceipts(); folderDropID = nil
             files.disconnected()
+            if let next, enabled { files.reconnected(next) }
         }
         if inputChanged {
             inputHealth = nil
@@ -2288,6 +2323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else { gestureHint.stringValue = ui("For Spaces and Mission Control, swipe with the finger count set on the controlling Mac. Gestures are in beta.") }
         fileButton.isEnabled = enabled && supportsFiles && !files.busy && sendPanel == nil
         menuSendFile?.isEnabled = fileButton.isEnabled
+        menuRetryFiles?.isEnabled = fileButton.isEnabled && unsent?.peer == featurePeer?.device
         fileActions?.isHidden = fileCancel.isHidden && revealButton.isHidden
         swapScreens.isEnabled = supportsMouse && !mouse.active
         mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse) || offlineInputDevice != nil
@@ -2407,18 +2443,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func stopInput() { mouse?.stop(); if window != nil { refresh() } }
     @objc private func accessibilitySettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!) }
     @objc private func inputSettings() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")!) }
+    @objc private func retryFiles() {
+        guard let unsent, let peer = featurePeer, enabled, peer.device == unsent.peer, !files.busy else { return }
+        let panel = NSAlert()
+        panel.messageText = ui("Retry unsent items?")
+        panel.informativeText = unsent.urls.prefix(6).map { $0.lastPathComponent }.joined(separator: "\n") +
+            (unsent.urls.count > 6 ? "\n…" : "")
+        panel.addButton(withTitle: ui("Retry")); panel.addButton(withTitle: ui("Cancel"))
+        guard panel.runModal() == .alertFirstButtonReturn, enabled, featurePeer?.connection == peer.connection,
+              !files.busy, self.unsent?.urls == unsent.urls else { return }
+        self.unsent = nil; menuRetryFiles.isHidden = true
+        files.sendSelection(unsent.urls, to: peer)
+    }
     @objc private func sendFile() {
         guard !preview, enabled, let peer = featurePeer, peer.features.contains(SharingFeature.files), !files.busy, sendPanel == nil else { return }
-        let panel = NSOpenPanel(); panel.title = ui("Choose a File to Send"); panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        panel.message = ui("Choose one file. The original stays on this Mac.")
+        let panel = NSOpenPanel(); panel.title = ui("Send Files"); panel.canChooseDirectories = true; panel.allowsMultipleSelection = true; panel.resolvesAliases = false
+        panel.message = ui("Choose up to 256 items. Folders are sent as ZIP files. Approve each item on the other Mac.")
         sendPanel = panel
         updateSharingUI()
         presentFilePanel(panel) { [weak self] response in
             guard let self else { return }
             self.sendPanel = nil
             defer { self.updateSharingUI() }
-            guard response == .OK, let url = panel.url, self.enabled, !self.files.busy, self.featurePeer?.connection == peer.connection else { return }
-            do { try self.files.offer(url: url, to: peer.device, bulk: peer.features.contains(SharingFeature.bulk)) } catch { self.alert(error.localizedDescription) }
+            guard response == .OK, !panel.urls.isEmpty, self.enabled, !self.files.busy, self.featurePeer?.connection == peer.connection else { return }
+            self.unsent = nil; self.menuRetryFiles.isHidden = true; self.fileNotice(nil)
+            self.files.sendSelection(panel.urls, to: peer)
         }
     }
     private func presentFilePanel(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
@@ -2474,7 +2523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             if response == .OK, let url = panel.url, self.enabled, self.featurePeer?.connection == connection, self.files.activeID == offer.id {
                 if folder != nil, remember.state == .on { self.approvedDropDirectory = try? ReceiveDirectory(url.deletingLastPathComponent()) }
                 if self.incomingReceipts.ids.contains(offer.id) { self.folderDropID = offer.id }
-                self.files.accept(id: offer.id, destination: url)
+                self.files.accept(id: offer.id, destination: url, allowResume: folder == nil && self.featurePeer?.features.contains(SharingFeature.resume) == true)
             }
             else { self.files.decline(id: offer.id) }
         }

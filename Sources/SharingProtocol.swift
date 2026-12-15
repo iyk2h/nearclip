@@ -14,6 +14,7 @@ struct ConnectedPeer {
 }
 
 enum SharingFeature {
+    static let resume = "file-resume-v1"
     static let files = "files-v1"
     static let bulk = "binary-bulk-v1"
     static let dragImage = "drag-image-v1"
@@ -33,7 +34,7 @@ enum SharingFeature {
     static let inputDiagnostics = "input-diagnostics-v1"
     static let idleUpdate = "idle-update-v1"
     static let dropReceipt = "drop-receipt-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt, bulk]
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt, bulk, resume]
     static let maxPacket = 128 * 1024
 }
 
@@ -75,6 +76,7 @@ struct FeaturePacket: Codable {
     func validate() throws {
         guard [dropReceipt != nil, idleUpdate != nil, dragImage != nil, file != nil, mouse != nil, keyboard != nil, gesture != nil].filter({ $0 }).count == 1 else { throw ClipError.invalid(ui("Invalid sharing message.")) }
         if let dragImage {
+            guard dragImage.resumable == nil else { throw ClipError.invalid(ui("Invalid file message.")) }
             try dragImage.validate()
             if dragImage.kind == .offer, !FilePacket.canPrepareImage(name: dragImage.name, size: dragImage.size) {
                 throw ClipError.invalid(ui("Invalid file message."))
@@ -114,9 +116,20 @@ struct FilePacket: Codable {
     var chunkWindow: Int? = nil
     var previewPNG: Data? = nil
     var bulk: Bool? = nil
+    // Only an explicitly accepted, non-drag transfer may be resumed.
+    var resumable: Bool? = nil
+    var continuation: Bool? = nil
     var requiresBulk: Bool { bulk == true || (size ?? 0) > Self.legacyMaxSize || (offset ?? 0) > Self.legacyMaxSize }
     static let maxPreviewBytes = 24 * 1024
     func validate() throws {
+        if resumable != nil || continuation != nil {
+            guard resumable == true, bulk == true, previewPNG == nil, bytes == nil,
+                  kind == .offer || kind == .accept,
+                  continuation == nil || continuation == true else { throw ClipError.invalid(ui("Invalid file message.")) }
+            if continuation == true && kind == .accept {
+                guard offset != nil, digest?.count == 32 else { throw ClipError.invalid(ui("Invalid file receipt.")) }
+            } else if offset != nil || digest != nil { throw ClipError.invalid(ui("Invalid file message.")) }
+        }
         if let previewPNG, kind != .offer || previewPNG.count > Self.maxPreviewBytes { throw ClipError.invalid(ui("Invalid file message.")) }
         let window = bulk == true ? Self.bulkWindow : Self.maxChunkWindow
         if let chunkWindow, kind != .accept || !(1...window).contains(chunkWindow) {

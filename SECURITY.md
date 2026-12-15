@@ -26,6 +26,8 @@ An accepted session exchanges heartbeats. A two-second loss of session traffic r
 
 Files use bounded chunks, receiver acknowledgments, and final size/SHA-256 verification. File I/O runs off the input/UI run loop. Sender paths are never used as destination paths. The macOS receiver creates private temporary files, applies quarantine metadata, and commits without overwriting an existing destination. It never opens the received file. Quarantine is a platform security signal, not malware scanning. Only accept files from a Mac you trust.
 
+Build 82 can retain one partially received manual transfer in the chosen directory during a network interruption. Both processes must remain open. Resume requires the paired peer, original transfer ID, matching metadata and a matching SHA-256 checkpoint. The app cancels the job after ten minutes without recovery, on unpairing or when sharing is paused. A force quit or crash can leave a hidden partial file on disk. Dragged files do not resume. Selected folders use a temporary ZIP created by macOS. The receiver does not unpack it. The experimental QR code in the protocol tests is not part of the installed app.
+
 ## Data handling
 
 - New received clipboard items use Apple’s current-host-only option by default to prevent their onward Universal Clipboard sharing. This setting does not control other apps’ copies, already-shared content, or manual re-copying. No system Handoff setting is changed.
