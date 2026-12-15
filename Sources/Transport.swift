@@ -4,7 +4,7 @@ import CryptoKit
 import OSLog
 
 enum NetworkNotice: Equatable {
-    case localNetworkDenied, unavailable, recovering, waitingForPeer, refused
+    case localNetworkDenied, unavailable, recovering, waitingForPeer, refused, verificationFailed
     static func classify(_ error: NWError) -> Self {
         // Bonjour PolicyDenied is the explicit privacy denial (TN3179).
         if case .dns(-65570) = error { return .localNetworkDenied }
@@ -16,6 +16,7 @@ enum NetworkNotice: Equatable {
         case .localNetworkDenied: return ui("Allow NearClip in System Settings → Privacy & Security → Local Network.")
         case .unavailable: return ui("Waiting for the network. NearClip reconnects when Wi-Fi or Ethernet is available.")
         case .recovering: return ui("Reconnecting. Check the network on both Macs.")
+        case .verificationFailed: return ui("Couldn’t verify the other Mac. Check pairing on both Macs.")
         case .refused: return ui("Connection refused. Retrying…")
         case .waitingForPeer: return ui("Waiting for the other Mac. Open NearClip there and join the same network.")
         }
@@ -550,6 +551,7 @@ final class PeerLink {
     }
     private func deliverFeature(_ packet: FeaturePacket) throws {
         guard features.contains(packet.feature), !packet.requiresBulk || supportsBulk,
+              packet.file?.resumable == nil || features.contains(SharingFeature.resume),
               !(features.contains(SharingFeature.inputChannel) && packet.usesInputChannel),
               !inputOnly || packet.usesInputChannel else { throw ClipError.invalid(ui("Unsupported sharing feature.")) }
         onFeature?(self, packet)
@@ -915,6 +917,7 @@ final class LocalTransport {
         if peerCount > 0 { onStatus?(nil); return }
         if issues.contains(.localNetworkDenied) { notice = .localNetworkDenied }
         else if pathAvailable == false || issues.contains(.unavailable) { notice = .unavailable }
+        else if connectionIssue == .verificationFailed { notice = .verificationFailed }
         else if connectionIssue == .refused { notice = .refused }
         else if !issues.isEmpty { notice = .recovering }
         else { notice = .waitingForPeer }
@@ -1096,6 +1099,9 @@ final class LocalTransport {
         link.onClose = { [weak self] link in
             guard let self else { return }
             self.links.removeValue(forKey: link.id)
+            if link.expectedDevice != nil && link.handshakeStage == .authenticating && link.lastCloseReason == .invalidFrame {
+                self.connectionIssue = .verificationFailed
+            }
             if link.handshakeStage == .ready && self.peerCount == 0 { self.resetDiscoveryRefresh() }
             self.publishPeers()
             self.retrySoon(preferSaved: link.endpointKey != nil)

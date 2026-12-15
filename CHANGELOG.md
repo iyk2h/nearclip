@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.4 build 82
+
+- Select files and folders in Send File. Folders arrive as ZIP archives. Retry unsent items from the menu bar.
+- Resume an approved file after a network interruption when both Macs support it. Confirm the received prefix before continuing.
+- Show progress from receiver acknowledgments and wait for verification before reporting success. Reduce in-flight blocks when file receipts slow down.
+- Show connection issues and unsuccessful drops in the menu bar.
+- Add [file protocol fixtures](protocol/README.md) for future clients.
+
 ## 0.4.4 build 81
 
 NearClip can reconnect when only one Mac can find the other. It retries sooner after a refused connection and remembers the working address after it verifies the paired Mac. Update both Macs so either one can restore the connection.

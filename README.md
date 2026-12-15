@@ -35,7 +35,11 @@ Mouse, keyboard, and gesture sharing are beta features.
 
 ## Send a file
 
-Click **Send File…** and choose one file. The other Mac asks where to save it.
+Click **Send File…** and choose a file. The other Mac asks where to save it.
+
+In build 82, you can choose up to 256 items in **Send File…**. NearClip sends them in order and turns each folder into a ZIP. Approve each item on the receiving Mac. To retry a failed or interrupted selection, open the menu bar and choose **Retry Unsent Items…**.
+
+If both Macs run build 82, a manually accepted transfer can resume after a brief network interruption. Keep both apps open and reconnect within ten minutes. Dragged items still travel one at a time. NearClip never repeats a drop into an app after reconnecting.
 
 With build 81 or later on both Macs, you can send files larger than 2 GiB if the destination has enough space. NearClip automatically shares clipboard items up to 20 MiB. For larger text or images, click **Send Now** to share up to 128 MiB.
 

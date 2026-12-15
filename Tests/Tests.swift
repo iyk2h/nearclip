@@ -389,7 +389,7 @@ struct TestMain {
                 return
             }
             if CommandLine.arguments.contains("--files") {
-                try bulkTransferTests()
+                try bulkTransferTests(); try transferRecoveryTests(); try fileInteropTests(); try inviteTests(); try recoveryLoopbackTest()
                 try fileRaceTests(); try fileTransferTests()
                 print("All \(Check.count) file checks passed."); return
             }
@@ -407,7 +407,7 @@ struct TestMain {
                 try recoveryWakeTests(); try featureNetworkTests(); try legacyCapabilityTests(); try networkTests(); try cryptoTests()
                 print("All \(Check.count) network and crypto checks passed."); return
             }
-            try bulkTransferTests()
+            try bulkTransferTests(); try transferRecoveryTests(); try fileInteropTests(); try inviteTests(); try recoveryLoopbackTest()
             try crashReportTests()
             try delayedPeerNetworkTest()
             try asynchronousClipboardConvergenceTests(); try clipboardIPCIsolationTests(); try clipboardWorkerTests(); try inputFramingAndCadenceTests(); try finalBoundaryTests(); try clipboardBoundaryTests(); try fileRaceTests(); try inputInterruptionTests(); try inputBoundaryTests(); try persistedInputConsentTests(); try staleRouteTests(); try startupDialElectionTests()
