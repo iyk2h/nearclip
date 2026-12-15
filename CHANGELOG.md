@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 build 85
+
+- Resume file drops after reconnecting. If the destination app changes, attach the received file from NearClip.
+- Check progress in the menu bar. Larger transfers show a brief size hint without taking focus.
+- Reduce the amount of file data in flight when input latency rises. Retry a lost input connection sooner.
+
 ## 0.4.4 build 84
 
 - Use your shared mouse and keyboard to choose a destination and approve a transfer. The input session stays active when the dialog closes.

@@ -10,6 +10,14 @@ func transferRecoveryTests() throws {
     try Check.that(window.limit == 8, "sustained file receipt slowdown bounds in-flight bytes")
     for _ in 0..<128 { window.observe(0.02) }
     try Check.that(window.limit == 16, "receipt window recovers without exceeding negotiated ceiling")
+    window.observeInput(130)
+    try Check.that(window.inputLimit == 16, "one moderate input spike keeps the file window")
+    window.observeInput(145)
+    try Check.that(window.inputLimit == 8, "sustained input congestion halves the file window")
+    for _ in 0..<6 { window.observeInput(320) }
+    try Check.that(window.inputLimit == 4, "congestion still allows file progress")
+    for _ in 0..<20 { window.observeInput(24) }
+    try Check.that(window.inputLimit == 16, "responsive input restores full throughput")
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let fm = FileManager.default
     try fm.createDirectory(at: root, withIntermediateDirectories: true)
@@ -34,6 +42,9 @@ func transferRecoveryTests() throws {
         tx.receive(toTx.removeFirst(), from: "B")
         try Check.that(progress.last == Double(BulkBlock.capacity)/Double(bytes.count), "only acknowledged bytes advance sender progress")
         rx.receive(toRx.removeFirst(), from: "A")
+        let stalled = Date().addingTimeInterval(35)
+        tx.checkTimeout(now: stalled); rx.checkTimeout(now: stalled)
+        try Check.that(tx.busy && rx.busy, "a slow connection does not discard a negotiated checkpoint after 30 seconds")
         // Discard the second ACK and five in-flight blocks.
         tx.disconnected(); rx.disconnected(); toRx = []; toTx = []
     }
@@ -103,6 +114,11 @@ func transferRecoveryTests() throws {
 // Two authenticated TCP sessions and the actual asynchronous worker bridge.
 // Stop the listener during the first window, then reconnect on a new port.
 func recoveryLoopbackTest() throws {
+    try runInterruptedTransfer(drop: false)
+    try runInterruptedTransfer(drop: true)
+}
+
+private func runInterruptedTransfer(drop: Bool) throws {
     let root = try testFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("a.bin"), dest = root.appendingPathComponent("b.bin")
@@ -131,9 +147,10 @@ func recoveryLoopbackTest() throws {
     b.onListening = { a.connectLoopback(port: $0, expected: idB) }
     tx.send = { peer, packet, reply in a.sendFeature(.init(file: packet), to: peer, completion: reply) }
     rx.send = { peer, packet, reply in b.sendFeature(.init(file: packet), to: peer, completion: reply) }
+    let directory = try ReceiveDirectory(root)
     rx.onOffer = { _, file in
         approvals += 1
-        rx.accept(id: file.id, destination: dest, allowResume: true)
+        rx.accept(id: file.id, destination: dest, directory: drop ? directory : nil, keepBoth: drop, allowResume: true)
     }
     tx.onComplete = { _ in done = true }
     a.onFeature = { peer, packet in
@@ -153,11 +170,21 @@ func recoveryLoopbackTest() throws {
     a.start(); b.start()
     waitFor { target != nil && origin != nil }
     guard let first = target else { throw ClipError.invalid("no initial connection") }
-    tx.sendSelection([source], to: first)
+    if drop {
+        try tx.offer(url: source, to: first.device, id: UUID(), bulk: true, resumable: true)
+    } else { tx.sendSelection([source], to: first) }
     waitFor { interrupted && target == nil && origin == nil }
     try Check.that(interrupted && target == nil && origin == nil && !done, "parent connection drops during file transfer")
+    if drop { try Data([7]).write(to: dest) }
     b.start()
     waitFor({ done }, seconds: 12)
     try Check.that(done && approvals == 1 && (restartOffset ?? 0) > 0, "new encrypted connection resumes accepted file without prompting twice")
-    try Check.that(try Data(contentsOf: dest) == bytes, "loopback resumed file is byte-for-byte identical")
+    if drop {
+        let names = try FileManager.default.contentsOfDirectory(atPath: root.path).sorted()
+        print("Drop fixture entries: \(names)")
+        try Check.that(try Data(contentsOf: dest) == Data([7]), "resumed Finder drop preserves a destination created while offline")
+        try Check.that(names == ["a.bin", "b 2.bin", "b.bin"] && (try Data(contentsOf: root.appendingPathComponent("b 2.bin"))) == bytes, "resumed drop commits exactly one verified copy")
+    } else {
+        try Check.that(try Data(contentsOf: dest) == bytes, "loopback resumed file is byte-for-byte identical")
+    }
 }

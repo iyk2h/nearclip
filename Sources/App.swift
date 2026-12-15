@@ -67,6 +67,91 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var progressDelay: Timer?
     private var pendingProgress: (text: String, value: Double?)?
     private var directDrop = false
+    // Hold a released file's staging directory independently of the mouse session.
+    private var releasedStage: PreparedDragFile?
+    private var retryDestination: URL?
+    private var idleIcon: NSImage?
+    private var menuTransfer: NSMenuItem?
+    private var progressPercent: Int?
+    private var transferHint: NSPanel?
+    private var announcedTransfer: UUID?
+    private var transferTooltip: String?
+    private func showTransferHint(_ message: String) {
+        guard !headlessDiagnostics, let anchor = statusItem?.button?.window,
+              let screen = anchor.screen else { return }
+        transferHint?.orderOut(nil)
+        let label = NSTextField(labelWithString: message)
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        label.lineBreakMode = .byTruncatingTail
+        label.sizeToFit()
+        let width = min(320, label.frame.width + 28)
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: width, height: 34),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .popUpMenu
+        panel.ignoresMouseEvents = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.collectionBehavior = [.transient, .canJoinAllSpaces, .fullScreenAuxiliary]
+        let backdrop = NSVisualEffectView(frame: panel.contentView!.bounds)
+        backdrop.material = .popover
+        backdrop.state = .active
+        backdrop.wantsLayer = true
+        backdrop.layer?.cornerRadius = 10
+        backdrop.layer?.masksToBounds = true
+        label.frame = NSRect(x: 14, y: 9, width: width - 28, height: 16)
+        backdrop.addSubview(label)
+        panel.contentView = backdrop
+        let bounds = screen.visibleFrame
+        panel.setFrameTopLeftPoint(NSPoint(x: max(bounds.minX + 8, min(anchor.frame.midX - width/2, bounds.maxX - width - 8)), y: bounds.maxY - 6))
+        transferHint = panel
+        panel.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self, weak panel] in
+            guard let self, let panel, self.transferHint === panel else { return }
+            panel.orderOut(nil)
+            self.transferHint = nil
+        }
+    }
+    private func menuProgress(_ value: Double?, status: String?) {
+        guard let button = statusItem?.button else { return }
+        let percent = value.map { min(99, max(0, Int($0 * 100))) }
+        let title: String?
+        if let percent {
+            let size = files.transferSize.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
+            let summary = files.sending ? ui("Sending") : ui("Receiving")
+            let detail = [summary, size].compactMap { $0 }.joined(separator: " ")
+            title = detail + " · " + String(percent) + "%"
+            if let id = files.activeID, announcedTransfer != id, (files.transferSize ?? 0) >= 16 * 1024 * 1024 {
+                announcedTransfer = id
+                showTransferHint(detail)
+            }
+        } else { title = status }
+        menuTransfer?.title = title ?? ""
+        menuTransfer?.isHidden = title == nil
+        transferTooltip = title
+        let tooltip = "NearClip · " + (title ?? menuStatus.title)
+        button.toolTip = tooltip
+        button.setAccessibilityLabel(tooltip)
+        guard percent != progressPercent else { return }
+        progressPercent = percent
+        guard let percent else { button.image = idleIcon; return }
+        let ring = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            let track = NSBezierPath(ovalIn: NSRect(x: 1.5, y: 1.5, width: 13, height: 13))
+            track.lineWidth = 2
+            NSColor.black.withAlphaComponent(0.25).setStroke()
+            track.stroke()
+            let arc = NSBezierPath()
+            arc.appendArc(withCenter: NSPoint(x: 8, y: 8), radius: 6.5, startAngle: 90,
+                          endAngle: 90 - 3.6 * CGFloat(max(1, percent)), clockwise: true)
+            arc.lineWidth = 2
+            arc.lineCapStyle = .round
+            NSColor.black.setStroke()
+            arc.stroke()
+            return true
+        }
+        ring.isTemplate = true
+        button.image = ring
+    }
     private let fileProgress = NSProgressIndicator()
     private var receivePanel: NSSavePanel?
     private var sendPanel: NSOpenPanel?
@@ -333,6 +418,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             menuIcon.size = NSSize(width: menuIcon.size.width * scale, height: menuIcon.size.height * scale)
             menuIcon.isTemplate = true
         }
+        idleIcon = menuIcon
         statusItem.button?.image = menuIcon
         statusItem.button?.imagePosition = .imageOnly
         let menu = NSMenu()
@@ -346,6 +432,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menu.addItem(.separator())
         menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
         menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
+        menuTransfer = item("", #selector(showWindow), menu: menu)
+        menuTransfer?.isHidden = true
         menuRetryFiles = item(ui("Retry Unsent Items…"), #selector(retryFiles), menu: menu)
         menuRetryFiles.isHidden = true
         menuFileNotice = item("", #selector(showWindow), menu: menu)
@@ -884,7 +972,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             transport.onPeerDetails = { [weak self] peers in self?.updateFeaturePeer(peers) }
             transport.onMetrics = { [weak self] peer, health in
                 guard let self, self.featurePeer?.device == peer else { return }
-                self.inputHealth = health; self.updateHealthUI()
+                self.inputHealth = health; self.files.observeInput(health.rttMS); self.updateHealthUI()
             }
             transport.onFeature = { [weak self] peer, packet in
                 guard let self, peer == self.featurePeer?.device else { return }
@@ -1011,8 +1099,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         preferencesForget?.isEnabled = menuForget?.isEnabled ?? false
         menuToggle?.title = enabled ? ui("Pause Sharing") : ui("Resume Sharing")
         toggle?.state = enabled ? .on : .off
-        statusItem?.button?.toolTip = "NearClip · " + menuText
-        statusItem?.button?.setAccessibilityLabel("NearClip · " + menuText)
+        statusItem?.button?.toolTip = "NearClip · " + (transferTooltip ?? menuText)
+        statusItem?.button?.setAccessibilityLabel("NearClip · " + (transferTooltip ?? menuText))
     }
     @objc private func showWindow() {
         hideSetupAfterAuthentication = false
@@ -1224,7 +1312,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         require(receivedFile == testURL && !revealButton.isHidden, "manual saves keep Show in Finder")
         fileStatus("Receiving", progress: 0.25, busy: true); progressDelay?.fire()
         require(!fileProgress.isHidden && !fileCancel.isHidden && fileProgress.doubleValue == 0.25, "long transfer exposes progress and cancellation")
+        require(progressPercent == 25 && menuTransfer?.title.hasSuffix("25%") == true && statusItem.button?.image?.isTemplate == true, "menu ring and text show confirmed progress")
         fileStatus("Cancelled", progress: nil, busy: false)
+        require(progressPercent == nil && menuTransfer?.isHidden == true && menuFileNotice?.title == "Cancelled", "failure restores idle icon and retains a menu explanation")
         require(fileProgress.isHidden && fileActions.isHidden && fileLabel.stringValue == "Cancelled", "failed transfer clears progress and keeps its explanation")
         finishAppDrop(accepted: false, url: testURL)
         require(receivedFile == testURL && !retryFile.isHidden && fileActions.isHidden && retryFile.pathItems.count == 1, "retry shows only the draggable filename in the Files card")
@@ -1233,6 +1323,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         finishAppDrop(accepted: true, url: testURL)
         require(receivedFile == nil && retryFile.isHidden && fileProgress.isHidden && fileActions.isHidden && fileLabel.stringValue == Self.fileHint, "accepted app drop leaves the file card idle")
+        if let staged = PreparedDragFile(fileNamed: "reconnected.zip", id: UUID()) {
+            defer { try? FileManager.default.removeItem(at: staged.url.deletingLastPathComponent()) }
+            staged.releaseForTransfer()
+            let file = FilePacket(kind: .offer, id: staged.id, name: "reconnected.zip", size: 3, bulk: true, resumable: true)
+            require(staged.consumeTransferOffer(file), "a released archive accepts a resumable offer")
+            releasedStage = staged
+            preparedDrop = staged
+            discardPreparedDrop()
+            let payload = Data([1, 2, 3])
+            try? payload.write(to: staged.transferURL)
+            files.onComplete?(staged.transferURL)
+            require(releasedStage == nil && receivedFile == staged.url && !retryFile.isHidden &&
+                    (try? Data(contentsOf: staged.url)) == payload, "reconnected archive is available for retry without replaying a drop")
+            finishAppDrop(accepted: true, url: staged.url)
+        } else { require(false, "prepare archive for a reconnected app drop") }
         require(!mouse.enabled, "mouse capture starts disabled")
         try? mouse.setEnabled(true)
         toggleMouseDetails(); require(mouse.enabled && mouseDetails.isHidden, "collapsing setup does not revoke enabled mouse sharing")
@@ -1736,7 +1841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 self.dragImages.decline(id: id)
             }
             self.directDrop = true
-            do { try self.files.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source, bulk: peer.features.contains(SharingFeature.bulk)) }
+            do { try self.files.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source, bulk: peer.features.contains(SharingFeature.bulk), resumable: peer.features.contains(SharingFeature.resume)) }
             catch {
                 self.directDrop = false
                 _ = self.outgoingReceipts.finish(id)
@@ -1847,6 +1952,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         files.onComplete = { [weak self] url in
             guard let self else { return }
             let direct = self.directDrop; self.directDrop = false
+            defer { self.releasedStage = nil; self.retryDestination = nil }
+            if let staged = self.releasedStage, let url, staged.transferURL == url, self.preparedDrop !== staged {
+                // Never replay an app drop across a session boundary.
+                do {
+                    try staged.commitReceivedFile(url)
+                    if let file = staged.take() {
+                        self.reportDrop(staged.id, .unconfirmed)
+                        self.finishAppDrop(accepted: false, url: file)
+                    }
+                } catch { self.fileNotice(error.localizedDescription) }
+                return
+            }
+            if let url, self.retryDestination == url, self.appDrop?.destination != url {
+                self.finishAppDrop(accepted: false, url: url)
+                return
+            }
             if let staged = self.preparedDrop, let url, staged.transferURL == url, staged.released {
                 self.completePreparedDrop(staged, received: url)
                 return
@@ -2001,6 +2122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func fileStatus(_ text: String, progress: Double?, busy: Bool) {
         if busy {
             if fileCancel.isHidden {
+                fileNotice(nil)
                 pendingProgress = (text, progress)
                 if progressDelay == nil {
                     fileButton.isEnabled = false; menuSendFile?.isEnabled = false
@@ -2017,6 +2139,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             return
         }
         progressDelay?.invalidate(); progressDelay = nil; pendingProgress = nil
+        menuProgress(nil, status: nil)
+        announcedTransfer = nil
+        transferHint?.orderOut(nil); transferHint = nil
+        if progress == nil {
+            releasedStage = nil; retryDestination = nil
+            if text != ui("File transfer cancelled.") {
+                fileNotice(text)
+                showTransferHint(ui("File transfer failed. Try again."))
+            }
+        }
         fileProgress.isHidden = true; fileCancel.isHidden = true
         let quietSuccess = progress != nil && (directDrop || appDrop?.destination != nil)
         fileLabel.stringValue = quietSuccess ? Self.fileHint : text
@@ -2025,6 +2157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         refresh()
     }
     private func showFileProgress(_ text: String, value: Double?) {
+        menuProgress(value, status: value == nil ? text : nil)
         let layoutChanged = fileCancel.isHidden || fileProgress.isHidden != (value == nil)
         fileLabel.stringValue = text
         fileProgress.doubleValue = value ?? 0; fileProgress.isHidden = value == nil
@@ -2055,6 +2188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         fileLabel.stringValue = accepted ? Self.fileHint : ui("Drag the file below into your app.")
         showReceivedFile(accepted ? nil : url, forRetry: !accepted)
         fileNotice(accepted ? nil : ui("Drag the received file again…"))
+        if !accepted { showTransferHint(ui("Drag the received file again…")) }
     }
     private func updateFeaturePeer(_ peers: [ConnectedPeer]) {
         let next = peers.count == 1 ? peers.first : nil
@@ -2070,9 +2204,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         if inputChanged { lastFileDropID = nil; discardPreparedDrop(); preparingImageID = nil; dragImages.disconnected(); appDrop = nil; fileDestination = nil; approvedDropDirectory = nil }
         if parentChanged {
-            if !outgoingReceipts.ids.isEmpty { fileNotice(ui("Drop unconfirmed. Check the other Mac.")) }
-            for id in outgoingReceipts.ids { dropLog.notice("peer_drop_unconfirmed id=\(id.uuidString, privacy: .public)") }
-            outgoingReceipts = PendingDropReceipts(); incomingReceipts = PendingDropReceipts(); folderDropID = nil
+            let current = files.activeID
+            let keepOutgoing = current.flatMap { outgoingReceipts.ids.contains($0) ? $0 : nil }
+            let keepIncoming = current.flatMap { incomingReceipts.ids.contains($0) ? $0 : nil }
+            let lost = outgoingReceipts.ids.filter { $0 != keepOutgoing }
+            if !lost.isEmpty { fileNotice(ui("Drop unconfirmed. Check the other Mac.")) }
+            for id in lost { dropLog.notice("peer_drop_unconfirmed id=\(id.uuidString, privacy: .public)") }
+            outgoingReceipts = PendingDropReceipts(); incomingReceipts = PendingDropReceipts()
+            if let keepOutgoing { outgoingReceipts.begin(keepOutgoing) }
+            if let keepIncoming { incomingReceipts.begin(keepIncoming) }
+            if folderDropID != keepIncoming { folderDropID = nil }
             files.disconnected()
             if let next, enabled { files.reconnected(next) }
         }
@@ -2485,17 +2626,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
 
     private func receiveFile(_ offer: FilePacket) {
         guard !preview, enabled, window.attachedSheet == nil else { files.decline(id: offer.id); return }
+        let canResume = featurePeer?.features.isSuperset(of: [SharingFeature.bulk, SharingFeature.resume]) == true
         if let staged = preparedDrop, staged.usesFileTransfer, mouse.isReceivingDrop(offer.id),
            staged.consumeTransferOffer(offer) {
             directDrop = true
-            files.accept(id: offer.id, destination: staged.transferURL)
+            releasedStage = staged
+            files.accept(id: offer.id, destination: staged.transferURL, allowResume: canResume)
             return
         }
         let target = fileDestination
         fileDestination = nil
         if let drop = appDrop, mouse.isReceivingDrop(offer.id),
            drop.id == offer.id, drop.name == offer.name, Date().timeIntervalSince(drop.date) < 5 {
-            do { files.accept(id: offer.id, destination: try drop.stage()) }
+            do {
+                let destination = try drop.stage()
+                retryDestination = destination
+                files.accept(id: offer.id, destination: destination, allowResume: canResume)
+            }
             catch { files.decline(id: offer.id); fileLabel.stringValue = error.localizedDescription }
             return
         }
@@ -2511,7 +2658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if let folder, let name = offer.name, let approved = finder?.directory ?? approvedDropDirectory, approved.matches(folder) {
             directDrop = true
             folderDropID = offer.id
-            files.accept(id: offer.id, destination: folder.appendingPathComponent(name), directory: approved, keepBoth: true)
+            files.accept(id: offer.id, destination: folder.appendingPathComponent(name), directory: approved, keepBoth: true, allowResume: canResume)
             return
         }
         let connection = featurePeer?.connection
@@ -2527,7 +2674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             if response == .OK, let url = panel.url, self.enabled, self.featurePeer?.connection == connection, self.files.activeID == offer.id {
                 if folder != nil, remember.state == .on { self.approvedDropDirectory = try? ReceiveDirectory(url.deletingLastPathComponent()) }
                 if self.incomingReceipts.ids.contains(offer.id) { self.folderDropID = offer.id }
-                self.files.accept(id: offer.id, destination: url, allowResume: folder == nil && self.featurePeer?.features.contains(SharingFeature.resume) == true)
+                self.files.accept(id: offer.id, destination: url, allowResume: canResume)
             }
             else { self.files.decline(id: offer.id) }
         }
