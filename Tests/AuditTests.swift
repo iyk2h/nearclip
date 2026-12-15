@@ -541,6 +541,36 @@ func inputBoundaryTests() throws {
 }
 
 func inputInterruptionTests() throws {
+    do {
+        let f = try InputFixture()
+        try f.enter()
+        let token = try f.token()
+        f.b.setFileApprovalPending(true)
+        try f.pump()
+        try Check.that(f.b.mode == .receiving && f.a.mode == .controlling && f.a.remoteEnabled, "approval preserves active pointer control")
+        let count = f.inputs.count
+        f.b.receive(MousePacket(kind: .input, token: token, action: .move, dx: 10, flags: 0x20000), from: "A")
+        f.b.receive(MousePacket(kind: .input, token: token, action: .down), from: "A")
+        _ = f.a.localKey(action: .down, keyCode: 36)
+        _ = f.a.localKey(action: .up, keyCode: 36)
+        f.b.receiveGesture(DockSwipePacket(token: token, axis: 2, phase: 1, progress: 0.2), from: "A")
+        try f.pump()
+        try Check.that(f.inputs.count == count + 1 && f.inputs.last?.flags == 0 && f.keys.isEmpty && f.gestures.isEmpty, "approval allows motion but no remote click, Return, modifiers or gestures")
+        f.b.setFileApprovalPending(false); try f.pump()
+        f.b.receive(MousePacket(kind: .input, token: token, action: .down), from: "A")
+        try Check.that(f.inputs.count == count + 1, "old approval session cannot click after the sheet closes")
+        f.b.setFileApprovalPending(true); try f.enter()
+        f.b.suspend(.screenLock); try f.pump()
+        f.b.setFileApprovalPending(false); try f.pump()
+        try Check.that(!f.b.enabled && !f.a.remoteEnabled, "closing approval cannot override screen lock")
+    }
+    do {
+        let f = try InputFixture()
+        f.a.setFileApprovalPending(true)
+        try f.enter()
+        f.a.setFileApprovalPending(false); try f.pump()
+        try Check.that(f.a.mode == .controlling && f.b.mode == .receiving, "receiver keeps controlling other Mac throughout approval")
+    }
     for reason in [MouseSharing.Suspension.sleep, .displaySleep, .screenLock, .inactiveSession] {
         let f = try InputFixture(); try f.enter(); let token = try f.token()
         var released: Set<Int> = []

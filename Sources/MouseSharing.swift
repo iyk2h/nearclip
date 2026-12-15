@@ -28,7 +28,7 @@ struct MousePermissions {
 // movement, accessibility prompts or generated system input are used in tests.
 final class MouseSharing {
     enum Mode: String { case local, requesting, controlling, receiving }
-    enum Suspension: Hashable { case sleep, displaySleep, inactiveSession, screenLock, fileApproval, shortcutRecording }
+    enum Suspension: Hashable { case sleep, displaySleep, inactiveSession, screenLock, shortcutRecording }
     private var suspensions: Set<Suspension> = []
     private var requestedPeer: String?
     var sharingRequested: Bool { requestedPeer != nil || enabled }
@@ -360,6 +360,18 @@ final class MouseSharing {
     func retryRequestedSharing() { restoreIfReady() }
     // Suspend capture, not the user's choice. Consent is scoped to this peer
     // and its pairing; a new device or an explicit stop never inherits it.
+    // Keep outbound control and incoming motion alive during a local save sheet.
+    // A sender must never choose the destination or approve its own offer.
+    private var fileApprovalPending = false
+    func setFileApprovalPending(_ pending: Bool) {
+        guard pending != fileApprovalPending else { return }
+        fileApprovalPending = pending
+        if mode == .receiving && (!pending || !pressed.isEmpty || !pressedKeys.isEmpty ||
+            receivedKeyFlags != 0 || receivedGesture != nil || draggedFileName != nil || returningFile) {
+            endSession(reason: .disabled)
+        }
+        onChange?()
+    }
     func suspend(_ reason: Suspension) {
         if native { logger.notice("input_suspend reason=\(String(describing: reason), privacy: .public)") }
         suspensions.insert(reason); try? applyEnabled(false, reason: .suspended)
@@ -517,6 +529,9 @@ final class MouseSharing {
             onChange?(); return
         }
         if packet.kind == .enter {
+            if fileApprovalPending && packet.draggedFileName != nil {
+                emit(MousePacket(kind: .deny, token: packet.token)); return
+            }
             observeSecureInput()
             let receiverOnlySecure = secureInputBlocked && !remoteSecureInputBlocked && packet.pointerOnlyEntry != true &&
                 supportsRemoteSecureKeyboard && packet.draggedFileName == nil
@@ -555,6 +570,19 @@ final class MouseSharing {
         guard let token, token == packet.token, enabled else { return }
         observeSecureInput()
         guard self.token == token else { return }
+        if fileApprovalPending && mode == .receiving {
+            switch packet.kind {
+            case .input:
+                guard packet.action == .move else { return }
+                lastHeard = now
+                var motion = packet
+                motion.flags = 0
+                apply(motion, now: now)
+                return
+            case .heartbeat, .leave: break
+            default: return
+            }
+        }
         if packet.kind == .switchDesktop {
             if let side = packet.side { performDesktopStep(side, now: now) }
             return
@@ -799,6 +827,7 @@ final class MouseSharing {
         return true
     }
     func receiveGesture(_ packet: DockSwipePacket, from sender: String, now: Date = Date()) {
+        guard !fileApprovalPending else { return }
         guard draggedFileName == nil, enabled, remoteEnabled, gesturesSupported, mode == .receiving,
               sender == peer, packet.token == token, (try? packet.validate()) != nil else { return }
         observeSecureInput()
@@ -962,6 +991,7 @@ final class MouseSharing {
         return true
     }
     func receiveKeyboard(_ packet: KeyboardPacket, from sender: String, now: Date = Date()) {
+        guard !fileApprovalPending else { return }
         guard draggedFileName == nil, sender == peer, mode == .receiving,
               (try? packet.validate()) != nil else { return }
         observeSecureInput(checkBrowserFocus: true)

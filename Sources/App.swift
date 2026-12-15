@@ -2021,7 +2021,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let quietSuccess = progress != nil && (directDrop || appDrop?.destination != nil)
         fileLabel.stringValue = quietSuccess ? Self.fileHint : text
         if progress == nil { directDrop = false; appDrop = nil }
-        if let panel = receivePanel { panel.cancel(nil); receivePanel = nil }
+        if let panel = receivePanel { receivePanel = nil; panel.cancel(nil); mouse.setFileApprovalPending(false) }
         refresh()
     }
     private func showFileProgress(_ text: String, value: Double?) {
@@ -2511,15 +2511,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             return
         }
         let connection = featurePeer?.connection
-        mouse.suspend(.fileApproval)
+        mouse.setFileApprovalPending(true)
         let panel = NSSavePanel(); panel.title = ui("Receive File"); panel.nameFieldStringValue = offer.name ?? ui("File")
         let remember = NSButton(checkboxWithTitle: ui("Allow drops into this folder until disconnect"), target: nil, action: nil)
         if let folder { panel.directoryURL = folder; panel.accessoryView = remember }
-        panel.message = ui("From %1$@ · ", "\(featurePeer?.name ?? ui("other Mac"))") + ByteCountFormatter.string(fromByteCount: offer.size ?? 0, countStyle: .file) + ui("\nChoose where to save the file to start the transfer. Existing files are protected.")
+        panel.message = ui("From %1$@ · ", "\(featurePeer?.name ?? ui("other Mac"))") + ByteCountFormatter.string(fromByteCount: offer.size ?? 0, countStyle: .file) + ui("\nChoose a folder and click Receive on this Mac. The other Mac can only move the pointer.")
         panel.prompt = ui("Receive"); panel.canCreateDirectories = true; receivePanel = panel
         presentFilePanel(panel) { [weak self] response in
-            guard let self else { return }; self.receivePanel = nil
-            defer { self.mouse.resume(.fileApproval) }
+            guard let self, self.receivePanel === panel else { return }; self.receivePanel = nil
+            defer { self.mouse.setFileApprovalPending(false) }
             if response == .OK, let url = panel.url, self.enabled, self.featurePeer?.connection == connection, self.files.activeID == offer.id {
                 if folder != nil, remember.state == .on { self.approvedDropDirectory = try? ReceiveDirectory(url.deletingLastPathComponent()) }
                 if self.incomingReceipts.ids.contains(offer.id) { self.folderDropID = offer.id }

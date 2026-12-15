@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4 build 83
+
+- Keep pointer movement available between Macs while the recipient chooses where to save a file.
+- Require local input to approve the transfer. Discard remote clicks, typing and gestures while the save dialog is open.
+
 ## 0.4.4 build 82
 
 - Select files and folders in Send File. Folders arrive as ZIP archives. Retry unsent items from the menu bar.
