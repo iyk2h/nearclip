@@ -37,9 +37,9 @@ Mouse, keyboard, and gesture sharing are beta features.
 
 Click **Send File…** and choose a file. The other Mac asks where to save it.
 
-With build 83 on the receiving Mac, you can still move the pointer between screens while the save dialog is open. Use the receiving Mac’s own mouse or keyboard to choose a destination and confirm. Remote clicks, typing and gestures on that Mac are blocked during approval.
+With build 84 or later on the receiving Mac, you can use the shared mouse and keyboard to choose a folder and click **Receive**. Only enable input sharing between Macs you trust.
 
-In build 82, you can choose up to 256 items in **Send File…**. NearClip sends them in order and turns each folder into a ZIP. Approve each item on the receiving Mac. To retry a failed or interrupted selection, open the menu bar and choose **Retry Unsent Items…**.
+In build 82, you can choose up to 256 items in **Send File…**. NearClip sends them in order and turns each folder into a ZIP. Confirm each item in its save dialog. To retry a failed or interrupted selection, open the menu bar and choose **Retry Unsent Items…**.
 
 If both Macs run build 82, a manually accepted transfer can resume after a brief network interruption. Keep both apps open and reconnect within ten minutes. Dragged items still travel one at a time. NearClip never repeats a drop into an app after reconnecting.
 
