@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 84
+
+- Use your shared mouse and keyboard to choose a destination and approve a transfer. The input session stays active when the dialog closes.
+
 ## 0.4.4 build 83
 
 - Keep pointer movement available between Macs while the recipient chooses where to save a file.

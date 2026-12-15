@@ -2471,11 +2471,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     private func presentFilePanel(_ panel: NSSavePanel, completion: @escaping (NSApplication.ModalResponse) -> Void) {
-        if window.isVisible && window.attachedSheet == nil {
+        // A visible window can be behind another app or on another Space.
+        // Only attach to a window the user is already interacting with.
+        if window.isKeyWindow && window.isOnActiveSpace && window.attachedSheet == nil {
             panel.beginSheetModal(for: window, completionHandler: completion)
         } else {
+            panel.collectionBehavior.insert(.moveToActiveSpace)
             NSApp.activate(ignoringOtherApps: true)
             panel.begin(completionHandler: completion)
+            panel.makeKeyAndOrderFront(nil)
         }
     }
 
@@ -2515,7 +2519,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let panel = NSSavePanel(); panel.title = ui("Receive File"); panel.nameFieldStringValue = offer.name ?? ui("File")
         let remember = NSButton(checkboxWithTitle: ui("Allow drops into this folder until disconnect"), target: nil, action: nil)
         if let folder { panel.directoryURL = folder; panel.accessoryView = remember }
-        panel.message = ui("From %1$@ · ", "\(featurePeer?.name ?? ui("other Mac"))") + ByteCountFormatter.string(fromByteCount: offer.size ?? 0, countStyle: .file) + ui("\nChoose a folder and click Receive on this Mac. The other Mac can only move the pointer.")
+        panel.message = ui("From %1$@ · ", "\(featurePeer?.name ?? ui("other Mac"))") + ByteCountFormatter.string(fromByteCount: offer.size ?? 0, countStyle: .file) + ui("\nChoose a folder and click Receive.")
         panel.prompt = ui("Receive"); panel.canCreateDirectories = true; receivePanel = panel
         presentFilePanel(panel) { [weak self] response in
             guard let self, self.receivePanel === panel else { return }; self.receivePanel = nil
