@@ -29,7 +29,7 @@ Guest Wi-Fi, client isolation, some VPNs, and firewalls can block traffic betwee
 3. Paste it into a text editor on the other Mac.
 4. Use **Send Now** to resend the current clipboard if needed.
 
-NearClip skips clipboard entries marked as confidential or transient by their source app. It also skips file references and images over its limits. Transfer errors appear in the status panel.
+NearClip skips file references and items that the source app marks as confidential or transient. Automatic sharing stops at 20 MiB per item. With build 81 or later on both Macs, click **Send Now** for text or images up to 128 MiB. Images must fit within 16,000 pixels per side and 40 million pixels in total. Use **Send File** for larger images.
 
 ## Mouse entry stops after switching desktops
 
@@ -39,9 +39,13 @@ With build 56 or later on both Macs, push the pointer across the shared edge as 
 
 ## Connection fails after sleep or a network change
 
-NearClip tries to reconnect after wake. If the saved address is no longer valid and discovery is blocked, pair again with the current address. The menu-bar command **Find Mac Again** restarts networking without opening new pairing.
+NearClip tries to reconnect after wake. In build 81, either Mac can reconnect if only one can find the other. Update both Macs to let them remember a changed port after a successful connection.
+
+If you see **Connection refused**, check that NearClip is running on the other Mac. Choose **Find Mac Again** in its menu to refresh discovery and retry the saved pairing. If the saved address is no longer valid and neither Mac can find the other, pair again with the current address.
 
 ## Mouse sharing does not start
+
+If you see **Waiting for your Mac**, check the connection first. On build 80 or earlier, wait for **Connected** before turning sharing back on. From build 81, you can turn it on while waiting for a saved Mac. NearClip keeps control on this Mac until the paired Mac reconnects and both sides have enabled sharing.
 
 1. Use NearClip 0.4 or later on both Macs.
 2. On the main screen, turn on Mouse & Keyboard on both. Expand Screen Layout to change order or inspect permissions.
@@ -78,7 +82,9 @@ To check a drag on build 76 or later, install the update on both Macs. In Consol
 
 If the sender has no receipt, check the receiving Mac for `local_drop_result` with the same ID. An older recipient cannot send a receipt.
 
-Use Send File, then choose a destination on the recipient. Finder Copy does not send files automatically. Send one regular file up to 2 GiB; compress folders first. Symbolic links are not sent.
+Use **Send File**, then choose a destination on the receiving Mac. Send one regular file at a time. Compress folders first. NearClip skips symbolic links.
+
+If either Mac runs build 80 or earlier, files are limited to 2 GiB. With build 81 or later on both Macs, the available space and the file system determine how large a file you can save. For a chat drop, the receiving Mac needs enough space for a temporary copy. The chat app can impose its own size limit. If the connection drops, send the file again.
 
 Choose a new destination name. NearClip does not replace existing files, even if the save dialog offers replacement. Use a local Mac folder if an external/network volume does not support the required safe-save operations or quarantine attributes. Keep the source file unchanged during transfer. Cancellation, disconnect, timeout, and digest failure remove the partial file during normal operation. A process crash can leave a private `.nearclip-*.part` file in the selected folder.
 

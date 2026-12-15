@@ -15,6 +15,7 @@ struct ConnectedPeer {
 
 enum SharingFeature {
     static let files = "files-v1"
+    static let bulk = "binary-bulk-v1"
     static let dragImage = "drag-image-v1"
     static let returnFileDrag = "return-file-drag-v1"
     static let fileDrag = "finder-drag-v1"
@@ -32,7 +33,7 @@ enum SharingFeature {
     static let inputDiagnostics = "input-diagnostics-v1"
     static let idleUpdate = "idle-update-v1"
     static let dropReceipt = "drop-receipt-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt]
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt, bulk]
     static let maxPacket = 128 * 1024
 }
 
@@ -65,6 +66,7 @@ struct FeaturePacket: Codable {
     var dragImage: FilePacket? = nil
     var idleUpdate: IdleUpdateQuery? = nil
     var dropReceipt: DropReceipt? = nil
+    var requiresBulk: Bool { file?.requiresBulk == true || dragImage?.requiresBulk == true }
     var usesInputChannel: Bool { file == nil && dragImage == nil && idleUpdate == nil && dropReceipt == nil }
     var feature: String {
         if dropReceipt != nil { return SharingFeature.dropReceipt }
@@ -98,7 +100,10 @@ struct FilePacket: Codable {
     enum Kind: String, Codable { case offer, accept, chunk, ack, finish, complete, cancel }
     static let maxChunkWindow = 3
     static let chunkSize = 48 * 1024
-    static let maxSize: Int64 = 2 * 1024 * 1024 * 1024
+    static let legacyMaxSize: Int64 = 2 * 1024 * 1024 * 1024
+    static let bulkWindow = 16
+    static let maxPreviewSourceBytes = 20 * 1024 * 1024
+    static func sizeLimit(bulk: Bool) -> Int64 { bulk ? Int64.max : legacyMaxSize }
     let kind: Kind
     let id: UUID
     var name: String? = nil
@@ -108,26 +113,30 @@ struct FilePacket: Codable {
     var digest: Data? = nil
     var chunkWindow: Int? = nil
     var previewPNG: Data? = nil
+    var bulk: Bool? = nil
+    var requiresBulk: Bool { bulk == true || (size ?? 0) > Self.legacyMaxSize || (offset ?? 0) > Self.legacyMaxSize }
     static let maxPreviewBytes = 24 * 1024
     func validate() throws {
         if let previewPNG, kind != .offer || previewPNG.count > Self.maxPreviewBytes { throw ClipError.invalid(ui("Invalid file message.")) }
-        if let chunkWindow, kind != .accept || !(1...Self.maxChunkWindow).contains(chunkWindow) {
+        let window = bulk == true ? Self.bulkWindow : Self.maxChunkWindow
+        if let chunkWindow, kind != .accept || !(1...window).contains(chunkWindow) {
             throw ClipError.invalid(ui("Invalid file message."))
         }
-        if let offset, offset < 0 || offset > Self.maxSize { throw ClipError.invalid(ui("Invalid file offset.")) }
+        if let offset, offset < 0 { throw ClipError.invalid(ui("Invalid file offset.")) }
         switch kind {
         case .offer:
-            guard let name, Self.safeName(name), let size, size >= 0, size <= Self.maxSize,
-                  bytes == nil else { throw ClipError.invalid(ui("Send one regular file up to 2 GiB.")) }
+            guard let name, Self.safeName(name), let size, size >= 0, size <= Self.sizeLimit(bulk: bulk == true),
+                  bytes == nil else { throw ClipError.invalid(ui("Choose a regular file.")) }
         case .chunk:
-            guard let bytes, !bytes.isEmpty, bytes.count <= Self.chunkSize, offset != nil else { throw ClipError.invalid(ui("Invalid file chunk.")) }
+            guard let bytes, !bytes.isEmpty, bytes.count <= (bulk == true ? BulkBlock.capacity : Self.chunkSize),
+                  let offset, offset <= Self.sizeLimit(bulk: bulk == true) - Int64(bytes.count) else { throw ClipError.invalid(ui("Invalid file chunk.")) }
         case .ack: guard offset != nil else { throw ClipError.invalid(ui("Missing acknowledgement offset.")) }
         case .finish: guard digest?.count == 32 else { throw ClipError.invalid(ui("Missing file checksum.")) }
         default: guard bytes == nil else { throw ClipError.invalid(ui("Invalid file message.")) }
         }
     }
     static func canPrepareImage(name: String?, size: Int64?) -> Bool {
-        guard let name, safeName(name), let size, size > 0, size <= ClipPayload.maxBytes else { return false }
+        guard let name, safeName(name), let size, size > 0, size <= Self.maxPreviewSourceBytes else { return false }
         return ["png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "tif", "tiff"].contains((name as NSString).pathExtension.lowercased())
     }
     static func safeName(_ name: String) -> Bool {
@@ -311,3 +320,106 @@ struct KeyboardPacket: Codable {
     }
 }
 
+
+// Binary blocks share the parent session's authentication and sequence. Keep
+// metadata small and portable while sending the actual bytes without Base64.
+struct BulkBlock {
+    static let capacity = 256 * 1024
+    static let maxHeader = 512
+    static let maxEncodedSize = 2 + maxHeader + capacity
+
+    enum Header: Codable {
+        case file(id: UUID, offset: Int64, dragImage: Bool)
+        case clipboard(id: UUID, stamp: ClipStamp, type: String, total: Int, offset: Int)
+    }
+    let header: Header
+    let bytes: Data
+
+    static func clipboard(_ message: ClipMessage, offset: Int) throws -> Self {
+        let payload = message.payload, total = payload.data.count
+        guard total <= ClipPayload.maxBytes, (0..<total).contains(offset) else {
+            throw ClipError.invalid(ui("Invalid sharing message."))
+        }
+        let header = Header.clipboard(id: message.id, stamp: message.stamp, type: payload.type, total: total, offset: offset)
+        return Self(header: header, bytes: payload.data.dropFirst(offset).prefix(capacity))
+    }
+
+    func encoded() throws -> Data {
+        let metadata = try JSONEncoder().encode(header)
+        guard metadata.count <= Self.maxHeader, (1...Self.capacity).contains(bytes.count) else {
+            throw ClipError.invalid(ui("Invalid sharing message."))
+        }
+        var block = Data(capacity: 2 + metadata.count + bytes.count)
+        withUnsafeBytes(of: UInt16(metadata.count).bigEndian) { block.append(contentsOf: $0) }
+        block.append(metadata)
+        block.append(bytes)
+        return block
+    }
+
+    static func decode(_ block: Data) throws -> Self {
+        guard block.count > 2 else { throw ClipError.invalid(ui("Invalid sharing message.")) }
+        let length = block.withUnsafeBytes { Int($0.loadUnaligned(as: UInt16.self).bigEndian) }
+        guard (1...maxHeader).contains(length), (1...capacity).contains(block.count - 2 - length) else {
+            throw ClipError.invalid(ui("Invalid sharing message."))
+        }
+        let header = try JSONDecoder().decode(Header.self, from: block.dropFirst(2).prefix(length))
+        return Self(header: header, bytes: block.dropFirst(2 + length))
+    }
+}
+
+// Only the serial bulk decoder owns this buffer. A new first block supersedes
+// an unfinished copy. Never publish partial data, even after a disconnect.
+final class BulkReceiver {
+    enum Delivery {
+        case message(Envelope)
+        case feature(FeaturePacket)
+        case clipboard(ClipMessage)
+        case pending
+    }
+    private var current: (id: UUID, stamp: ClipStamp, type: String, total: Int)?
+    private var buffer = Data()
+    private var lastBlock: TimeInterval = 0
+
+    func discard() {
+        current = nil
+        buffer = Data()
+    }
+
+    func expire(now: TimeInterval) {
+        if current != nil && now - lastBlock > 90 { discard() }
+    }
+
+    func receive(_ block: BulkBlock, from device: String) throws -> Delivery {
+        let bytes = block.bytes
+        switch block.header {
+        case let .file(id, offset, dragImage):
+            let chunk = FilePacket(kind: .chunk, id: id, offset: offset, bytes: bytes, bulk: true)
+            let packet = dragImage ? FeaturePacket(dragImage: chunk) : FeaturePacket(file: chunk)
+            try packet.validate()
+            return .feature(packet)
+        case let .clipboard(id, stamp, type, total, offset):
+            guard stamp.device == device, stamp.counter < UInt64.max - 100_000,
+                  type == "public.png" || type == "public.utf8-plain-text",
+                  (1...ClipPayload.maxBytes).contains(total), (0..<total).contains(offset),
+                  bytes.count == min(BulkBlock.capacity, total - offset) else {
+                throw ClipError.invalid(ui("Invalid sharing message."))
+            }
+            if offset == 0 {
+                discard()
+                current = (id, stamp, type, total)
+                buffer.reserveCapacity(total)
+            }
+            guard let current, current.id == id, current.stamp == stamp, current.type == type,
+                  current.total == total, buffer.count == offset else {
+                throw ClipError.invalid(ui("Invalid sharing message."))
+            }
+            lastBlock = ProcessInfo.processInfo.systemUptime
+            buffer.append(bytes)
+            guard buffer.count == total else { return .pending }
+            let payload = ClipPayload(type: type, data: buffer)
+            discard()
+            try payload.validate()
+            return .clipboard(ClipMessage(id: id, stamp: stamp, payload: payload))
+        }
+    }
+}

@@ -32,6 +32,17 @@ final class ReceiveDirectory {
         return directory
     }
     deinit { close(fd) }
+    func checkSpace(for size: Int64) throws {
+        var info = statfs()
+        guard size >= 0, fstatfs(fd, &info) == 0, info.f_bsize > 0 else {
+            throw ClipError.invalid(ui("Couldn’t check free space in this folder."))
+        }
+        // Round up without multiplying disk capacity or overflowing near Int64.max.
+        let needed = size == 0 ? 0 : 1 + (size - 1) / Int64(info.f_bsize)
+        guard info.f_bavail >= UInt64(needed) else {
+            throw ClipError.invalid(ui("Not enough free space to receive this file."))
+        }
+    }
     func matches(_ url: URL) -> Bool {
         var chosen = stat(), current = stat()
         return fstat(fd, &chosen) == 0 && stat(url.path, &current) == 0 &&
@@ -49,12 +60,13 @@ final class ReceivedFile {
     private var committed = false
     private(set) var count: Int64 = 0
     private var hash = SHA256()
-    init(destination: URL, directory approved: ReceiveDirectory? = nil, keepBoth: Bool = false) throws {
+    init(destination: URL, directory approved: ReceiveDirectory? = nil, keepBoth: Bool = false, expectedSize: Int64 = 0) throws {
         self.keepBoth = keepBoth
         guard destination.isFileURL, FilePacket.safeName(destination.lastPathComponent) else { throw ClipError.invalid(ui("Choose a valid filename.")) }
         let parent = destination.deletingLastPathComponent()
         directory = try approved ?? ReceiveDirectory(parent)
         guard directory.matches(parent) else { throw ClipError.invalid(ui("Couldn’t save to this folder.")) }
+        try directory.checkSpace(for: expectedSize)
         var existing = stat()
         guard keepBoth || (fstatat(directory.fd, destination.lastPathComponent, &existing, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT) else {
             throw ClipError.invalid(ui("The name is taken or the folder is unavailable. Choose another name or location."))
@@ -67,7 +79,7 @@ final class ReceivedFile {
     }
     deinit { try? handle.close(); if !committed { _ = unlinkat(directory.fd, temporary, 0) } }
     func append(_ data: Data, offset: Int64, size: Int64) throws {
-        guard offset == count, !data.isEmpty, data.count <= FilePacket.chunkSize, count + Int64(data.count) <= size else { throw ClipError.invalid(ui("Unexpected file size or transfer order.")) }
+        guard offset == count, !data.isEmpty, data.count <= BulkBlock.capacity, count <= size, Int64(data.count) <= size - count else { throw ClipError.invalid(ui("Unexpected file size or transfer order.")) }
         try handle.write(contentsOf: data); hash.update(data: data); count += Int64(data.count)
     }
     func finish(size: Int64, digest: Data) throws {
@@ -107,17 +119,20 @@ final class FileTransferWorker {
         var released = true
         var chunkWindow = 1
         var finishing = false
-        init(url: URL, peer: String, id: UUID) throws {
+        init(url: URL, peer: String, id: UUID, bulk: Bool) throws {
             let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
             guard fd >= 0 else { throw ClipError.invalid(ui("Couldn’t open the file.")) }
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             var info = stat()
             guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-                  info.st_size >= 0, info.st_size <= FilePacket.maxSize, FilePacket.safeName(url.lastPathComponent) else {
-                try? handle.close(); throw ClipError.invalid(ui("Send one regular file up to 2 GiB. Compress folders first."))
+                  info.st_size >= 0, FilePacket.safeName(url.lastPathComponent) else {
+                try? handle.close(); throw ClipError.invalid(ui("Choose a regular file. Compress folders first."))
+            }
+            guard info.st_size <= FilePacket.sizeLimit(bulk: bulk) else {
+                throw ClipError.invalid(ui("Update NearClip on both Macs to send files over 2 GiB."))
             }
             self.handle = handle; self.peer = peer
-            offer = FilePacket(kind: .offer, id: id, name: url.lastPathComponent, size: info.st_size)
+            offer = FilePacket(kind: .offer, id: id, name: url.lastPathComponent, size: info.st_size, bulk: bulk ? true : nil)
         }
         deinit { try? handle.close() }
     }
@@ -140,9 +155,9 @@ final class FileTransferWorker {
     var activeID: UUID? { outgoing?.offer.id ?? incoming?.offer.id }
     private var peer: String? { outgoing?.peer ?? incoming?.peer }
     func stop() { cancel() }
-    func offer(url: URL, to peer: String, id: UUID = UUID(), preparePreview: Bool = false) throws {
+    func offer(url: URL, to peer: String, id: UUID = UUID(), preparePreview: Bool = false, bulk: Bool = false) throws {
         guard !busy else { throw ClipError.invalid(ui("Finish or cancel the current file transfer first.")) }
-        let job = try Outgoing(url: url, peer: peer, id: id); outgoing = job; updated = Date()
+        let job = try Outgoing(url: url, peer: peer, id: id, bulk: bulk); outgoing = job; updated = Date()
         job.released = !preparePreview
         status(ui("Waiting for the recipient · ") + (job.offer.name ?? ui("File")))
         var offer = job.offer
@@ -166,9 +181,10 @@ final class FileTransferWorker {
     func accept(id: UUID, destination: URL, directory: ReceiveDirectory? = nil, keepBoth: Bool = false) {
         guard let job = incoming, job.offer.id == id, job.writer == nil else { return }
         do {
-            job.writer = try ReceivedFile(destination: destination, directory: directory, keepBoth: keepBoth); updated = Date()
+            job.writer = try ReceivedFile(destination: destination, directory: directory, keepBoth: keepBoth, expectedSize: job.offer.size!); updated = Date()
             status(ui("Receiving · ") + (job.offer.name ?? ui("File")), progress: 0)
-            emit(FilePacket(kind: .accept, id: id, chunkWindow: FilePacket.maxChunkWindow), to: job.peer)
+            let window = job.offer.bulk == true ? FilePacket.bulkWindow : FilePacket.maxChunkWindow
+            emit(FilePacket(kind: .accept, id: id, chunkWindow: window, bulk: job.offer.bulk), to: job.peer)
         } catch { fail(error.localizedDescription) }
     }
     func decline(id: UUID) { if activeID == id { cancel() } }
@@ -186,7 +202,7 @@ final class FileTransferWorker {
             updated = Date()
             switch message.kind {
             case .accept:
-                guard let job = outgoing, !job.accepted, !job.finishing else { throw ClipError.invalid(ui("Unexpected file acceptance.")) }
+                guard let job = outgoing, !job.accepted, !job.finishing, message.bulk == job.offer.bulk else { throw ClipError.invalid(ui("Unexpected file acceptance.")) }
                 job.accepted = true
                 job.chunkWindow = message.chunkWindow ?? 1
                 if job.released { try sendChunks(job) }
@@ -194,7 +210,7 @@ final class FileTransferWorker {
                 guard let job = outgoing, let first = job.pendingOffsets.first, message.offset == first else { throw ClipError.invalid(ui("Invalid file receipt.")) }
                 job.pendingOffsets.removeFirst(); try sendChunks(job)
             case .chunk:
-                guard let job = incoming, let writer = job.writer, let bytes = message.bytes, let offset = message.offset else { throw ClipError.invalid(ui("Accept the file before saving it.")) }
+                guard let job = incoming, message.bulk == job.offer.bulk, let writer = job.writer, let bytes = message.bytes, let offset = message.offset else { throw ClipError.invalid(ui("Accept the file before saving it.")) }
                 try writer.append(bytes, offset: offset, size: job.offer.size!)
                 status(ui("Receiving · ") + job.offer.name!, progress: Double(writer.count) / Double(max(1, job.offer.size!)))
                 emit(FilePacket(kind: .ack, id: message.id, offset: writer.count), to: peer)
@@ -215,14 +231,15 @@ final class FileTransferWorker {
     }
     private func sendChunks(_ job: Outgoing) throws {
         let size = job.offer.size!
+        let capacity = job.offer.bulk == true ? BulkBlock.capacity : FilePacket.chunkSize
         while outgoing === job && job.pendingOffsets.count < job.chunkWindow && job.offset < size {
             let offset = job.offset
-            let data = try job.handle.read(upToCount: min(FilePacket.chunkSize, Int(size - offset))) ?? Data()
+            let data = try job.handle.read(upToCount: min(capacity, Int(size - offset))) ?? Data()
             guard !data.isEmpty else { throw ClipError.invalid(ui("The file changed during transfer. Send it again.")) }
             job.offset += Int64(data.count); job.hash.update(data: data)
             job.pendingOffsets.append(job.offset)
             status(ui("Sending · ") + (job.offer.name ?? ui("File")), progress: Double(job.offset) / Double(size))
-            emit(FilePacket(kind: .chunk, id: job.offer.id, offset: offset, bytes: data), to: job.peer)
+            emit(FilePacket(kind: .chunk, id: job.offer.id, offset: offset, bytes: data, bulk: job.offer.bulk), to: job.peer)
         }
         guard outgoing === job, job.offset == size, job.pendingOffsets.isEmpty, !job.finishing else { return }
         guard (try job.handle.read(upToCount: 1) ?? Data()).isEmpty else { throw ClipError.invalid(ui("The file size changed. Send it again.")) }
@@ -295,17 +312,17 @@ final class FileTransfer {
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.checkTimeout() }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
     }
-    func offer(url: URL, to peer: String, id: UUID = UUID(), keeping source: DragSourceFile? = nil, preparePreview: Bool = false) throws {
+    func offer(url: URL, to peer: String, id: UUID = UUID(), keeping source: DragSourceFile? = nil, preparePreview: Bool = false, bulk: Bool = false) throws {
         guard !busy else { throw ClipError.invalid(ui("Finish the current file transfer first.")) }
         busy = true; onStatus?(ui("Preparing file…"), nil, true)
         queue.async { [self] in
-            do { try withExtendedLifetime(source) { try worker.offer(url: url, to: peer, id: id, preparePreview: preparePreview) } }
+            do { try withExtendedLifetime(source) { try worker.offer(url: url, to: peer, id: id, preparePreview: preparePreview, bulk: bulk) } }
             catch { worker.onStatus?(error.localizedDescription, nil, worker.busy) }
         }
     }
     func receive(_ packet: FilePacket, from peer: String) {
         guard !overloaded else { return }
-        guard pendingPackets < 8 else { overloaded = true; disconnected(); return }
+        guard pendingPackets < FilePacket.bulkWindow + 4 else { overloaded = true; disconnected(); return }
         pendingPackets += 1
         queue.async { [self] in
             worker.receive(packet, from: peer)

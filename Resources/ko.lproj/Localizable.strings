@@ -39,7 +39,7 @@
 "Clipboard" = "클립보드";
 "Clipboard Privacy" = "클립보드 보호";
 "Clipboard data cannot use the input channel." = "입력 채널에는 클립보드를 보낼 수 없어요.";
-"Clipboard items can be up to 20 MiB." = "한 번에 20MB까지 공유할 수 있어요.";
+"Clipboard items can be up to 128 MiB." = "클립보드 항목은 한 번에 128MiB까지 공유할 수 있어요.";
 "Close" = "닫기";
 "Close Window" = "창 닫기";
 "Codes Match · Connect" = "숫자가 같아요 · 연결";
@@ -55,6 +55,8 @@
 "Connect by Address" = "Mac 주소로 연결";
 "Connect by Address…" = "주소로 연결…";
 "Connect to a Mac to send files." = "파일 전송 연결이 없어요.";
+"Turn on sharing now to start when your paired Mac reconnects." = "지금 켜 두면 페어링된 Mac이 다시 연결될 때 공유를 시작해요.";
+"Connection refused. Retrying…" = "상대 Mac에 연결할 수 없어 다시 시도하고 있어요.";
 "Connect to share your pointer and keyboard." = "연결하면 커서와 키보드를 함께 사용할 수 있어요.";
 "Connect to the other Mac to measure input latency." = "상대 Mac에 연결하면 입력 지연을 측정해요.";
 "Connect to %1$@?" = "%1$@과 연결할까요?";
@@ -131,7 +133,7 @@
 "Help" = "도움말";
 "Hide Connection Help ▴" = "연결 도움말 접기 ▴";
 "If it already has a pairing, choose Change Mac there.\nNearby Macs appear here." = "이미 연결한 Mac이라면 ‘다른 Mac 연결’을 누르세요.\n발견하면 이곳에 표시돼요.";
-"Images must be under the 20 MiB and 40-million-pixel limits." = "이미지는 20MB·4천만 화소까지 공유할 수 있어요.";
+"Images can be up to 128 MiB and 40 million pixels." = "이미지는 128MiB, 4천만 화소까지 공유할 수 있어요.";
 "Input Monitoring" = "입력 모니터링";
 "Input connection · " = "입력 전용 연결 · ";
 "Input connection · Measuring latency…" = "입력 전용 연결 · 왕복 지연 측정 중…";
@@ -200,7 +202,7 @@
 "Waiting to reconnect" = "재연결 대기 중";
 "Open Displays Settings" = "디스플레이 설정 열기";
 "Open General Settings" = "일반 설정 열기";
-"Open NearClip on both Macs and join the same network. Choose Connect and compare the six digits. If they match, confirm on both Macs. Copy text or an image, then paste it on the other Mac.\n\nAllow Local Network and paste access when prompted. You can change permissions in System Settings. Guest networks may block connections between devices.\n\nClipboard items can be up to 20 MiB. Images can contain up to 40 million pixels. To share something copied before connecting or while paused, choose Send Now. Items marked private by password managers are skipped." = "① 두 Mac 모두 NearClip 0.3 이상을 켜고 같은 Wi-Fi 또는 LAN에 연결하세요.\n② 한쪽에서 상대 Mac 옆의 ‘연결’을 누르세요.\n③ 양쪽 화면의 6자리 숫자가 같으면 두 Mac에서 모두 연결을 누르세요. 숫자를 전달하거나 입력할 필요 없어요.\n④ 연결됨이 표시되면 새로 복사한 텍스트나 이미지를 다른 Mac에 붙여넣으세요.\n\n권한 요청이 나오면 ‘로컬 네트워크’와 ‘다른 앱에서 붙여넣기’를 허용하세요. 거부했다면 시스템 설정 → 개인정보 보호 및 보안에서 변경할 수 있어요.\n\n텍스트와 실제 이미지 클립보드를 지원해요. Finder의 파일 복사는 지원하지 않아요. 이미지는 20MB·4천만 화소까지예요.\n\n연결 전·일시 정지 중 복사한 내용은 자동 전송하지 않아요. 필요하면 ‘지금 보내기’를 누르세요. 암호 관리자가 비공개로 표시한 내용은 공유하지 않아요.\n\n설정에서 연결 해제를 누르면 기존 연결이 끊어져요. 회사·게스트 Wi-Fi에서 기기 간 통신을 막으면 연결할 수 없어요.";
+"Open NearClip on both Macs and join the same network. Choose Connect and compare the six digits. If they match, confirm on both Macs. Copy text or an image, then paste it on the other Mac.\n\nAllow Local Network and paste access when prompted. You can change permissions in System Settings. Guest networks may block connections between devices.\n\nNearClip automatically shares up to 20 MiB. Choose Send Now for larger items up to 128 MiB or for items copied while paused or offline. Images can contain up to 40 million pixels. Items marked private by password managers are skipped." = "① 두 Mac 모두 NearClip 0.3 이상을 켜고 같은 Wi-Fi 또는 LAN에 연결하세요.\n② 한쪽에서 상대 Mac 옆의 ‘연결’을 누르세요.\n③ 양쪽 화면의 6자리 숫자가 같으면 두 Mac에서 모두 연결을 누르세요. 숫자를 전달하거나 입력할 필요 없어요.\n④ 연결됨이 표시되면 새로 복사한 텍스트나 이미지를 다른 Mac에 붙여넣으세요.\n\n권한 요청이 나오면 ‘로컬 네트워크’와 ‘다른 앱에서 붙여넣기’를 허용하세요. 거부했다면 시스템 설정 → 개인정보 보호 및 보안에서 변경할 수 있어요.\n\n텍스트와 실제 이미지 클립보드를 지원해요. Finder의 파일 복사는 지원하지 않아요. 20MiB까지 자동으로 공유해요. 그보다 큰 항목은 ‘지금 보내기’로 128MiB까지 공유할 수 있어요. 이미지는 4천만 화소까지예요.\n\n연결 전·일시 정지 중 복사한 내용은 자동 전송하지 않아요. 필요하면 ‘지금 보내기’를 누르세요. 암호 관리자가 비공개로 표시한 내용은 공유하지 않아요.\n\n설정에서 연결 해제를 누르면 기존 연결이 끊어져요. 회사·게스트 Wi-Fi에서 기기 간 통신을 막으면 연결할 수 없어요.";
 "Open NearClip on the other Mac" = "다른 Mac에서도 NearClip을 켜주세요";
 "Open NearClip on the other Mac and join the same network." = "같은 네트워크에서 상대 Mac의 NearClip을 켜주세요.";
 "Open NearClip…" = "NearClip 열기…";
@@ -274,9 +276,14 @@
 "Send Current Clipboard" = "지금 클립보드 보내기";
 "Send File…" = "파일 보내기…";
 "Send Now" = "지금 보내기";
-"Send one file up to 2 GiB. The original stays on this Mac." = "일반 파일 하나를 2GB까지 보내요. 원본은 이 Mac에 남아요.";
-"Send one regular file up to 2 GiB." = "일반 파일을 2GB까지 보낼 수 있어요.";
-"Send one regular file up to 2 GiB. Compress folders first." = "일반 파일 하나를 2GB까지 보낼 수 있어요. 폴더는 ZIP으로 압축해 주세요.";
+"Large clipboard item. Choose Send Now to share it." = "용량이 큰 항목이에요. 공유하려면 ‘지금 보내기’를 누르세요.";
+"Choose one file. The original stays on this Mac." = "파일 하나를 선택하세요. 원본은 이 Mac에 남아요.";
+"Couldn’t check free space in this folder." = "이 폴더에 남은 공간을 확인할 수 없어요.";
+"Not enough free space to receive this file." = "파일을 받을 저장 공간이 부족해요.";
+"Update NearClip on both Macs to send files over 2 GiB." = "2GiB를 넘는 파일을 보내려면 양쪽 Mac에서 NearClip을 업데이트하세요.";
+"Update NearClip on both Macs to share clipboard items over 20 MiB." = "20MiB를 넘는 클립보드 항목을 공유하려면 양쪽 Mac에서 NearClip을 업데이트하세요.";
+"Choose a regular file." = "일반 파일을 선택하세요.";
+"Choose a regular file. Compress folders first." = "일반 파일을 선택하세요. 폴더는 먼저 압축해 주세요.";
 "Send the text or image currently on the clipboard." = "현재 클립보드의 텍스트나 이미지를 한 번 보내요.";
 "Sending · " = "파일 보내는 중 · ";
 "Sent %1$@ · %2$@" = "%1$@ 보냄 · %2$@";

@@ -96,7 +96,7 @@ func clipboardTests() throws {
         try ClipboardCodec.write(ClipPayload(type: "public.png", data: Data("not a png".utf8)), to: board, id: UUID())
     }
     try Check.rejects("reject unknown pasteboard types") { try ClipPayload(type: "public.file-url", data: Data([1])).validate() }
-    try Check.rejects("reject payload over 20MB") { try ClipPayload(type: "public.png", data: Data(repeating: 0, count: ClipPayload.maxBytes + 1)).validate() }
+    try Check.rejects("reject payload over 128 MiB") { try ClipPayload(type: "public.png", data: Data(repeating: 0, count: ClipPayload.maxBytes + 1)).validate() }
 
     let boardA = NSPasteboard.withUniqueName(), boardB = NSPasteboard.withUniqueName()
     defer { boardA.releaseGlobally(); boardB.releaseGlobally() }
@@ -159,7 +159,7 @@ func networkTests() throws {
     try Check.that(receivedImage, "real TCP reverse-direction PNG transfer")
     let savedClipHandler = b.onClip
     var order: [String] = []
-    let bulk = ClipMessage(id: UUID(), stamp: ClipStamp(counter: 803, device: idA), payload: ClipPayload(type: "public.utf8-plain-text", data: Data(repeating: 65, count: ClipPayload.maxBytes)))
+    let bulk = ClipMessage(id: UUID(), stamp: ClipStamp(counter: 803, device: idA), payload: ClipPayload(type: "public.utf8-plain-text", data: Data(repeating: 65, count: ClipPayload.legacyMaxBytes)))
     b.onClip = { clip in if clip.id == bulk.id && clip.payload == bulk.payload { order.append("clip") } }
     b.onFeature = { _, packet in
         if packet.mouse?.kind == .availability { order.append("input") }
@@ -384,7 +384,12 @@ struct TestMain {
                 try inputInterruptionTests(); try mouseResumeTests(); try persistedInputConsentTests()
                 print("All \(Check.count) interruption checks passed."); return
             }
+            if CommandLine.arguments.contains("--large-transfer") {
+                try largeTransferTest()
+                return
+            }
             if CommandLine.arguments.contains("--files") {
+                try bulkTransferTests()
                 try fileRaceTests(); try fileTransferTests()
                 print("All \(Check.count) file checks passed."); return
             }
@@ -392,12 +397,17 @@ struct TestMain {
                 try asynchronousClipboardConvergenceTests(); try clipboardIPCIsolationTests(); try clipboardWorkerTests(); try clipboardBoundaryTests(); try clipboardTests()
                 print("All \(Check.count) clipboard checks passed. General clipboard was not accessed."); return
             }
+            if CommandLine.arguments.contains("--reconnect") {
+                try recoveryWakeTests(); try staleRouteTests(); try startupDialElectionTests()
+                print("All \(Check.count) reconnect checks passed."); return
+            }
             if CommandLine.arguments.contains("--network") {
                 try delayedPeerNetworkTest()
                 try inputHandshakeRecoveryTests(); try inputStatusTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try staleRouteTests(); try startupDialElectionTests(); try inputRecoveryNetworkTests()
                 try recoveryWakeTests(); try featureNetworkTests(); try legacyCapabilityTests(); try networkTests(); try cryptoTests()
                 print("All \(Check.count) network and crypto checks passed."); return
             }
+            try bulkTransferTests()
             try crashReportTests()
             try delayedPeerNetworkTest()
             try asynchronousClipboardConvergenceTests(); try clipboardIPCIsolationTests(); try clipboardWorkerTests(); try inputFramingAndCadenceTests(); try finalBoundaryTests(); try clipboardBoundaryTests(); try fileRaceTests(); try inputInterruptionTests(); try inputBoundaryTests(); try persistedInputConsentTests(); try staleRouteTests(); try startupDialElectionTests()

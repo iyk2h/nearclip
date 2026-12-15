@@ -12,7 +12,7 @@ final class DragSourceFile {
         guard board.pasteboardItems?.count == 1 else { return nil }
         if let file = FinderFileDrop.fileURL(from: board) { url = file; temporary = false; return }
         guard Self.hasImage(on: board), let type = board.availableType(from: [.png, .tiff]),
-              let data = board.data(forType: type), !data.isEmpty, data.count <= ClipPayload.maxBytes else { return nil }
+              let data = board.data(forType: type), !data.isEmpty, data.count <= FilePacket.maxPreviewSourceBytes else { return nil }
         let name = type == .png ? "Image.png" : "Image.tiff"
         guard let path = try? AppFileDrop.stage(name, in: FileManager.default.temporaryDirectory) else { return nil }
         do { try data.write(to: path, options: .withoutOverwriting) }

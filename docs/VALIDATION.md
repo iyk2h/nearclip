@@ -1,5 +1,27 @@
 # Validation
 
+## Build 81 (local) — reconnecting paired Macs
+
+The build passed 1,224 checks, 119 app lifecycle checks in each language, and the packaged smoke test. Run `bash test.sh build --reconnect` for the focused suite. Each of three runs passed all 29 checks.
+
+The test runs two peers on one Mac using real TCP and supplies a discovery result to only the secondary dialer. Before the fix, they failed to connect within seven seconds. After the fix, both input channels were ready in 4.50–4.52 seconds, including the startup grace period. The test then stopped and started the second listener without supplying any new discovery result. The first Mac reconnected using the learned port in 504–514 ms. These measurements cover loopback, not two Macs on Wi-Fi.
+
+Other checks cover a refused destination, a stalled saved route, an older peer with no listener port in its offer, and preserving an active connection during manual retry. App tests exercise a missed wake notification, locked-screen suspension, offline changes to the sharing switch, and removing a pairing.
+
+## Build 81 (local) — large transfers
+
+Two peers on one Mac used encrypted TCP over loopback, with discovery off. The file test timed the offer through the final receipt, including writes and SHA-256 verification. The clipboard test timed transport delivery of a 20 MiB text payload. It excluded the polling interval and pasteboard access.
+
+| Measurement | Build 80 | Build 81 |
+| --- | ---: | ---: |
+| 64 MiB file, median of three runs | 73.08 MiB/s | 715.61 MiB/s |
+| 20 MiB clipboard, median of three runs | 119.40 ms | 20.81 ms |
+| 64 MiB file with an extra 10 ms per acknowledgement, one run | 11.23 MiB/s | 316.62 MiB/s |
+
+The sender requested an input echo every 5 ms during the transfers. Across the three runs without added delay, the 95th percentile round trip ranged from 1.18 to 1.22 ms on build 80 and 0.38 to 0.59 ms on build 81. Physical Wi-Fi throughput and pointer response were not measured.
+
+Run `bash test.sh build --large-transfer` with at least 3 GiB free to check a transfer across the old 2 GiB boundary, a concurrent 128 MiB clipboard payload and a separate input message. The test uses a temporary directory and a private pasteboard.
+
 ## Build 69 — custom shortcuts and pointer handoff
 
 The regression suite passed 1,097 checks. The signed app passed 85 lifecycle checks in each language, including recording a shortcut in Settings. Packaged tests also passed for pairing, clipboard transfer, file transfer, and screen layout.

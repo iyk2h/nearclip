@@ -4,7 +4,7 @@ Use one mouse and keyboard with two Macs on the same local network. Copy text or
 
 NearClip is free and ad-free. It encrypts transfers and keeps no clipboard history.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build80/NearClip-0.4.4-build80-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build81/NearClip-0.4.4-build81-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
 [![Pair two Macs, find the connected Mac in the menu bar, and drag a Finder image into a draft on the other screen.](docs/media/nearclip-connected.gif?v=79)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
@@ -29,13 +29,15 @@ Turn on **Mouse & Keyboard** on both Macs. Allow Accessibility and Input Monitor
 | Move the pointer and type | Push the pointer through the shared edge. Press **⌥Esc** to bring it back, or **⌃⌥Esc** to turn off input sharing. |
 | Switch Macs by number | Press **⌃⌥1** for the left Mac or **⌃⌥2** for the right. The pointer stays where you left it on that Mac. Change the shortcut in **Preferences → Shortcuts**. You can also record your own return and stop shortcuts there. |
 | Switch desktops | Press **⌃←** or **⌃→**. On supported systems, use the three- or four-finger swipe set on the Mac with the trackpad. [Gesture compatibility](docs/GESTURES.md) |
-| Type in a password field | With build 80 on both Macs, shared keyboard input stays active during Secure Input on the receiving Mac where macOS allows posted events. If a protected system prompt blocks remote typing, use the keyboard on the Mac showing it. |
+| Type in a password field | With build 80 or later on both Macs, shared keyboard input stays active during Secure Input on the receiving Mac where macOS allows posted events. If a protected system prompt blocks remote typing, use the keyboard on the Mac showing it. |
 
 Mouse, keyboard, and gesture sharing are beta features.
 
 ## Send a file
 
-Click **Send File…** and choose a file up to 2 GiB. The other Mac asks where to save it.
+Click **Send File…** and choose one file. The other Mac asks where to save it.
+
+With build 81 or later on both Macs, you can send files larger than 2 GiB if the destination has enough space. NearClip automatically shares clipboard items up to 20 MiB. For larger text or images, click **Send Now** to share up to 128 MiB.
 
 With mouse sharing on, you can also drag a Finder file across the screen edge into a folder or a chat that accepts attachments. To bring a file back, pick it up in the other Mac’s Finder and keep holding the mouse button as you cross back. The original stays in place.
 

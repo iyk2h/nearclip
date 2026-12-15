@@ -35,7 +35,7 @@ func sharingProtocolTests() throws {
     let imageOffer = FilePacket(kind: .offer, id: UUID(), name: "drag.PNG", size: 250_000)
     let imagePacket = try FeaturePacket.decode(FeaturePacket(dragImage: imageOffer).encoded())
     try Check.that(imagePacket.dragImage?.id == imageOffer.id && !imagePacket.usesInputChannel, "image preparation travels on the bulk connection")
-    for (name, size) in [("program.app", Int64(1)), ("big.png", Int64(ClipPayload.maxBytes + 1))] {
+    for (name, size) in [("program.app", Int64(1)), ("big.png", Int64(FilePacket.maxPreviewSourceBytes + 1))] {
         try Check.rejects("reject speculative transfer outside image limits") {
             try FeaturePacket(dragImage: FilePacket(kind: .offer, id: UUID(), name: name, size: size)).validate()
         }
@@ -84,7 +84,7 @@ func sharingProtocolTests() throws {
     try Check.that((try Data(contentsOf: earlyRelease.url)) == original, "verified PNG appears at the URL advertised on drag-enter")
     try Check.that(earlyRelease.take() == earlyRelease.url && earlyRelease.take() == nil, "verified release can deliver only once")
     try FileManager.default.removeItem(at: earlyRelease.url.deletingLastPathComponent())
-    try Check.rejects("reject oversized file offers") { try FilePacket(kind: .offer, id: UUID(), name: "a", size: FilePacket.maxSize + 1).validate() }
+    try Check.rejects("reject oversized file offers") { try FilePacket(kind: .offer, id: UUID(), name: "a", size: FilePacket.legacyMaxSize + 1).validate() }
     try Check.rejects("reject oversized chunks") { try FilePacket(kind: .chunk, id: UUID(), offset: 0, bytes: Data(repeating: 0, count: FilePacket.chunkSize + 1)).validate() }
     try Check.rejects("reject non-finite mouse input") { try MousePacket(kind: .input, token: UUID(), action: .move, dx: .nan).validate() }
     try Check.rejects("reject out-of-range mouse input") { try MousePacket(kind: .input, token: UUID(), action: .move, dx: 5000).validate() }
@@ -275,7 +275,7 @@ func fileTransferTests() throws {
     b.accept(id: offered!.id, destination: destination)
     a.receive(queue.removeFirst().1, from: "B")
     try Check.that(queue.map { $0.1.offset } == [0, Int64(FilePacket.chunkSize), Int64(2 * FilePacket.chunkSize)],
-                   "new peers send three ordered chunks before waiting for the first receipt")
+                   "legacy peers send three ordered chunks before waiting for the first receipt")
     pump()
     try Check.that(complete && !a.busy && !b.busy, "bounded chunk transfer reaches acknowledged completion")
     try Check.that(try Data(contentsOf: destination) == data && Data(contentsOf: source) == data, "file bytes preserved and source is not deleted")
@@ -831,6 +831,7 @@ func featureNetworkTests() throws {
     fa.onComplete = { _ in done = true }
     a.start(); b.start(); waitFor({ a.peerCount == 1 && b.peerCount == 1 })
     try Check.that(features.isSuperset(of: [SharingFeature.files, SharingFeature.mouse, SharingFeature.fileDrag]), "authenticated ready negotiates file and mouse capabilities")
+    try Check.that(features.contains(SharingFeature.bulk), "peers negotiate binary file and clipboard blocks")
     try Check.that(features.contains(SharingFeature.idleUpdate), "authenticated peers negotiate idle checks on the existing connection")
     try Check.that(features.contains(SharingFeature.dropReceipt), "peers negotiate drop receipts even with all gesture capabilities enabled")
     b.sendFeature(FeaturePacket(dropReceipt: DropReceipt(id: idleID, outcome: .appAccepted)), to: idA)
@@ -839,7 +840,7 @@ func featureNetworkTests() throws {
     a.sendFeature(FeaturePacket(idleUpdate: IdleUpdateQuery(id: idleID)), to: idB)
     waitFor { peerIdle != nil }
     try Check.that(peerIdle == true, "idle query and matching answer cross the separate encrypted bulk socket")
-    try fa.offer(url: source, to: idB); waitFor({ done }, seconds: 10)
+    try fa.offer(url: source, to: idB, bulk: features.contains(SharingFeature.bulk)); waitFor({ done }, seconds: 10)
     try Check.that(done && (try Data(contentsOf: destination)) == data, "real encrypted TCP streams files through background I/O workers")
     try Check.that(inputDuringFile && gestureDuringFile, "mouse and gesture input arrive during an 8 MiB streamed file before completion")
     var layoutArrived = false
@@ -958,7 +959,7 @@ func featureNetworkTests() throws {
     }
     earlyReceiver.send = { peer, chunk, reply in b.sendFeature(FeaturePacket(dragImage: chunk), to: peer, completion: reply) }
     sourceMouse.finishLocalPickup = { _ in true }
-    sourceMouse.onFileDragAccepted = { id in try? earlySender.offer(url: photo, to: idB, id: id, preparePreview: true) }
+    sourceMouse.onFileDragAccepted = { id in try? earlySender.offer(url: photo, to: idB, id: id, preparePreview: true, bulk: features.contains(SharingFeature.bulk)) }
     a.onFeature = { peer, packet in
         if let image = packet.dragImage { earlySender.receive(image, from: peer); if image.kind == .accept { acceptedEarly = true } }
         if let mouse = packet.mouse { sourceMouse.receive(mouse, from: peer) }
@@ -1113,6 +1114,12 @@ func legacyCapabilityTests() throws {
     }
     server.start(); waitFor({ old?.ready == true && server.peerCount == 1 })
     try Check.that(server.peerCount == 1 && server.separateInputPeerCount == 0, "older input peers retain the single-channel protocol")
+    var bulkRejected = false
+    let oversized = FilePacket(kind: .offer, id: UUID(), name: "large.zip", size: FilePacket.legacyMaxSize + 1, bulk: true)
+    server.sendFeature(FeaturePacket(file: oversized), to: legacyID) { bulkRejected = !$0 }
+    server.send(ClipMessage(id: UUID(), stamp: ClipStamp(counter: 1, device: local),
+                 payload: ClipPayload(type: "public.utf8-plain-text", data: Data(repeating: 65, count: ClipPayload.legacyMaxBytes + 1))))
+    try Check.that(bulkRejected && !server.transferringClipboard, "oversized files and copies stay local with a legacy peer")
     server.sendFeature(FeaturePacket(mouse: MousePacket(kind: .availability, enabled: false)), to: legacyID)
     waitFor({ legacyInput })
     try Check.that(legacyInput, "mouse availability reaches an older peer without a channel upgrade")
