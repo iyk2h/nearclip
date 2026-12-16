@@ -32,35 +32,10 @@ jobs:
       - name: Launch twice and check the actual update button
         shell: pwsh
         run: |
-          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
-          function Find-Control($root,$name) {
-            $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
-            $root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)
-          }
-          foreach ($attempt in 1..2) {
-            $p = Start-Process -FilePath $env:TEST_EXE -PassThru
-            try {
-              if (!$p.WaitForInputIdle(30000)) { throw "Window timeout" }
-              Start-Sleep -Seconds 2
-              $p.Refresh()
-              if ($p.MainWindowTitle -notlike "*Windows preview $env:PREVIEW*" -or !$p.Responding) { throw "No responsive main window" }
-              $root=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
-              if (!(Find-Control $root 'Pair')) { throw "Missing Pair" }
-              $button=Find-Control $root 'Check for Updates'
-              $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-              for ($i=0;$i -lt 25;$i++){
-                Start-Sleep -Seconds 1
-                $texts=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
-                  $_.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty)
-                }
-                if ("$texts" -like '*up to date*') { break }
-              }
-              if ($i -ge 25) { throw "Update check failed. $texts" }
-              Write-Host "Run $attempt. Pair and signed update check OK."
-              $p.CloseMainWindow() | Out-Null
-              if (!$p.WaitForExit(10000)) { throw "Exit timeout" }
-            } finally { if (!$p.HasExited) { $p.Kill() } }
-          }
+          ./scripts/windows-ui-test.ps1 -Exe $env:TEST_EXE -Preview $env:PREVIEW
+      - name: Upgrade Preview 3 through the in-app button
+        if: env.PREVIEW == '4'
+        run: ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE
       - name: Build per-user installer from the verified release
         shell: pwsh
         run: |
