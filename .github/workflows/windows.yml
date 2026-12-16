@@ -1,0 +1,32 @@
+name: Windows preview
+on:
+  push:
+    paths: ['windows/**', 'protocol/file-v1.json', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['windows/**', 'protocol/file-v1.json', '.github/workflows/windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet publish windows/NearClip.csproj -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -c Release -o dist
+      - name: Test packaged executable
+        shell: pwsh
+        run: |
+          $p = Start-Process .\dist\NearClip.exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            if (Test-Path smoke-error.txt) { Get-Content smoke-error.txt }
+            throw "Self-test failed ($($p.ExitCode))"
+          }
+          Get-FileHash .\dist\NearClip.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NearClip-win-x64
+          path: dist/NearClip.exe
