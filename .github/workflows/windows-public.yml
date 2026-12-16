@@ -48,17 +48,24 @@ jobs:
           if (!(Test-Path $iscc)) { choco install innosetup --version 6.4.3 -y --no-progress }
           & $iscc windows\setup.iss
           if ($LASTEXITCODE) { throw "Compiler failed" }
-      - name: Install, repair, launch and uninstall
+      - name: Install, repair and launch
         if: matrix.test == 'installer'
         shell: pwsh
         run: |
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\NearClip'
           $exe = Join-Path $dir 'NearClip.exe'
           $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'NearClip.lnk'
+          function Wait-Installer($proc, $logFile) {
+            if (!$proc.WaitForExit(60000)) {
+              if (Test-Path $logFile) { Get-Content $logFile -Tail 12 }
+              $proc.Kill($true)
+              throw "Installer timed out ($logFile)"
+            }
+          }
           foreach ($i in 1..2) {
             Write-Host "Installer run $i"
-            $setup = Start-Process dist\NearClip-Setup.exe -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES' -PassThru
-            if (!$setup.WaitForExit(60000)) {throw 'Setup timed out'}
+            $setup = Start-Process dist\NearClip-Setup.exe -ArgumentList "/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /LOG=setup-$i.log" -PassThru
+            Wait-Installer $setup "setup-$i.log"
             if ($setup.ExitCode -ne 0 -or !(Test-Path $lnk)) { throw "Install failed" }
             if ((Get-FileHash $exe).Hash -ne (Get-FileHash $env:TEST_EXE).Hash) { throw "Installed EXE mismatch" }
             $app = Start-Process $exe -PassThru
@@ -71,8 +78,19 @@ jobs:
               if (!$app.WaitForExit(10000)) { throw "Exit timeout" }
             } finally { if (!$app.HasExited) { $app.Kill() } }
           }
-          $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru
-          if (!$remove.WaitForExit(60000)) {throw 'Uninstall timed out'}
+      - name: Check uninstallation
+        if: matrix.test == 'installer'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\NearClip'
+          $exe = Join-Path $dir 'NearClip.exe'
+          $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'NearClip.lnk'
+          $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /LOG=uninstall.log' -PassThru
+          if (!$remove.WaitForExit(60000)) {
+            if (Test-Path uninstall.log) { Get-Content uninstall.log -Tail 12 }
+            $remove.Kill($true)
+            throw 'Uninstall timed out'
+          }
           Start-Sleep -Seconds 3
           if ($remove.ExitCode -or (Test-Path $exe) -or (Test-Path $lnk)) { throw "Uninstall failed" }
           Get-FileHash dist\NearClip-Setup.exe
