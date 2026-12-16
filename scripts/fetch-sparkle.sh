@@ -1,8 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-version=2.10.1
-sha=1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27
+source "$(dirname "$0")/sparkle.env"
+version="$SPARKLE_VERSION"
+sha="$SPARKLE_SHA256"
 archive="build/vendor/Sparkle-$version.tar.xz"
 root="build/vendor/sparkle-$version"
 mkdir -p build/vendor
@@ -11,7 +12,11 @@ if [[ ! -f "$archive" ]]; then
   mv "$archive.part" "$archive"
 fi
 printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c - >&2
-# Always extract verified bytes, not a mutable cached framework.
-mkdir -p "$root"
-tar -xJf "$archive" -C "$root"
+# Always extract verified bytes into a clean directory, never overwriting a mutable cache.
+staging="$(mktemp -d "build/vendor/sparkle-extract.XXXXXX")"
+cleanup() { rm -rf "$staging"; }
+trap cleanup EXIT
+tar -xJf "$archive" -C "$staging"
+rm -rf "$root"
+mv "$staging" "$root"
 printf '%s\n' "$root"

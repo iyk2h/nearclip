@@ -174,8 +174,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var lastActivity = ui("Anything you copy after connecting is shared.")
     private var networkNote: String?
     private var enabled = true
-    private let headlessDiagnostics = CommandLine.arguments.contains("--update-component-check") || CommandLine.arguments.contains("--update-check") || CommandLine.arguments.contains("--render-preview") || CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--lifecycle-smoke")
-    private let preview = CommandLine.arguments.contains("--render-preview") || CommandLine.arguments.contains("--preview") || CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--lifecycle-smoke")
+    private let headlessDiagnostics: Bool = {
+        #if NEARCLIP_DIAGNOSTICS
+        return CommandLine.arguments.contains("--update-component-check") || CommandLine.arguments.contains("--update-check") || CommandLine.arguments.contains("--render-preview") || CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--lifecycle-smoke")
+        #else
+        return CommandLine.arguments.contains("--update-component-check") || CommandLine.arguments.contains("--update-check") || CommandLine.arguments.contains("--keychain-check")
+        #endif
+    }()
+    private let preview: Bool = {
+        #if NEARCLIP_DIAGNOSTICS
+        return CommandLine.arguments.contains("--render-preview") || CommandLine.arguments.contains("--preview") || CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--lifecycle-smoke")
+        #else
+        return false
+        #endif
+    }()
     private let statusLabel = NSTextField(labelWithString: ui("Waiting for a Mac"))
     private let activityLabel = NSTextField(wrappingLabelWithString: ui("Anything you copy after connecting is shared."))
     private var candidates: [(device: String, name: String)] = []
@@ -215,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var sharingContent: NSView!
     private var access = PairingAccess(hasTrustedPeer: false)
     private var pairedName: String?
+    private var pairedDevice: String?
     // Only a saved pairing or an authenticated connection supplies this identity.
     private var pairedInputDevice: String?
     private var offlineInputDevice: String? {
@@ -262,10 +275,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var preventAppleRelay = true
     private var closingPrompt = false
     private var terminating = false
+    #if NEARCLIP_DIAGNOSTICS
     private var smoke: BundledSmoke?
+    #endif
     private var transferPort: UInt16 = 0
     private var pendingRoute: DirectPeer?
-    private var deviceName: String { Host.current().localizedName ?? "Mac" }
+    private lazy var cachedDeviceName: String = Host.current().localizedName ?? "Mac"
+    private var deviceName: String { cachedDeviceName }
+    private var cachedBonjourHostName: String?
     private var closeBehavior: CloseBehavior {
         get {
             if preview { return previewCloseBehavior }
@@ -275,7 +292,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        signal(SIGPIPE, SIG_IGN)
         NSApp.setActivationPolicy(.accessory)
+        #if NEARCLIP_DIAGNOSTICS
         if CommandLine.arguments.contains("--app-drop-smoke") || CommandLine.arguments.contains("--web-drop-smoke") || CommandLine.arguments.contains("--held-drop-smoke") { AppDropSmoke.start(); return }
         if let i = CommandLine.arguments.firstIndex(of: "--app-drop-test-window"),
            i + 1 < CommandLine.arguments.count, let id = UUID(uuidString: CommandLine.arguments[i + 1]) {
@@ -283,6 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         if CommandLine.arguments.contains("--light") { NSApp.appearance = NSAppearance(named: .aqua) }
         if CommandLine.arguments.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        #endif
         if CommandLine.arguments.contains("--update-check") {
             updateChecker.check { result in
                 switch result {
@@ -318,19 +338,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 code = try saved ?? PairCode.create()
                 if saved == nil { try KeyStore.save(code) }
                 let previousDefaults = UserDefaults(suiteName: "local.nearclip.app")
-                device = UserDefaults.standard.string(forKey: "deviceID") ?? previousDefaults?.string(forKey: "deviceID") ?? UUID().uuidString
+                let storedDevice = UserDefaults.standard.string(forKey: "deviceID") ?? previousDefaults?.string(forKey: "deviceID")
+                device = storedDevice.flatMap(UUID.init(uuidString:))?.uuidString ?? UUID().uuidString
                 UserDefaults.standard.set(device, forKey: "deviceID")
                 enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true
                 preventAppleRelay = UserDefaults.standard.object(forKey: "preventAppleRelay") as? Bool ?? true
                 pairedName = UserDefaults.standard.string(forKey: "pairedMacName")
+                pairedDevice = UserDefaults.standard.string(forKey: "pairedMacDeviceID").flatMap(UUID.init(uuidString:))?.uuidString
                 let hasSavedPeer = pairedName != nil || UserDefaults.standard.data(forKey: "directPeer") != nil
                 access = PairingAccess(hasTrustedPeer: saved != nil && hasSavedPeer,
                                        previouslyPaired: UserDefaults.standard.bool(forKey: "previouslyPaired"))
                 if saved == nil && hasSavedPeer {
-                    pairedName = nil
+                    pairedName = nil; pairedDevice = nil
                     UserDefaults.standard.removeObject(forKey: "pairedMacName")
+                    UserDefaults.standard.removeObject(forKey: "pairedMacDeviceID")
                     UserDefaults.standard.removeObject(forKey: "directPeer")
                 }
+                AppFileDrop.pruneExpiredDropCache()
                 let clock = UInt64(UserDefaults.standard.string(forKey: "logicalClock") ?? "0") ?? 0
                 sync = ClipboardSync(device: device, clock: min(clock, UInt64.max - 100_000), backgroundIO: true, persist: {
                     UserDefaults.standard.set(String($0), forKey: "logicalClock")
@@ -344,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let lastIdleRestart = UserDefaults.standard.double(forKey: "idleUpdateRelaunchTime")
             let sinceRestart = Date().timeIntervalSince1970 - lastIdleRestart
             if !preview { UserDefaults.standard.removeObject(forKey: "idleUpdateRelaunchTime") }
+            #if NEARCLIP_DIAGNOSTICS
             if preview && CommandLine.arguments.contains("--settings") {
                 showSettings()
                 if CommandLine.arguments.contains("--privacy") { preferencesWindow.select(.privacy) }
@@ -368,13 +393,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 }
                 return
             }
+            #else
+            presentAtLaunch(afterIdleUpdate: (0...120).contains(sinceRestart))
+            #endif
             transferPort = UInt16(clamping: UserDefaults.standard.integer(forKey: "transferPort"))
             restartTransport(); startPairing(); sync.start(); files.startTimer(); dragImages.startTimer()
+            #if NEARCLIP_DIAGNOSTICS
             if let index = CommandLine.arguments.firstIndex(of: "--pair-with"), CommandLine.arguments.count > index + 3,
                let port = UInt16(CommandLine.arguments[index + 2]) {
                 if access.hasTrustedPeer { openDiscovery() }
                 pairing?.connectDirect(host: CommandLine.arguments[index + 1], port: port, expected: CommandLine.arguments[index + 3])
             }
+            #endif
             let center = NSWorkspace.shared.notificationCenter
             center.addObserver(self, selector: #selector(willSleep), name: NSWorkspace.willSleepNotification, object: nil)
             center.addObserver(self, selector: #selector(didWake), name: NSWorkspace.didWakeNotification, object: nil)
@@ -382,7 +412,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             center.addObserver(self, selector: #selector(displayWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
             center.addObserver(self, selector: #selector(sessionDeactivated), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
             center.addObserver(self, selector: #selector(sessionActivated), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenLocked), name: NSNotification.Name("com.apple.screenIsLocked"), object: nil)
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenUnlocked), name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil)
             configureUpdates()
@@ -859,6 +888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return view
     }
     private func applyPreviewState() {
+        #if NEARCLIP_DIAGNOSTICS
         guard preview else { return }
         localAddress.stringValue = "my-mac.local:54321"
         if CommandLine.arguments.contains("--connected") || CommandLine.arguments.contains("--offline") {
@@ -882,6 +912,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         if CommandLine.arguments.contains("--light") { NSApp.appearance = NSAppearance(named: .aqua) }
         if CommandLine.arguments.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
+        #endif
     }
     private static func localLANIPv4Address() -> String? {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
@@ -911,11 +942,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let pairing = NearbyPairing(device: device, name: deviceName)
         pairing.syncPort = transferPort == 0 ? nil : transferPort
         pairing.onListening = { [weak self] port in
+            let cachedHost = self?.cachedBonjourHostName
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let lan = AppDelegate.localLANIPv4Address()
-                let bonjour = Host.current().name
+                let bonjour = cachedHost ?? Host.current().name
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
+                    if self.cachedBonjourHostName == nil, let bonjour { self.cachedBonjourHostName = bonjour }
                     if let lan {
                         self.localAddress.stringValue = "\(lan):\(port)"
                         self.localAddress.toolTip = bonjour.map { "\($0):\(port)" }
@@ -945,6 +978,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             do {
                 try KeyStore.save(code); self.clearTransfers(); self.mouse.stop(); self.code = code; self.sync.resetSession()
                 UserDefaults.standard.set(try self.pendingRoute.map { try JSONEncoder().encode($0) }, forKey: "directPeer")
+                if let pinned = self.pendingRoute?.device {
+                    self.pairedDevice = pinned
+                    UserDefaults.standard.set(pinned, forKey: "pairedMacDeviceID")
+                } else {
+                    self.pairedDevice = nil
+                    UserDefaults.standard.removeObject(forKey: "pairedMacDeviceID")
+                }
                 self.pairedInputDevice = self.pendingRoute?.device
                 self.pendingRoute = nil
                 self.pairedName = name; UserDefaults.standard.set(name, forKey: "pairedMacName")
@@ -989,6 +1029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         transport?.stop(); transport = nil; peers = []; networkNote = nil; sync.connected = false
         do {
             let transport = try LocalTransport(code: code, device: device, name: deviceName, port: transferPort)
+            transport.expectedPeerDevice = pairedDevice
             self.transport = transport
             transport.onListening = { [weak self] port in
                 self?.transferPort = port.rawValue; self?.pairing?.syncPort = port.rawValue
@@ -1149,8 +1190,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if headlessDiagnostics {
             NSApp.setActivationPolicy(.accessory)
             window?.setFrameOrigin(NSPoint(x: -10000, y: -10000)); window?.orderFront(nil)
+            updateWindowSize(force: true)
         } else {
             NSApp.setActivationPolicy(.regular); window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+            updateWindowSize(force: true)
         }
     }
     private func rebuildDevices() {
@@ -1177,8 +1220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             deviceList.addArrangedSubview(item); item.widthAnchor.constraint(equalTo: deviceList.widthAnchor).isActive = true
         }
     }
-    private func updateWindowSize() {
-        guard let bodyContent, let window else { return }
+    private func updateWindowSize(force: Bool = false) {
+        guard let bodyContent, let window, force || window.isVisible else { return }
         window.contentView?.layoutSubtreeIfNeeded()
         let naturalHeight = ceil(bodyContent.fittingSize.height)
         let fixedHeight = mainStack.fittingSize.height - bodyHeight.constant + 44
@@ -1201,6 +1244,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     @objc private func openDiscovery() {
         access.open(); advanced = false; networkNote = nil; hasLocalAddress = false
+        pairedDevice = nil; transport?.expectedPeerDevice = nil
+        if !preview { UserDefaults.standard.removeObject(forKey: "pairedMacDeviceID") }
         localAddress.stringValue = ui("Getting address…")
         discoveryDeadline?.invalidate()
         pairing?.invitationDeadline = Date().addingTimeInterval(120)
@@ -1243,8 +1288,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 UserDefaults.standard.set(true, forKey: "previouslyPaired")
                 UserDefaults.standard.removeObject(forKey: "directPeer")
                 UserDefaults.standard.removeObject(forKey: "pairedMacName")
+                UserDefaults.standard.removeObject(forKey: "pairedMacDeviceID")
+                AppFileDrop.clearAllDropCache()
             }
-            clearTransfers(); mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil; pairedInputDevice = nil
+            clearTransfers(); mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil; pairedDevice = nil; pairedInputDevice = nil
             access = PairingAccess(hasTrustedPeer: false, previouslyPaired: true)
             hideSetupAfterAuthentication = false
             discoveryDeadline?.invalidate()
@@ -1288,23 +1335,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @discardableResult private func resumeAfterSleepIfNeeded() -> Bool {
         guard awaitingWake, !terminating else { return false }
         awaitingWake = false
-        sync?.baseline(); sync?.start(); restartTransport(); mouse?.resume(.sleep)
+        sync?.baseline(); sync?.start(); restartTransport(); mouse?.reconcileSuspensions(); mouse?.resume(.sleep)
         if access.isOpen { pairing?.start() }
         return true
     }
     @objc private func didWake() { resumeAfterSleepIfNeeded() }
     @objc private func displaySlept() { mouse?.suspend(.displaySleep) }
-    @objc private func displayWoke() { resumeAfterSleepIfNeeded(); mouse?.resume(.displaySleep) }
+    @objc private func displayWoke() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.displaySleep) }
     @objc private func sessionDeactivated() { mouse?.suspend(.inactiveSession) }
-    @objc private func sessionActivated() { resumeAfterSleepIfNeeded(); mouse?.resume(.inactiveSession) }
+    @objc private func sessionActivated() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.inactiveSession) }
     @objc private func screenLocked() { mouse?.suspend(.screenLock) }
-    @objc private func screenUnlocked() { resumeAfterSleepIfNeeded(); mouse?.resume(.screenLock) }
-    @objc private func displaysChanged() { mouse?.endSession(reason: .layoutChanged) }
+    @objc private func screenUnlocked() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.screenLock) }
     @objc private func copyAddress() {
         guard !preview, hasLocalAddress else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(localAddress.stringValue, forType: .string)
     }
+    #if NEARCLIP_DIAGNOSTICS
     private func lifecycleSmoke() {
         func require(_ value: Bool, _ text: String) {
             guard value else { print("FAIL: " + text); fflush(stdout); exit(1) }
@@ -1667,9 +1714,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             _ = windowShouldClose(window)
         }
     }
+    #endif
     @objc private func closeWindow() { NSApp.keyWindow?.performClose(nil) }
     @objc private func showSettings() {
         guard let preferencesWindow else { return }
+        updateHealthUI(force: true)
         if headlessDiagnostics {
             preferencesWindow.setFrameOrigin(NSPoint(x: -10000, y: -10000))
             preferencesWindow.orderFront(nil)
@@ -1683,6 +1732,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func toggleMouseDetails() { mouseDetailsExpanded.toggle(); recheckPermissions() }
     @objc private func recheckPermissions() {
         permissions = preview ? MousePermissions(accessibility: true, posting: true, monitoring: true) : MouseSharing.permissions
+        mouse.reconcileSuspensions()
         if permissions.granted { mouseSetupError = nil; mouse.retryRequestedSharing() }
         refresh()
     }
@@ -2272,6 +2322,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         if inputChanged {
             inputHealth = nil
+            if let next, pairedDevice == nil, !preview {
+                pairedDevice = next.device
+                UserDefaults.standard.set(next.device, forKey: "pairedMacDeviceID")
+                transport?.expectedPeerDevice = next.device
+            }
             // Clear remote consent and held input before an independent socket
             // reconnects. Keep the same-peer local opt-in, never the old token.
             mouse.setPeer(nil)
@@ -2291,7 +2346,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         updateSharingUI()
     }
-    private func updateHealthUI() {
+    private func updateHealthUI(force: Bool = false) {
+        guard force || preferencesWindow?.isVisible == true else { return }
         guard let peer = featurePeer else { healthLabel.stringValue = ui("Connect to the other Mac to measure input latency."); return }
         if !peer.inputReady {
             healthLabel.stringValue = ui("Reconnecting input. Clipboard and file sharing are still connected.")
@@ -2497,6 +2553,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func openReleases() { NSWorkspace.shared.open(UpdateChecker.releasesURL) }
     private func updateSharingUI() {
         guard mouseToggle != nil else { return }
+        if !preview && (mouse.offReason == .permissions || (!mouse.enabled && mouse.sharingRequested)) {
+            permissions = MouseSharing.permissions
+        }
         mouseDetails?.isHidden = !mouseDetailsExpanded
         mouseDisclosure?.title = mouseDetailsExpanded ? ui("Screen Layout ▾") : ui("Screen Layout ▸")
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText
@@ -2714,7 +2773,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             fileLabel.stringValue = ui("Drop over a file attachment field or a Finder folder.")
             return
         }
-        if let folder = finder?.folder, let name = offer.name, let check = finder?.directory,
+        if let folder = finder?.folder, let name = offer.name, !name.hasPrefix("."), let check = finder?.directory,
            let connection = featurePeer?.connection {
             // Retain the access check until it completes. Never look up the
             // window under the pointer again after the button was released.
@@ -2764,6 +2823,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     @objc private func cancelFile() { files.cancel() }
     @objc private func revealFile() { if let receivedFile { NSWorkspace.shared.activateFileViewerSelecting([receivedFile]) } }
+    #if NEARCLIP_DIAGNOSTICS
     private func renderPreview() {
         if CommandLine.arguments.contains("--edge") {
             let edgePreview = ControlEdgeIndicator.previewView()
@@ -2778,6 +2838,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if let data = rep.representation(using: .png, properties: [:]) { try? data.write(to: URL(fileURLWithPath: CommandLine.arguments[index + 1])) }
         NSApp.terminate(nil)
     }
+    #endif
 }
 
 private extension AppDelegate {

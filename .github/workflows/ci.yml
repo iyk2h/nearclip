@@ -1,12 +1,16 @@
 name: macOS checks
 on:
   push:
+    branches: [main]
     # The release script publishes the feed and download link after testing the tag.
     paths-ignore:
       - README.md
       - updates/appcast.xml
   pull_request:
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -33,16 +37,32 @@ jobs:
       - uses: actions/checkout@v4
       - name: Regression tests
         run: bash test.sh
+      - name: Localization and script lint
+        run: |
+          python3 scripts/check-localization.py
+          bash -n build.sh test.sh scripts/*.sh
+          python3 -B -m py_compile scripts/*.py
       - name: Benchmark pointer presentation
         run: |
           set -eo pipefail
           bash test.sh build --pointer-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Universal build
+      - name: Universal release build
         run: bash build.sh
-      - name: Verify architectures and signature
+      - name: Verify release architectures, linkage, and signature
         run: |
-          lipo build/NearClip.app/Contents/MacOS/NearClip -verify_arch arm64 x86_64
+          lipo build/NearClip.app/Contents/MacOS/NearClip -verify_arch arm64
+          lipo build/NearClip.app/Contents/MacOS/NearClip -verify_arch x86_64
+          lipo build/NearClip.app/Contents/Helpers/NearClipKeyStore -verify_arch arm64
+          lipo build/NearClip.app/Contents/Helpers/NearClipKeyStore -verify_arch x86_64
+          lipo build/NearClip.app/Contents/Helpers/NearClipUpdater.app/Contents/MacOS/NearClipUpdater -verify_arch arm64
+          lipo build/NearClip.app/Contents/Helpers/NearClipUpdater.app/Contents/MacOS/NearClipUpdater -verify_arch x86_64
+          test -f build/NearClip.app.dSYM/Contents/Resources/DWARF/NearClip
+          ! otool -L build/NearClip.app/Contents/MacOS/NearClip | grep -q WebKit
           codesign --verify --deep --strict build/NearClip.app
+      - name: Diagnostics lifecycle smoke
+        run: |
+          NEARCLIP_DIAGNOSTICS=1 bash build.sh build/diag
+          build/diag/NearClip.app/Contents/MacOS/NearClip --lifecycle-smoke
   windows-interop:
     runs-on: macos-15
     timeout-minutes: 8

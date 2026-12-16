@@ -757,3 +757,85 @@ func windowsInteropHardeningTests() throws {
     waitFor({ boundPort != nil }, seconds: 3)
     try Check.that(boundPort == preferred.rawValue, "transport preserves preferred listening port across transient EADDRINUSE")
 }
+
+func pfsAndSecurityBoundaryTests() throws {
+    let secret = try PairCode.key(PairCode.create())
+    let (h1, e1) = Hello.makeWithEphemeral(device: "00000000-0000-0000-0000-000000000001", name: "PFS A")
+    let (h2, e2) = Hello.makeWithEphemeral(device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", name: "PFS B")
+    let tx = try SessionCipher(secret: secret, local: h1, remote: h2, ephemeralPrivate: e1)
+    let rx = try SessionCipher(secret: secret, local: h2, remote: h1, ephemeralPrivate: e2)
+    try Check.that(tx.hasForwardSecrecy && rx.hasForwardSecrecy, "ephemeral keys negotiate forward secrecy")
+    let sealed = try tx.seal(kind: "ping")
+    try Check.that(try rx.open(sealed).kind == "ping", "PFS deterministic counter nonces open cleanly")
+
+    // Different ephemeral keys with identical pairing secret produce distinct session keys.
+    let (h2Alt, e2Alt) = Hello.makeWithEphemeral(device: h2.device, name: h2.name)
+    let rxAlt = try SessionCipher(secret: secret, local: h2Alt, remote: h1, ephemeralPrivate: e2Alt)
+    try Check.rejects("distinct ephemeral keys isolate sessions") { _ = try rxAlt.open(sealed) }
+
+    // Backward compatibility: PFS peer connects seamlessly with a legacy Build 80-92 / Windows peer (no ephemeralKey).
+    let pfsKey = try PairCode.key("00112233445566778899AABBCCDDEEFF")
+    let pfsHost = try LocalTransport(code: PairCode.format("00112233445566778899AABBCCDDEEFF"), device: "00000000-0000-0000-0000-000000000001", name: "PFS Host", discovery: false)
+    var legacyLink: PeerLink?
+    var receivedClip = false
+    pfsHost.onClip = { if $0.payload.data == Data("hello legacy".utf8) { receivedClip = true } }
+    pfsHost.onListening = { port in
+        let conn = NWConnection(host: "127.0.0.1", port: port, using: LocalTransport.parameters())
+        let link = PeerLink(connection: conn, secret: pfsKey, device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", name: "Build 80", usePFS: false)
+        legacyLink = link
+        link.start()
+    }
+    pfsHost.start()
+    defer { legacyLink?.close(); pfsHost.stop() }
+    waitFor({ legacyLink?.hasSeparateInput == true && pfsHost.peerCount == 1 })
+    try Check.that(legacyLink?.hasForwardSecrecy == false && pfsHost.separateInputPeerCount == 1,
+                   "PFS peer preserves full bulk and separate input compatibility with legacy Build 80 peers")
+    legacyLink?.send(ClipMessage(id: UUID(), stamp: ClipStamp(counter: 1, device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"),
+                                 payload: ClipPayload(type: "public.utf8-plain-text", data: Data("hello legacy".utf8))))
+    waitFor({ receivedClip })
+    try Check.that(receivedClip, "legacy peer sends clipboard to PFS peer seamlessly")
+
+    // Peer UUID pinning rejects an unexpected device using the same pairing code.
+    let pinnedKey = try PairCode.key("11112233445566778899AABBCCDDEEFF")
+    let pinnedHost = try LocalTransport(code: PairCode.format("11112233445566778899AABBCCDDEEFF"), device: "00000000-0000-0000-0000-000000000001", name: "Pinned Host", discovery: false)
+    pinnedHost.expectedPeerDevice = "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+    var rogueLink: PeerLink?
+    pinnedHost.onListening = { port in
+        let conn = NWConnection(host: "127.0.0.1", port: port, using: LocalTransport.parameters())
+        let link = PeerLink(connection: conn, secret: pinnedKey,
+                            device: "BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB", name: "Rogue")
+        rogueLink = link
+        link.start()
+    }
+    pinnedHost.start()
+    defer { rogueLink?.close(); pinnedHost.stop() }
+    waitFor({ rogueLink?.closed == true })
+    try Check.that(pinnedHost.peerCount == 0 && rogueLink?.closed == true, "pinned host rejects inbound device UUID mismatch")
+
+    // Unauthenticated inbound TCP connections must not starve outbound dialing.
+    let floodCode = PairCode.format("22222233445566778899AABBCCDDEEFF")
+    let dialer = try LocalTransport(code: floodCode, device: "00000000-0000-0000-0000-000000000001", name: "Dialer", discovery: false)
+    let peerTransport = try LocalTransport(code: floodCode, device: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", name: "Peer", discovery: false)
+    var floodSockets: [NWConnection] = []
+    var dialerPort: NWEndpoint.Port?
+    var peerPort: NWEndpoint.Port?
+    dialer.onListening = { dialerPort = $0 }
+    peerTransport.onListening = { peerPort = $0 }
+    dialer.start(); peerTransport.start()
+    defer { floodSockets.forEach { $0.cancel() }; dialer.stop(); peerTransport.stop() }
+    waitFor({ dialerPort != nil && peerPort != nil })
+    if let dPort = dialerPort {
+        for _ in 0..<8 {
+            let s = NWConnection(host: "127.0.0.1", port: dPort, using: LocalTransport.parameters())
+            floodSockets.append(s)
+            s.start(queue: .main)
+        }
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    if let pPort = peerPort {
+        dialer.connectLoopback(port: pPort, expected: peerTransport.device)
+    }
+    waitFor({ dialer.peerCount == 1 && peerTransport.peerCount == 1 })
+    try Check.that(dialer.peerCount == 1 && peerTransport.peerCount == 1,
+                   "unauthenticated inbound sockets do not block outbound authenticated connections")
+}

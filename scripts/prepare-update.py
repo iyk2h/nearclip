@@ -19,6 +19,7 @@ p.add_argument('app', type=pathlib.Path)
 p.add_argument('archive', type=pathlib.Path)
 p.add_argument('output', type=pathlib.Path)
 p.add_argument('--download-url')
+p.add_argument('--notes-file', type=pathlib.Path)
 p.add_argument('--test-local', action='store_true', help='Allow a loopback-only URL for an isolated update test')
 a = p.parse_args()
 with (a.app / 'Contents/Info.plist').open('rb') as f:
@@ -41,19 +42,26 @@ def bundle_digest(path):
     return digest.digest()
 with tempfile.TemporaryDirectory(prefix='nearclip-release-verify-') as temporary:
     subprocess.run(['ditto', '-x', '-k', str(a.archive), temporary], check=True)
+    root_entries = [entry.name for entry in pathlib.Path(temporary).iterdir() if entry.name != '__MACOSX']
+    if root_entries != ['NearClip.app']:
+        raise SystemExit(f'Unexpected archive root entries: {root_entries}')
     extracted = pathlib.Path(temporary) / 'NearClip.app'
     if not extracted.is_dir() or bundle_digest(extracted) != bundle_digest(a.app):
         raise SystemExit('Archive contents do not match the validated app bundle')
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(extracted)], check=True)
 
-vendor = ROOT / 'build/vendor/sparkle-2.10.1/bin'
+vendor_root = pathlib.Path(subprocess.check_output(['bash', str(ROOT / 'scripts/fetch-sparkle.sh')], text=True).strip())
+vendor = vendor_root / 'bin'
 public = subprocess.check_output([str(vendor / 'generate_keys'), '--account', 'dev.nearclip.updates', '-p'], text=True).strip()
 if public != info['SUPublicEDKey']:
     raise SystemExit('Signing key does not match the public key in the app')
 url = a.download_url or f'https://github.com/iyk2h/nearclip/releases/download/v{version}-build{build}/{a.archive.name}'
 from urllib.parse import urlsplit
 parsed = urlsplit(url)
-valid = parsed.scheme == 'https' and parsed.netloc == 'github.com' and parsed.path.startswith('/iyk2h/nearclip/releases/download/') and not parsed.query and not parsed.fragment
+lower_url = url.lower()
+has_traversal = '..' in parsed.path.split('/') or '%2e%2e' in lower_url
+valid = (not has_traversal and parsed.scheme == 'https' and parsed.netloc == 'github.com'
+         and parsed.path.startswith('/iyk2h/nearclip/releases/download/') and not parsed.query and not parsed.fragment)
 if a.test_local:
     valid = valid or (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1')
 if not valid:
@@ -74,7 +82,12 @@ ET.SubElement(item, 'pubDate').text = datetime.datetime.now(datetime.timezone.ut
 ET.SubElement(item, f'{{{SPARKLE}}}version').text = build
 ET.SubElement(item, f'{{{SPARKLE}}}shortVersionString').text = f'{version} (build {build})'
 ET.SubElement(item, f'{{{SPARKLE}}}minimumSystemVersion').text = info['LSMinimumSystemVersion']
-ET.SubElement(item, 'description').text = 'Update within NearClip, then restart. Pairing and settings are kept. Input sharing remains experimental.'
+description = 'Update within NearClip, then restart. Pairing and settings are kept. Input sharing remains experimental.'
+if a.notes_file and a.notes_file.is_file():
+    note_text = a.notes_file.read_text(encoding='utf-8').strip()
+    if note_text:
+        description = note_text
+ET.SubElement(item, 'description').text = description
 ET.SubElement(item, 'enclosure', {'url': url, f'{{{SPARKLE}}}edSignature': signature, 'length': str(a.archive.stat().st_size), 'type': 'application/octet-stream'})
 a.output.parent.mkdir(parents=True, exist_ok=True)
 ET.indent(root)
