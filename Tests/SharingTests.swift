@@ -421,27 +421,62 @@ func mouseSharingTests() throws {
     b.receive(MousePacket(kind: .enter, token: denied, side: .left, fraction: 0.5), from: "A", now: now)
     try Check.that(b.mode == .local, "pairing alone cannot authorize mouse control"); pump()
     try a.setEnabled(true); try b.setEnabled(true); pump()
+    let tall = CGRect(x: 0, y: -640, width: 1080, height: 1920)
+    let laptop = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let centered = ScreenGeometry.Alignment(left: [tall], right: [laptop], layout: nil, offset: 0)!
+    try Check.that(centered.left.band.minY == -171 && centered.right.band == laptop && centered.left.band.height == 982,
+                   "portrait display shares only the centered laptop height")
+    let shifted = ScreenGeometry.Alignment(left: [tall], right: [laptop], layout: nil, offset: 600)!
+    try Check.that(shifted.left.band.minY == 429 && shifted.right.band.height == 851, "partial overlap clips both edges")
+    let extreme = ScreenGeometry.Alignment(left: [tall], right: [laptop], layout: nil, offset: -9999)!
+    try Check.that(extreme.left.band.height == 64 && extreme.right.band.height == 64, "always leave a reachable edge")
+    b.setVerticalOffset(100); pump()
+    try Check.that(a.layout == b.layout && a.layout?.verticalOffset == 100, "vertical adjustment syncs from right Mac")
+    now = now.addingTimeInterval(2)
+    for _ in 0..<3 {
+        _ = b.localMove(point: CGPoint(x: 0, y: 900), dx: -3, dy: 0, now: now)
+        now = now.addingTimeInterval(0.15); pump()
+    }
+    try Check.that(!a.active && !b.active, "pointer stays local outside the shared edge")
     for (sender, receiver, edgeX, height, otherHeight, dx) in [
         (a, b, 999.0, 600.0, 1200.0, 2.0),
         (b, a, 0.0, 1200.0, 600.0, -2.0)
     ] {
         for fraction in [0.1, 0.9] {
             now = now.addingTimeInterval(2)
-            let point = CGPoint(x: edgeX, y: height * fraction)
+            let point = CGPoint(x: edgeX, y: (height == 600 ? 0 : 200) + 600 * fraction)
             _ = sender.localMove(point: point, dx: dx, dy: 0, now: now)
             now = now.addingTimeInterval(0.2)
             _ = sender.localMove(point: point, dx: dx, dy: 0, now: now); pump()
-            try Check.that(receiver.mode == .receiving && receiver.indicatorPoint.y == otherHeight * fraction,
-                           "handoff preserves the relative entry height in either direction")
+            try Check.that(receiver.mode == .receiving && receiver.indicatorPoint.y == (otherHeight == 600 ? 0 : 200) + 600 * fraction,
+                           "aligned handoff preserves point distance in either direction")
             sender.endSession(); pump()
         }
     }
     now = now.addingTimeInterval(2)
+    a.setVerticalOffset(0); pump()
+    try Check.that(b.layout?.verticalOffset == 0, "left Mac can recenter")
+    a.receive(MousePacket(kind: .layout, layout: b.layout, displayFrames: b.displays()), from: "B")
+    try Check.that(!a.alignedEdges && a.hasDisplayMap, "build 88 keeps proportional mapping")
+    b.receive(MousePacket(kind: .layout, layout: a.layout, displayFrames: a.displays()), from: "A")
+    for _ in 0..<2 {
+        _ = b.localMove(point: CGPoint(x: 0, y: 120), dx: -2, dy: 0, now: now)
+        now = now.addingTimeInterval(0.2); pump()
+    }
+    try Check.that(a.mode == .receiving && a.indicatorPoint.y == 60, "legacy handoff still scales the whole edge")
+    b.endSession(); pump(); now = now.addingTimeInterval(2)
     let edge = CGPoint(x: 999, y: 300)
     try Check.that(!a.startFileDrag(named: "photo.png", at: edge, now: now), "no file drag with a legacy peer")
     a.setPeer("B", savedLayout: original, supportsFileDrag: true)
     b.setPeer("A", savedLayout: original, supportsFileDrag: true)
     try a.setEnabled(true); try b.setEnabled(true); pump()
+    try Check.that(!b.startFileDrag(named: "outside.png", at: CGPoint(x: 3, y: 299), now: now),
+                   "file drag outside the aligned area stays local")
+    try Check.that(b.startFileDrag(named: "inside.png", at: CGPoint(x: 3, y: 310), now: now),
+                   "file drag enters through the aligned edge")
+    pump()
+    try Check.that(a.mode == .receiving && a.indicatorPoint.y == 10, "file drag keeps distance from overlap start")
+    b.endSession(); pump(); now = now.addingTimeInterval(2)
     var droppedAt: CGPoint?, acknowledged: UUID?
     b.onFileDropPosition = { _, point in droppedAt = point; return true }
     a.onFileDropReady = { id, prepared in if prepared { acknowledged = id } }
@@ -500,7 +535,7 @@ func mouseSharingTests() throws {
         _ = a.localMove(point: CGPoint(x: x, y: 300), dx: dx, dy: 0, now: now); pump()
         try Check.that(a.mode == .controlling && b.mode == .receiving, "each mouse scenario starts with an accepted handoff")
     }
-    let returnEdge = CGPoint(x: 13, y: 900)
+    let returnEdge = CGPoint(x: 13, y: 750)
     try enter()
     _ = a.localButton(action: .down, button: 0); pump()
     try Check.that(!b.startFileDrag(named: "photo.png", at: returnEdge, now: now), "an older controller cannot start a return drag")
@@ -512,7 +547,7 @@ func mouseSharingTests() throws {
     try Check.that(!b.startFileDrag(named: "photo.png", at: returnEdge, now: now), "remote pickup requires a held left button")
     _ = a.localButton(action: .down, button: 0); pump()
     try Check.that(!b.startFileDrag(named: "photo.png", at: CGPoint(x: 500, y: 400), now: now), "remote pickup requires the return edge")
-    try Check.that(!b.startFileDrag(named: "photo.png", at: CGPoint(x: 17, y: 900), now: now), "file pickup stays inside the native drop strip")
+    try Check.that(!b.startFileDrag(named: "photo.png", at: CGPoint(x: 17, y: 750), now: now), "file pickup stays inside the native drop strip")
     _ = b.localKey(action: .modifiers, keyCode: 56, flags: 0); pump()
     try Check.that(b.canPickUpRemoteDrag, "an unmatched modifier release preserves the remote Finder pickup")
     var returnID: UUID?, returnPoint: CGPoint?, offers = 0

@@ -289,7 +289,7 @@ final class MouseSharing {
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
         remoteOffReason = nil; peerSupportsNumberedSwitch = false
-        peerDisplays = []; crossing = nil
+        peerDisplays = []; crossing = nil; alignedEdges = false
         localBrowserField = false; remoteBrowserField = false
         remoteDesktopShortcuts = nil; advertisedDesktopShortcuts = []
         self.supportsBrowserKeyboard = supportsKeyboard && supportsKeyboardResume && supportsBrowserKeyboard
@@ -319,7 +319,26 @@ final class MouseSharing {
     private var crossing: ScreenGeometry.Crossing?
     var hasDisplayMap: Bool { !peerDisplays.isEmpty && ScreenGeometry.validMap(displays()) }
 
+    private(set) var alignedEdges = false
+    private func alignment(_ offset: CGFloat) -> ScreenGeometry.Alignment? {
+        guard alignedEdges, hasDisplayMap else { return nil }
+        return ScreenGeometry.Alignment(left: side == .right ? displays() : peerDisplays,
+                                        right: side == .right ? peerDisplays : displays(),
+                                        layout: layout, offset: offset)
+    }
+    func setVerticalOffset(_ offset: CGFloat) {
+        guard !active, let layout, layout.revision < UInt64.max - 101,
+              let map = alignment(offset), map.offset != (layout.verticalOffset ?? 0) else { return }
+        let next = ScreenLayout(revision: layout.revision + 1, author: local, left: layout.left, right: layout.right,
+                                leftDisplay: layout.leftDisplay, rightDisplay: layout.rightDisplay, verticalOffset: map.offset)
+        self.layout = next; onLayout?(next); publishLayout(); onChange?()
+    }
     private func refreshCrossing() {
+        edgePush = EdgePush()
+        if let map = alignment(layout?.verticalOffset ?? 0) {
+            crossing = side == .right ? map.left : map.right
+            return
+        }
         crossing = hasDisplayMap && displays().count > 1
             ? ScreenGeometry.crossing(displays(), toward: side, preferred: layout?.selected(side.opposite)) : nil
     }
@@ -332,7 +351,8 @@ final class MouseSharing {
     private func publishLayout() {
         refreshCrossing()
         let frames = displays()
-        emit(MousePacket(kind: .layout, layout: layout, displayFrames: ScreenGeometry.validMap(frames) ? frames : nil))
+        let valid = ScreenGeometry.validMap(frames)
+        emit(MousePacket(kind: .layout, layout: layout, displayFrames: valid ? frames : nil, alignedEdges: valid ? true : nil))
     }
     func selectDisplay(_ rect: CGRect, slot: ScreenSide) {
         guard !active, hasDisplayMap, let layout, layout.revision < UInt64.max - 101 else { return }
@@ -543,9 +563,10 @@ final class MouseSharing {
             guard let next = packet.layout, next.isValid(local: local, peer: sender) else { return }
             let newer = layout.map { next.isNewer(than: $0) } ?? true
             let frames = packet.displayFrames ?? []
-            if newer || frames != peerDisplays {
+            if newer || frames != peerDisplays || alignedEdges != (packet.alignedEdges == true) {
                 if active { endSession(reason: .layoutChanged) }
                 edgePush = EdgePush()
+                alignedEdges = packet.alignedEdges == true
                 peerDisplays = frames
                 if newer { layout = next; onLayout?(next) }
                 refreshCrossing(); onChange?()
@@ -1181,7 +1202,9 @@ final class MouseSharing {
 
     private func returnPosition(fraction: Double, enteredAtPointer: Bool, inset: CGFloat = 24) -> CGPoint {
         if enteredAtPointer || crossing != nil, let (edge, rect) = entry(fraction) {
-            return ScreenGeometry.clamp(edge, to: rect, inset: inset)
+            var point = ScreenGeometry.clamp(edge, to: rect, inset: inset)
+            if alignedEdges { point.y = edge.y }
+            return point
         }
         return ScreenGeometry.clamp(CGPoint(x: origin.x, y: originRect.minY + originRect.height * fraction), to: originRect, inset: inset)
     }

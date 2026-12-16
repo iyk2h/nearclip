@@ -174,8 +174,10 @@ struct ScreenLayout: Codable, Equatable {
     let right: String
     var leftDisplay: CGRect? = nil
     var rightDisplay: CGRect? = nil
+    var verticalOffset: CGFloat? = nil
     func selected(_ slot: ScreenSide) -> CGRect? { slot == .left ? leftDisplay : rightDisplay }
     func isValid(local: String, peer: String) -> Bool {
+        abs(verticalOffset ?? 0) <= 65536 &&
         [leftDisplay, rightDisplay].compactMap { $0 }.allSatisfy(ScreenGeometry.validDisplay) &&
         revision < UInt64.max - 100 && Set([left, right]) == Set([local, peer]) && left != right && (author == local || author == peer)
     }
@@ -250,7 +252,11 @@ struct MousePacket: Codable {
     // Advertised on availability and requested on an enter without an edge position.
     var switchAtPointer: Bool? = nil
     var displayFrames: [CGRect]? = nil
+    var alignedEdges: Bool? = nil
     func validate() throws {
+        if alignedEdges != nil && (kind != .layout || displayFrames == nil) {
+            throw ClipError.invalid(ui("Invalid mouse input."))
+        }
         if let displayFrames, kind != .layout || !ScreenGeometry.validMap(displayFrames) {
             throw ClipError.invalid(ui("Invalid mouse input."))
         }
