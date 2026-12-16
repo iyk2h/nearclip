@@ -81,6 +81,7 @@ sealed class Transfer(Action<object> send, Action<string> log, Action<string> sa
                 case "finish" when !outgoing:
                     if(offset!=size || !hash!.GetHashAndReset().SequenceEqual(f.Bytes("digest")))throw new InvalidDataException();
                     stream!.Dispose();
+                    try{ File.WriteAllText(partial!+":Zone.Identifier","[ZoneTransfer]\r\nZoneId=3\r\n"); }catch{}
                     File.Move(partial!,destination!,false);
                     partial=null;
                     send(new{file=new{kind="complete",id}});

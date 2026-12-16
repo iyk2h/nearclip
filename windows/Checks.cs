@@ -78,6 +78,10 @@ static class Checks
             var key=RandomNumberGenerator.GetBytes(32);
             Require(ProtectedData.Unprotect(ProtectedData.Protect(key,null,DataProtectionScope.CurrentUser),null,DataProtectionScope.CurrentUser).SequenceEqual(key));
             Require(Desktop.CodeByKey[65]==0);
+            Require(Desktop.KeysByCode[55]==91 && Desktop.CodeByKey[91]==55);
+            Require(Desktop.KeysByCode[57]==20 && Desktop.CodeByKey[20]==57);
+            Require(Desktop.KeysByCode[122]==112 && Desktop.KeysByKey[112]==122);
+            Require(Desktop.KeysByCode[111]==123 && Desktop.KeysByKey[123]==111);
             Require(Codec.Group("00112233445566778899AABBCCDDEEFF")=="b81a21ad3033c702");
             var ranked=MdnsBrowser.RankAddresses([
                 IPAddress.Parse("fe80::1"),

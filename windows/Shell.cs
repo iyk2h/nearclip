@@ -17,7 +17,7 @@ sealed partial class Home
     readonly CancellationTokenSource lifetime=new();
     int appearance;
     bool? previousSide;
-    bool discovering;
+    bool discovering,restoring;
     long lastDiscoverAt;
     string lastFoundKey="";
     public Home()
@@ -61,13 +61,14 @@ sealed partial class Home
             if(MessageBox.Show(this,"Forget this Mac on this PC?","NearClip",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             try{
                 File.Delete(path);peer=null;clock=lastStamp=0;received=null;ui.Address.Clear();
+                Save("ClipboardOn",0);Save("InputOn",0);
                 Idle();RefreshUI();await Discover();
             }catch{Log("Could not delete pairing.");}
         };
-        ui.InputSwitch.Checked+=(_,_)=>sharing?.Enable(true);
-        ui.InputSwitch.Unchecked+=(_,_)=>sharing?.Enable(false);
-        ui.ClipboardSwitch.Checked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync on. Copy a new item.");};
-        ui.ClipboardSwitch.Unchecked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync off.");};
+        ui.InputSwitch.Checked+=(_,_)=>{sharing?.Enable(true);if(!restoring&&wire!=null)Save("InputOn",1);};
+        ui.InputSwitch.Unchecked+=(_,_)=>{sharing?.Enable(false);if(!restoring&&wire!=null)Save("InputOn",0);};
+        ui.ClipboardSwitch.Checked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync on. Copy a new item.");if(!restoring&&wire!=null)Save("ClipboardOn",1);};
+        ui.ClipboardSwitch.Unchecked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync off.");if(!restoring&&wire!=null)Save("ClipboardOn",0);};
         ui.SendNow.Click+=(_,_)=>{if(wire!=null && ui.ClipboardSwitch.IsChecked==true)Publish();};
         ui.ControlMac.Click+=(_,_)=>{if(sharing?.Active==true)sharing.Stop();else sharing?.Request();};
         ui.Swap.Click+=(_,_)=>{sharing?.SwapScreens();RefreshUI();};
@@ -119,6 +120,9 @@ sealed partial class Home
     }
     void Save(string key,int value){
         try{Registry.SetValue(PrefsKey,key,value);}catch{Log("Could not save preferences.");}
+    }
+    int LoadPref(string key){
+        try{return (int?)Registry.GetValue(PrefsKey,key,0)??0;}catch{return 0;}
     }
     void ThemeChanged(object sender,UserPreferenceChangedEventArgs e){
         if(IsHandleCreated && !IsDisposed)BeginInvoke(new Action(ApplyTheme));
