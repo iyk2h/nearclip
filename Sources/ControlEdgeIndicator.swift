@@ -8,16 +8,19 @@ private final class EdgePanel: NSPanel {
 final class EdgeBarView: NSView {
     var progress: Double = 0 { didSet { needsDisplay = true } }
     var connected = false { didSet { needsDisplay = true } }
+    var side: ScreenSide = .right { didSet { needsDisplay = true } }
     override func draw(_ dirtyRect: NSRect) {
-        let width: CGFloat = connected ? 3 : 5 + 7 * CGFloat(progress)
-        let rect = NSRect(x: (bounds.width - width) / 2, y: 6, width: width, height: bounds.height - 12)
-        NSColor.black.withAlphaComponent(0.25).setFill()
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let width: CGFloat = connected ? (highContrast ? 4 : 3) : 5 + 7 * CGFloat(progress)
+        let x: CGFloat = side == .left ? 2 : bounds.width - width - 2
+        let rect = NSRect(x: x, y: 6, width: width, height: bounds.height - 12)
+        NSColor.black.withAlphaComponent(highContrast ? 0.45 : 0.25).setFill()
         NSBezierPath(roundedRect: rect.insetBy(dx: -2, dy: -2), xRadius: width / 2 + 2, yRadius: width / 2 + 2).fill()
-        NSColor.white.withAlphaComponent(0.35).setFill()
+        NSColor.white.withAlphaComponent(highContrast ? 0.55 : 0.35).setFill()
         NSBezierPath(roundedRect: rect, xRadius: width / 2, yRadius: width / 2).fill()
         let height = connected ? rect.height : max(width, rect.height * CGFloat(progress))
         let fill = NSRect(x: rect.minX, y: rect.midY - height / 2, width: width, height: height)
-        NSColor.systemTeal.withAlphaComponent(connected ? 0.8 : 1).setFill()
+        NSColor.controlAccentColor.withAlphaComponent(connected && !highContrast ? 0.85 : 1).setFill()
         NSBezierPath(roundedRect: fill, xRadius: width / 2, yRadius: width / 2).fill()
     }
 }
@@ -46,7 +49,7 @@ final class ControlEdgeIndicator {
         let y = screen.frame.maxY - (point.y - cgBounds.minY) * screen.frame.height / max(1, cgBounds.height)
         let x = side == .left ? screen.frame.minX : screen.frame.maxX - panel.frame.width
         panel.setFrameOrigin(NSPoint(x: x, y: max(screen.frame.minY + 8, min(screen.frame.maxY - panel.frame.height - 8, y - panel.frame.height / 2))))
-        bar.progress = max(0, min(1, progress)); bar.connected = connected
+        bar.side = side; bar.progress = max(0, min(1, progress)); bar.connected = connected
         panel.orderFrontRegardless()
     }
     func hide() { panel.orderOut(nil) }
