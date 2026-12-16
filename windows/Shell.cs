@@ -1,0 +1,218 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows.Forms.Integration;
+using Microsoft.Win32;
+using W=System.Windows;
+using static NearClip.Dashboard;
+
+namespace NearClip;
+sealed partial class Home
+{
+    [DllImport("dwmapi.dll")]static extern int DwmSetWindowAttribute(IntPtr hwnd,int key,ref int value,int size);
+    string state="Pair your Mac";
+    readonly NotifyIcon tray=new();
+    readonly ContextMenuStrip menu=new();
+    bool quit;
+    const string PrefsKey=@"HKEY_CURRENT_USER\Software\NearClip";
+    readonly CancellationTokenSource lifetime=new();
+    int appearance;
+    bool? previousSide;
+    public Home()
+    {
+        Text="NearClip   /   Windows preview 4";
+        Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        AutoScaleMode=AutoScaleMode.Dpi;
+        AutoScaleDimensions=new SizeF(96,96);
+        ClientSize=new(576,535);
+        MinimumSize=new(548,420);
+        StartPosition=FormStartPosition.CenterScreen;
+        Controls.Add(new ElementHost{Dock=DockStyle.Fill,Child=ui});
+        ui.SetPair(false,"");
+        ui.ToTray.IsChecked=(int?)Registry.GetValue(PrefsKey,"Tray",0)==1;
+        appearance=Math.Clamp((int?)Registry.GetValue(PrefsKey,"Appearance",0)??0,0,2);
+        ui.ToTray.Click+=(_,_)=>Save("Tray",ui.ToTray.IsChecked==true?1:0);
+        ui.Theme.Click+=(_,_)=>{appearance=(appearance+1)%3;Save("Appearance",appearance);ApplyTheme();};
+        ui.Update.Click+=async(_,_)=>await UpdateApp();
+        ui.Done.Click+=(_,_)=>RefreshUI();
+        ui.Help.Click+=(_,_)=>{
+            try{Process.Start(new ProcessStartInfo("https://github.com/iyk2h/nearclip/blob/main/windows/README.md"){UseShellExecute=true});}
+            catch{Log("Could not open the help page.");}
+        };
+        ui.Quit.Click+=(_,_)=>ExitApp();
+        ui.Find.Click+=async(_,_)=>await Discover();
+        ui.Licenses.Click+=(_,_)=>{
+            using var reader=new StreamReader(typeof(Home).Assembly.GetManifestResourceStream("licenses")!);
+            using var dialog=new Form{Text="Third-party licenses",Size=new(700,480)};
+            dialog.Controls.Add(new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,Text=reader.ReadToEnd()});
+            dialog.ShowDialog(this);
+        };
+        ui.Session.Click+=async(_,_)=>await Toggle();
+        ui.Pair.Click+=async(_,_)=>await Toggle();
+        ui.Address.KeyDown+=async(_,e)=>{if(e.Key==W.Input.Key.Enter && running==null){e.Handled=true;await Toggle();}};
+        ui.Forget.Click+=async(_,_)=>{
+            if(running!=null || MessageBox.Show(this,"Forget this Mac on this PC?","NearClip",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            try{
+                File.Delete(path);peer=null;clock=lastStamp=0;received=null;ui.Address.Clear();
+                Idle();RefreshUI();await Discover();
+            }catch{Log("Could not delete pairing.");}
+        };
+        ui.InputSwitch.Checked+=(_,_)=>sharing?.Enable(true);
+        ui.InputSwitch.Unchecked+=(_,_)=>sharing?.Enable(false);
+        ui.ClipboardSwitch.Checked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync on. Copy a new item.");};
+        ui.ClipboardSwitch.Unchecked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync off.");};
+        ui.SendNow.Click+=(_,_)=>{if(wire!=null && ui.ClipboardSwitch.IsChecked==true)Publish();};
+        ui.ControlMac.Click+=(_,_)=>{if(sharing?.Active==true)sharing.Stop();else sharing?.Request();};
+        ui.Swap.Click+=(_,_)=>{sharing?.SwapScreens();RefreshUI();};
+        ui.Cancel.Click+=(_,_)=>{transfer?.Cancel();ui.FileNote.Text="Transfer canceled.";};
+        ui.Send.Click+=(_,_)=>SendFile();
+        WireDrop(ui.DropZone,false);WireDrop(ui.Place,true);
+        ui.Received.PreviewMouseLeftButtonDown+=(_,e)=>{
+            if(File.Exists(received))W.DragDrop.DoDragDrop(ui.Received,new W.DataObject(W.DataFormats.FileDrop,new[]{received}),W.DragDropEffects.Copy);
+        };
+        ui.Copy.Click+=(_,_)=>{try{Clipboard.SetText(ui.History.Text);seq=GetClipboardSequenceNumber();}catch{Log("Clipboard busy.");}};
+        tray.Icon=Icon;tray.Text="NearClip";tray.ContextMenuStrip=menu;
+        tray.DoubleClick+=(_,_)=>Reveal(false);
+        menu.Opening+=(_,_)=>{
+            menu.Items.Clear();
+            menu.Items.Add(peer==null?"Not paired":state+" · "+peer.Name.Replace("&","&&")).Enabled=false;
+            menu.Items.Add("Open NearClip",null,(_,_)=>Reveal(false));
+            if(peer!=null)menu.Items.Add(running==null?"Reconnect":"Disconnect",null,async(_,_)=>await Toggle());
+            if(peer!=null && running==null)menu.Items.Add("Forget Mac…",null,(_,_)=>{Reveal(false);ui.Forget.RaiseEvent(new W.RoutedEventArgs(W.Controls.Button.ClickEvent));});
+            if(transfer is {Busy:false})menu.Items.Add("Send File…",null,(_,_)=>{Reveal(false);SendFile();});
+            menu.Items.Add("Preferences…",null,(_,_)=>Reveal(true));
+            menu.Items.Add("Check for Updates",null,async(_,_)=>{Reveal(true);await UpdateApp();});
+            menu.Items.Add("Quit NearClip",null,(_,_)=>ExitApp());
+        };
+        timer.Tick+=(_,_)=>{
+            sharing?.Tick();RefreshUI();
+            if(wire==null)return;
+            if(Environment.TickCount64-ping>5000){wire.Send(new(){["kind"]="ping"});ping=Environment.TickCount64;}
+            if(ui.ClipboardSwitch.IsChecked==true && seq!=GetClipboardSequenceNumber())Publish();
+        };
+        FormClosing+=(_,e)=>{
+            if(!quit && e.CloseReason==CloseReason.UserClosing && ui.ToTray.IsChecked==true && tray.Visible){
+                e.Cancel=true;Hide();return;
+            }
+            SystemEvents.UserPreferenceChanged-=ThemeChanged;
+            timer.Stop();tray.Visible=false;lifetime.Cancel();sharing?.Stop();running?.Cancel();transfer?.Dispose();wire?.Dispose();
+        };
+        Disposed+=(_,_)=>{timer.Dispose();tray.Dispose();menu.Dispose();lifetime.Dispose();};
+        Shown+=async(_,_)=>{
+            ApplyTheme();SystemEvents.UserPreferenceChanged+=ThemeChanged;
+            tray.Visible=true;timer.Start();
+            if(File.Exists(path))try{
+                peer=JsonSerializer.Deserialize<Peer>(ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser));
+            }catch{Log("Cannot read saved pairing. Pair again.");}
+            Idle();RefreshUI();
+            if(peer!=null)await Start();else await Discover();
+        };
+    }
+    void Save(string key,int value){
+        try{Registry.SetValue(PrefsKey,key,value);}catch{Log("Could not save preferences.");}
+    }
+    void ThemeChanged(object sender,UserPreferenceChangedEventArgs e){
+        if(IsHandleCreated && !IsDisposed)BeginInvoke(new Action(ApplyTheme));
+    }
+    void ApplyTheme(){
+        int dark=appearance==0?((int?)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)==0?1:0):appearance==2?1:0;
+        ui.Theme.Content=new[]{"System","Light","Dark"}[appearance];
+        ui.PaintTheme(dark!=0);
+        BackColor=dark!=0?Color.FromArgb(48,48,50):Color.WhiteSmoke;
+        DwmSetWindowAttribute(Handle,20,ref dark,4);
+    }
+    void Reveal(bool prefs){
+        Show();WindowState=FormWindowState.Normal;Activate();ui.Preferences(prefs);RefreshUI();
+    }
+    void ExitApp(){quit=true;Close();}
+    async Task Toggle(){
+        if(running!=null){running.Cancel();return;}
+        Dashboard.Show(ui.Notice,false);await Start();
+    }
+    void SendFile(){
+        using var dialog=new System.Windows.Forms.OpenFileDialog();
+        if(transfer is {Busy:false} && dialog.ShowDialog(this)==DialogResult.OK)transfer?.Offer(dialog.FileName);
+    }
+    void WireDrop(W.Controls.Border target,bool place){
+        bool Ready()=>transfer is {Busy:false} && (!place || canPlace && sharing is {Ready:true,Active:false});
+        target.DragOver+=(_,e)=>{
+            var ok=Ready() && e.Data.GetDataPresent(W.DataFormats.FileDrop);
+            e.Effects=ok?W.DragDropEffects.Copy:W.DragDropEffects.None;e.Handled=true;
+            target.SetResourceReference(W.Controls.Border.BorderBrushProperty,ok?"Accent":"Edge");
+        };
+        target.DragLeave+=(_,_)=>target.SetResourceReference(W.Controls.Border.BorderBrushProperty,"Edge");
+        target.Drop+=(_,e)=>{
+            target.SetResourceReference(W.Controls.Border.BorderBrushProperty,"Edge");
+            e.Handled=true;e.Effects=W.DragDropEffects.None;
+            if(!Ready())return;
+            if(e.Data.GetData(W.DataFormats.FileDrop) is not string[] {Length:1} items || !File.Exists(items[0]) ||
+                Encoding.UTF8.GetByteCount(Path.GetFileName(items[0]))>255){
+                ui.FileNote.Text="Choose one file with a shorter name.";return;
+            }
+            e.Effects=W.DragDropEffects.Copy;
+            if(place){Activate();ui.ControlMac.Focus();sharing?.Request(items[0]);}
+            else transfer?.Offer(items[0]);
+        };
+    }
+    void RefreshUI(){
+        bool online=wire!=null;
+        if(Open(ui.Main))ui.Status.Text=state;
+        ui.Mark.Text=online?"\uE73E":"\uE774";
+        ui.SetPair(peer!=null,peer?.Name??"");
+        ui.Detail.Text=online?"Paired · Reconnects automatically":running==null?"Disconnected · Reconnect to share":"Waiting for your Mac";
+        ui.Results.IsEnabled=running==null;
+        ui.SendNow.IsEnabled=online && ui.ClipboardSwitch.IsChecked==true;
+        ui.LayoutButton.IsEnabled=sharing!=null;
+        if(sharing==null){Dashboard.Show(ui.Arrangement,false);ui.LayoutButton.Content="Screen Layout ▸";previousSide=null;}
+        else if(previousSide!=sharing.MacLeft){previousSide=sharing.MacLeft;ui.Displays(sharing.MacLeft);}
+        ui.Swap.IsEnabled=sharing?.CanSwap==true;
+        bool active=sharing?.Active==true,ready=sharing?.Ready==true;
+        ui.ControlMac.IsEnabled=ready || active;
+        ui.ControlMac.Content=active?"Return control":"Control Mac";
+        ui.InputState.Text=ready?"Ready":ui.InputSwitch.IsChecked==true?"Waiting":"Off";
+        ui.InputState.SetResourceReference(W.Controls.TextBlock.ForegroundProperty,ready?"Ready":"Muted");
+        ui.InputNote.Text=ready?"Press Esc to return from the Mac.":!online?"Connect to share your pointer and keyboard.":
+            ui.InputSwitch.IsChecked==true?"Waiting for the Mac to allow input.":"Enable sharing on both devices.";
+        ui.Send.IsEnabled=transfer is {Busy:false};
+        Dashboard.Show(ui.Cancel,transfer?.Busy==true);
+        Dashboard.Show(ui.Targets,online);
+        ui.Place.Opacity=canPlace && ready?1:.48;
+        Dashboard.Show(ui.Received,received!=null);
+    }
+    void ActivityNote(string text){
+        if(text.StartsWith("Clipboard sync") || text.StartsWith("Received text") || text.StartsWith("Received image") || text.StartsWith("Queued "))
+            ui.ClipNote.Text=text;
+        if(text.StartsWith("Authenticated")){Dashboard.Show(ui.Notice,false);ui.FileNote.Text="Send one file at a time, up to 2 GiB.";}
+        else if(wire==null || text.Contains("failed") || text.StartsWith("Could not") || text.StartsWith("Skipped")){
+            ui.Notice.Text=text;Dashboard.Show(ui.Notice,true);
+        }
+        ui.History.ScrollToEnd();
+    }
+    async Task Discover(){
+        if(!ui.Find.IsEnabled || peer!=null)return;
+        ui.Find.IsEnabled=false;ui.Results.Children.Clear();ui.SearchNote.Text="Looking for Macs…";
+        try{
+            var hosts=await Zeroconf.ZeroconfResolver.ResolveAsync("_nearclip._tcp.local.",TimeSpan.FromSeconds(3),1,0,null,lifetime.Token);
+            if(IsDisposed || peer!=null)return;
+            foreach(var host in hosts){
+                foreach(var service in host.Services.Values){
+                    var name=service.Name.Split("._nearclip.")[0];
+                    if(!name.StartsWith("pair-"))name=host.DisplayName;
+                    int sep=name.LastIndexOf('#');
+                    if(!name.StartsWith("pair-") || sep<=5 || service.Port is <1 or >65535 || !Guid.TryParse(name[(sep+1)..],out var expected))continue;
+                    var ip=host.IPAddresses.FirstOrDefault(s=>System.Net.IPAddress.TryParse(s,out var a) && a.AddressFamily==AddressFamily.InterNetwork);
+                    if(ip==null || ui.Results.Children.Count>=6)continue;
+                    string endpoint=ip+":"+service.Port;
+                    var button=new W.Controls.Button{Content="Pair with "+name[5..sep],ToolTip=endpoint,Margin=new W.Thickness(0,8,0,0)};
+                    button.Click+=async(_,_)=>{
+                        if(running!=null || peer!=null)return;
+                        ui.Address.Text=endpoint;
+                        await Start(expected);
+                    };
+                    ui.Results.Children.Add(button);
+                }
+            }
+            ui.SearchNote.Text=ui.Results.Children.Count==0?"On the Mac, open NearClip and choose Pair Another Mac…":"Choose a Mac, then compare the six digits.";
+        }catch{if(!IsDisposed)ui.SearchNote.Text="Search unavailable. Enter your Mac’s address below.";}
+        finally{if(!IsDisposed)ui.Find.IsEnabled=true;}
+    }
+}

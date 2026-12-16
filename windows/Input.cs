@@ -78,7 +78,19 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     public Action<string,string>? OnDrop;
     bool waitingDrop,fromMac;
     long pendingSince;
-    string edge="left",macSide="right";
+    string edge="left",macSide="left";
+    ulong? layoutRevision;
+    public bool MacLeft=>macSide=="left";
+    public bool Ready=>enabled && remote && !secure;
+    public bool CanSwap=>!Active && layoutRevision < ulong.MaxValue-101;
+    public void SwapScreens(){
+        if(!CanSwap)return;
+        macSide=MacLeft?"right":"left";
+        layoutRevision++;
+        var layout=new {revision=layoutRevision,author=peer.Local,left=MacLeft?peer.Remote:peer.Local,
+            right=MacLeft?peer.Local:peer.Remote};
+        send(new{mouse=new{kind="layout",dx=0,dy=0,button=0,clicks=1,flags=0,layout}});
+    }
     long heard,beat;
     double x,y;
     ControlPad? pad;
@@ -141,7 +153,11 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     {
         var kind=p.Str("kind");
         if(!key && kind=="layout"){
-            macSide=p["layout"]?.Str("left")==peer.Remote?"left":"right";return;
+            var map=p["layout"];
+            if(map==null || map["revision"]?.GetValue<ulong>() is not ulong revision || revision<layoutRevision)return;
+            var left=map.Str("left");var right=map.Str("right");
+            if(!(left==peer.Remote && right==peer.Local || left==peer.Local && right==peer.Remote))return;
+            layoutRevision=revision;macSide=left==peer.Remote?"left":"right";return;
         }
         if(!key && kind=="availability"){
             remote=p.Yes("enabled") && p.Yes("keyboardEnabled");secure=p.Yes("secureInputActive");
