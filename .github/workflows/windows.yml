@@ -26,6 +26,23 @@ jobs:
             throw "Self-test failed ($($p.ExitCode))"
           }
           Get-FileHash .\dist\NearClip.exe
+      - name: Verify running EXE replacement on Windows
+        shell: pwsh
+        run: |
+          $test = Join-Path $env:RUNNER_TEMP 'NearClipUpgrade.exe'
+          Copy-Item .\dist\NearClip.exe $test
+          $p = Start-Process $test -PassThru
+          try {
+            if (!$p.WaitForInputIdle(20000)) { throw "Startup timeout" }
+            [IO.File]::Move($test, "$test.previous")
+            Copy-Item .\dist\NearClip.exe $test
+            $p.CloseMainWindow() | Out-Null
+            if (!$p.WaitForExit(15000)) { throw "Shutdown timeout" }
+            $new = Start-Process $test -ArgumentList '--self-test' -Wait -PassThru
+            if ($new.ExitCode -ne 0) { throw "Replacement failed" }
+          } finally {
+            if (!$p.HasExited) { $p.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: NearClip-win-x64
