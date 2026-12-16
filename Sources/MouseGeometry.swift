@@ -118,3 +118,35 @@ extension ScreenGeometry {
         return nil
     }
 }
+
+extension ScreenGeometry {
+    // Offset is the right edge's center relative to the left, in Quartz points.
+    struct Alignment {
+        let left: Crossing
+        let right: Crossing
+        let offset: CGFloat
+        let rightOriginY: CGFloat
+
+        init?(left frames: [CGRect], right other: [CGRect], layout: ScreenLayout?, offset requested: CGFloat) {
+            guard let a = ScreenGeometry.crossing(frames, toward: .right, preferred: layout?.leftDisplay),
+                  let b = ScreenGeometry.crossing(other, toward: .left, preferred: layout?.rightDisplay),
+                  requested.isFinite else { return nil }
+            let minimum = min(64, a.band.height, b.band.height)
+            let limit = (a.band.height + b.band.height) / 2 - minimum
+            let delta = min(limit, max(-limit, requested))
+            let origin = a.band.midY + delta - b.band.midY
+            let start = max(a.band.minY, b.band.minY + origin)
+            let end = min(a.band.maxY, b.band.maxY + origin)
+            func clipped(_ edge: Crossing, _ y: CGFloat) -> Crossing {
+                var band = edge.band
+                band.origin.y = y
+                band.size.height = end - start
+                return Crossing(screen: edge.screen, band: band)
+            }
+            left = clipped(a, start)
+            right = clipped(b, start - origin)
+            offset = delta
+            rightOriginY = origin
+        }
+    }
+}

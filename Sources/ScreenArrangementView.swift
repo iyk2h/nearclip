@@ -14,6 +14,12 @@ final class ScreenArrangementView: NSView {
     private var dragCenter: CGFloat = 0
     private var proposedSide: ScreenSide = .right
     private var moved = false
+    var onAlign: ((CGFloat) -> Void)?
+    private var alignedEdges = false
+    private var verticalDrag = false
+    private var initialOffset: CGFloat = 0
+    private var initialScale: CGFloat = 1
+    private var previewOffset: CGFloat?
     var onSelect: ((CGRect, ScreenSide) -> Void)?
     private var localFrames = [CGRect]()
     private var peerFrames = [CGRect]()
@@ -32,8 +38,9 @@ final class ScreenArrangementView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, localFrames: [CGRect] = [], peerFrames: [CGRect] = [], layout: ScreenLayout? = nil, switchHint: String = "") {
-        if self.peerID != peerID || peerSide != side || !editable || self.localFrames != localFrames || self.peerFrames != peerFrames { cancelDrag() }
+    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, localFrames: [CGRect] = [], peerFrames: [CGRect] = [], layout: ScreenLayout? = nil, alignedEdges: Bool = false, switchHint: String = "") {
+        if self.layout != layout || self.alignedEdges != alignedEdges || self.peerID != peerID || peerSide != side || !editable || self.localFrames != localFrames || self.peerFrames != peerFrames { cancelDrag() }
+        self.alignedEdges = alignedEdges
         self.localFrames = localFrames; self.peerFrames = peerFrames; self.layout = layout
         self.peerID = peerID; self.localName = localName; self.peerName = peerName
         peerSide = side; self.editable = editable; self.switchHint = switchHint
@@ -59,13 +66,28 @@ final class ScreenArrangementView: NSView {
         window?.makeFirstResponder(self)
         draggingLocal = local; dragStart = point; moved = false; proposedSide = peerSide
         dragCenter = frame(local: local, side: peerSide).midX; dragOffset = point.x - dragCenter
+        if let map = diagram {
+            initialOffset = map.alignment.offset
+            initialScale = map.scale
+        }
         NSCursor.closedHand.set(); needsDisplay = true
     }
     override func mouseDragged(with event: NSEvent) {
         guard let local = draggingLocal, editable else { return }
         let point = convert(event.locationInWindow, from: nil)
-        if abs(point.x - dragStart.x) >= 4 { moved = true }
-        guard moved else { return }
+        let dx = point.x - dragStart.x, dy = point.y - dragStart.y
+        if !moved {
+            guard max(abs(dx), abs(dy)) >= 4 else { return }
+            verticalDrag = abs(dy) > abs(dx) && diagram != nil
+            moved = true
+        }
+        if verticalDrag {
+            let slot = local ? peerSide.opposite : peerSide
+            let offset = initialOffset + (slot == .right ? dy : -dy) / initialScale
+            previewOffset = abs(offset * initialScale) < 3 ? 0 : offset.rounded()
+            needsDisplay = true
+            return
+        }
         dragCenter = min(bounds.maxX - cardSize.width / 2 - 8, max(cardSize.width / 2 + 8, point.x - dragOffset))
         // A dead band prevents rapid slot changes near the midpoint.
         if dragCenter < bounds.midX - 8 { proposedSide = local ? .right : .left }
@@ -79,7 +101,9 @@ final class ScreenArrangementView: NSView {
         let slot = local ? peerSide.opposite : peerSide
         let hit = editable && !moved && hypot(point.x - dragStart.x, point.y - dragStart.y) < 4
             ? tiles(local, in: frame(local: local, side: peerSide)).first { $0.box.contains(point) } : nil
+        let offset = verticalDrag && editable && bounds.contains(point) ? diagram?.alignment.offset : nil
         let result = proposedSide; cancelDrag()
+        if let offset { onAlign?(offset) }
         if let hit { onSelect?(hit.display, slot) }
         if commit { onCommit?(result) }
     }
@@ -95,6 +119,7 @@ final class ScreenArrangementView: NSView {
     }
     override func resignFirstResponder() -> Bool { cancelDrag(); return true }
     private func cancelDrag() {
+        previewOffset = nil; verticalDrag = false
         draggingLocal = nil; moved = false; proposedSide = peerSide
         window?.invalidateCursorRects(for: self); needsDisplay = true
     }
@@ -102,7 +127,7 @@ final class ScreenArrangementView: NSView {
         let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
         NSColor.windowBackgroundColor.withAlphaComponent(0.55).setFill(); background.fill()
         let side = draggingLocal == nil ? peerSide : proposedSide
-        if let local = draggingLocal {
+        if let local = draggingLocal, moved, !verticalDrag {
             let target = NSBezierPath(roundedRect: frame(local: local, side: side).insetBy(dx: -4, dy: -4), xRadius: 10, yRadius: 10)
             NSColor.controlAccentColor.withAlphaComponent(0.08).setFill(); target.fill()
             NSColor.controlAccentColor.withAlphaComponent(0.45).setStroke(); target.setLineDash([4, 4], count: 2, phase: 0); target.stroke()
@@ -111,7 +136,7 @@ final class ScreenArrangementView: NSView {
         } else {
             drawCard(local: true, rect: frame(local: true, side: side), lifted: false)
             drawCard(local: false, rect: frame(local: false, side: side), lifted: false)
-            if peerID != nil { drawText("↔", rect: NSRect(x: bounds.midX - 12, y: 61, width: 24, height: 24), size: 16, color: .secondaryLabelColor) }
+            if peerID != nil { drawText("↔", rect: NSRect(x: bounds.midX - 12, y: (diagram?.markerY ?? 73) - 12, width: 24, height: 24), size: 16, color: .secondaryLabelColor) }
         }
         let sides = switchHint.isEmpty ? ui("Left screen  ·  Right screen") : switchHint
         let caption = peerID == nil ? ui("Connect a Mac to arrange screens") : draggingLocal == nil ? sides : ui("Release to apply on both Macs")
@@ -120,10 +145,42 @@ final class ScreenArrangementView: NSView {
             NSColor.keyboardFocusIndicatorColor.setStroke(); background.lineWidth = 2; background.stroke()
         }
     }
+    // Project both Macs into one coordinate space. The same overlap drives
+    // hit testing, the teal marks and the input session.
+    private struct Diagram {
+        let alignment: ScreenGeometry.Alignment
+        let scale: CGFloat
+        let centerY: CGFloat
+        var markerY: CGFloat { 66 + (alignment.left.band.midY - centerY) * scale }
+    }
+    private var diagram: Diagram? {
+        guard alignedEdges else { return nil }
+        let side = draggingLocal == nil ? peerSide : proposedSide
+        let left = side == .right ? localFrames : peerFrames
+        let right = side == .right ? peerFrames : localFrames
+        let saved = side == peerSide ? layout : nil
+        guard let map = ScreenGeometry.Alignment(left: left, right: right, layout: saved,
+                                                 offset: previewOffset ?? saved?.verticalOffset ?? 0) else { return nil }
+        let a = left.reduce(CGRect.null) { $0.union($1) }
+        let b = right.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: 0, dy: map.rightOriginY)
+        let height = a.union(b).height
+        let scale = min((cardSize.width - 8) / max(a.width, b.width), (cardSize.height - 26) / height)
+        return Diagram(alignment: map, scale: scale, centerY: a.union(b).midY)
+    }
     private func tiles(_ local: Bool, in rect: CGRect) -> [(display: CGRect, box: CGRect)] {
         let frames = local ? localFrames : peerFrames
         guard !frames.isEmpty else { return [] }
         let union = frames.reduce(CGRect.null) { $0.union($1) }
+        if let map = diagram {
+            let side = draggingLocal == nil ? peerSide : proposedSide
+            let left = (local ? side.opposite : side) == .left
+            let x = left ? rect.maxX - 4 - union.maxX * map.scale : rect.minX + 4 - union.minX * map.scale
+            let y = rect.midY - 12 + ((left ? 0 : map.alignment.rightOriginY) - map.centerY) * map.scale
+            return frames.map { r in
+                (r, CGRect(x: x + r.minX * map.scale, y: y + r.minY * map.scale,
+                           width: r.width * map.scale, height: r.height * map.scale))
+            }
+        }
         let scale = min((rect.width - 8) / union.width, (rect.height - 26) / union.height)
         return frames.map { r in
             (r, CGRect(x: rect.midX + (r.minX - union.midX) * scale,
@@ -137,7 +194,7 @@ final class ScreenArrangementView: NSView {
             let side = draggingLocal == nil ? peerSide : proposedSide
             let slot = local ? side.opposite : side
             let selected = side == peerSide ? layout?.selected(slot) : nil
-            let crossing = ScreenGeometry.crossing(local ? localFrames : peerFrames, toward: slot.opposite, preferred: selected)
+            let crossing = diagram.map { slot == .left ? $0.alignment.left : $0.alignment.right } ?? ScreenGeometry.crossing(local ? localFrames : peerFrames, toward: slot.opposite, preferred: selected)
             for (display, box) in tiles {
                 let active = display == crossing?.screen
                 let tint: NSColor = active ? .systemTeal : .secondaryLabelColor
@@ -155,11 +212,16 @@ final class ScreenArrangementView: NSView {
                         y: box.minY + (band.minY - display.minY) * scale, width: 4, height: band.height * scale),
                         xRadius: 2, yRadius: 2).fill()
                 }
-                if box.width >= 76 && box.height >= 32 {
-                    drawText("\(Int(display.width)) × \(Int(display.height))", rect: CGRect(x: box.minX, y: box.midY - 6, width: box.width, height: 14), size: 10, color: .labelColor)
+                if box.width >= 66 && box.height >= 32 {
+                    drawText("\(Int(display.width)) × \(Int(display.height))", rect: CGRect(x: box.minX, y: box.midY - 6, width: box.width, height: 14), size: box.width < 76 ? 9 : 10, color: .labelColor)
                 }
             }
-            drawText("\(slot.slot) · \(local ? localName : peerName)", rect: CGRect(x: rect.minX, y: rect.maxY - 18, width: rect.width, height: 18), size: 12, weight: .medium, color: .labelColor)
+            let center = tiles.reduce(CGRect.null) { $0.union($1.box) }.midX
+            let label = "\(slot.slot) · \(local ? localName : peerName)"
+            let width = min(rect.width, max(2 * min(center - rect.minX, rect.maxX - center),
+                ceil((label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]).width) + 4))
+            let x = min(rect.maxX - width, max(rect.minX, center - width / 2))
+            drawText(label, rect: CGRect(x: x, y: rect.maxY - 18, width: width, height: 18), size: 12, weight: .medium, color: .labelColor)
             return
         }
         let screen = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - 22)

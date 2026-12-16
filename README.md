@@ -24,7 +24,7 @@ To share a screenshot, press **⌃⇧⌘4**, select an area, and paste on the ot
 
 Turn on **Mouse & Keyboard** on both Macs. Allow Accessibility and Input Monitoring when prompted. Open **Screen Layout** and drag the two Macs into desk order.
 
-If you use multiple monitors, update both Macs to build 88 or later. Each group shows the displays as arranged in macOS. Click a display with a free edge facing the other Mac. The teal marks show where the pointer and dragged files cross. To rearrange displays on the same Mac, use **System Settings → Displays**.
+With build 89 or later on both Macs, **Screen Layout** shows all displays at the same scale. Click a display to choose its exposed edge. Drag either Mac up or down to match your desk. The pointer and files cross only along the teal marks. To rearrange displays on the same Mac, use **System Settings → Displays**.
 
 | Action | How |
 | --- | --- |

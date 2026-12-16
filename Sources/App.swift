@@ -593,6 +593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         ]))
         unpairedView = row([button(ui("Pair a Mac…"), action: #selector(pairMac)), flexible(NSView())])
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
+        arrangement.onAlign = { [weak self] in self?.mouse.setVerticalOffset($0) }
         arrangement.onSelect = { [weak self] rect, slot in
             self?.mouse.selectDisplay(rect, slot: slot)
         }
@@ -2499,10 +2500,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                            peerName: featurePeer?.name ?? ui("other Mac"), side: mouse.side,
                            editable: supportsMouse && !mouse.active,
                            localFrames: mouse.hasDisplayMap ? mouse.displays() : [],
-                           peerFrames: mouse.hasDisplayMap ? mouse.peerDisplays : [], layout: mouse.layout,
+                           peerFrames: mouse.hasDisplayMap ? mouse.peerDisplays : [], layout: mouse.layout, alignedEdges: mouse.alignedEdges,
                            switchHint: mouse.peerSupportsNumberedSwitch ? bindings.switchHint : "")
         arrangementHint.stringValue = mouse.active ? ui("Press %1$@ on the controlling Mac to return the pointer before arranging screens.", bindings.bringBack.label) : ui("Drag the screens to match your desk. Both Macs use this layout.")
-        if !mouse.active && mouse.hasDisplayMap && (mouse.displays().count > 1 || mouse.peerDisplays.count > 1) {
+        if !mouse.active && mouse.alignedEdges && mouse.hasDisplayMap {
+            arrangementHint.stringValue = ui("Drag up or down to align the teal edges. Drag sideways to swap Macs. Click a display to use its edge.")
+        } else if !mouse.active && mouse.hasDisplayMap && (mouse.displays().count > 1 || mouse.peerDisplays.count > 1) {
             arrangementHint.stringValue = ui("Click a display with a free edge to switch there. Drag to swap Macs.")
         }
         if featurePeer != nil && featurePeer?.inputReady == false {
