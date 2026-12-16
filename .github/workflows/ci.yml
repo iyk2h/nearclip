@@ -43,3 +43,13 @@ jobs:
         run: |
           lipo build/NearClip.app/Contents/MacOS/NearClip -verify_arch arm64 x86_64
           codesign --verify --deep --strict build/NearClip.app
+  windows-interop:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Pair, reconnect and exchange Swift and C# packets
+        run: bash test.sh build --windows-interop
