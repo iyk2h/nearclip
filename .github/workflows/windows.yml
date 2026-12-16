@@ -20,12 +20,17 @@ jobs:
       - name: Test packaged executable
         shell: pwsh
         run: |
-          $p = Start-Process .\dist\NearClip.exe -ArgumentList '--self-test' -Wait -PassThru
+          $p = Start-Process .\dist\NearClip.exe -ArgumentList '--self-test --render' -Wait -PassThru
           if ($p.ExitCode -ne 0) {
             if (Test-Path smoke-error.txt) { Get-Content smoke-error.txt }
             throw "Self-test failed ($($p.ExitCode))"
           }
           Get-FileHash .\dist\NearClip.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-screens
+          path: screens/*.png
+          if-no-files-found: error
       - name: Verify running EXE replacement on Windows
         shell: pwsh
         run: |

@@ -118,7 +118,7 @@ sealed class Wire : IDisposable
         await tcp.GetStream().ReadExactlyAsync(b,ct);
         return b;
     }
-    public async Task<Peer> Pair(string host,Func<string,string,bool> confirm,CancellationToken ct)
+    public async Task<Peer> Pair(string host,Func<string,string,bool> confirm,CancellationToken ct,Guid? expected=null)
     {
         var key=new X25519PrivateKeyParameters(new Org.BouncyCastle.Security.SecureRandom());
         var a=new Reveal(Hello.New(Codec.Id()),key.GeneratePublicKey().GetEncoded());
@@ -129,6 +129,7 @@ sealed class Wire : IDisposable
         await Write(raw,ct);
         var b=JsonSerializer.Deserialize<Reveal>(await Read(ct))!;
         b.hello.Check(a.hello.device);
+        if(expected.HasValue && Guid.Parse(b.hello.device)!=expected.Value)throw new CryptographicException();
         if(b.publicKey.Length!=32 || !CryptographicOperations.FixedTimeEquals(
             commit.Bytes("hash"),SHA256.HashData(Codec.Canon(b)))) throw new CryptographicException();
         if(b.hello.syncPort is not (>=1 and <=65535)) throw new InvalidDataException("No transfer port");

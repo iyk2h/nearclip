@@ -2,7 +2,7 @@ namespace NearClip;
 static class Checks
 {
     static void Require(bool ok){if(!ok)throw new InvalidDataException();}
-    public static int Run()
+    public static int Run(bool render)
     {
         try{
             var signature=Convert.FromBase64String("acFryKnsZA9CWd/AcXOZeYEu6t7MqKBrcD5TUu+jtWV3VRLzwb530zXKkjkzX1eY4AtF+FtYYPj2esplcTaaAQ==");
@@ -57,6 +57,7 @@ static class Checks
             var key=RandomNumberGenerator.GetBytes(32);
             Require(ProtectedData.Unprotect(ProtectedData.Protect(key,null,DataProtectionScope.CurrentUser),null,DataProtectionScope.CurrentUser).SequenceEqual(key));
             Require(Desktop.CodeByKey[65]==0);
+            if(render)ScreenChecks.Render();
             using var home=new Home();
             home.CreateControl();
             using var pad=new ControlPad();
