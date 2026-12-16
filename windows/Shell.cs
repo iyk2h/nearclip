@@ -50,7 +50,12 @@ sealed partial class Home
         ui.Pair.Click+=async(_,_)=>await Toggle();
         ui.Address.KeyDown+=async(_,e)=>{if(e.Key==W.Input.Key.Enter && running==null){e.Handled=true;await Toggle();}};
         ui.Forget.Click+=async(_,_)=>{
-            if(running!=null || MessageBox.Show(this,"Forget this Mac on this PC?","NearClip",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
+            if(running!=null){
+                if(transfer?.Busy==true || sharing?.Active==true){Log("Finish the transfer or return control first.");return;}
+                if(MessageBox.Show(this,"Disconnect this Mac? You can reconnect or forget it before pairing another Mac.","Change Mac",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+                running?.Cancel();return;
+            }
+            if(MessageBox.Show(this,"Forget this Mac on this PC?","NearClip",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             try{
                 File.Delete(path);peer=null;clock=lastStamp=0;received=null;ui.Address.Clear();
                 Idle();RefreshUI();await Discover();
@@ -158,6 +163,9 @@ sealed partial class Home
         if(Open(ui.Main))ui.Status.Text=state;
         ui.Mark.Text=online?"\uE73E":"\uE774";
         ui.SetPair(peer!=null,peer?.Name??"");
+        ui.Forget.Content=running==null?"Forget Mac…":"Change Mac…";
+        ui.Forget.IsEnabled=peer!=null;
+        ui.Forget.ToolTip=running==null?"Remove the saved pairing":"Disconnect before changing the paired Mac";
         ui.Detail.Text=online?"Paired · Reconnects automatically":running==null?"Disconnected · Reconnect to share":"Waiting for your Mac";
         ui.Results.IsEnabled=running==null;
         ui.SendNow.IsEnabled=online && ui.ClipboardSwitch.IsChecked==true;
@@ -180,12 +188,12 @@ sealed partial class Home
     }
     void ActivityNote(string text){
         if(text.StartsWith("Clipboard sync") || text.StartsWith("Received text") || text.StartsWith("Received image") || text.StartsWith("Queued "))
-            ui.ClipNote.Text=text;
+            ui.ClipNote.Text=text.StartsWith("Clipboard") ? text : text.TrimEnd('.')+" · "+DateTime.Now.ToString("HH:mm");
         if(text.StartsWith("Authenticated")){Dashboard.Show(ui.Notice,false);ui.FileNote.Text="Send one file at a time, up to 2 GiB.";}
-        else if(wire==null || text.Contains("failed") || text.StartsWith("Could not") || text.StartsWith("Skipped")){
+        else if(wire==null || text.StartsWith("Finish") || text.Contains("failed") || text.StartsWith("Could not") || text.StartsWith("Skipped")){
             ui.Notice.Text=text;Dashboard.Show(ui.Notice,true);
         }
-        ui.History.ScrollToEnd();
+        if(Open(ui.LogPanel))ui.History.ScrollToEnd();
     }
     async Task Discover(){
         if(!ui.Find.IsEnabled || peer!=null)return;
@@ -195,7 +203,7 @@ sealed partial class Home
             if(IsDisposed || peer!=null)return;
             foreach(var host in hosts){
                 foreach(var service in host.Services.Values){
-                    var name=service.Name.Split("._nearclip.")[0];
+                    var name=service.ServiceName.Split("._nearclip.")[0];
                     if(!name.StartsWith("pair-"))name=host.DisplayName;
                     int sep=name.LastIndexOf('#');
                     if(!name.StartsWith("pair-") || sep<=5 || service.Port is <1 or >65535 || !Guid.TryParse(name[(sep+1)..],out var expected))continue;

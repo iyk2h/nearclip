@@ -27,7 +27,7 @@ static class ScreenChecks
         page.InputState.SetResourceReference(W.Controls.TextBlock.ForegroundProperty,"Ready");
         page.ClipNote.Text="Received text · 14:37";
         page.InputNote.Text="Press Esc to return from the Mac.";
-        page.Forget.IsEnabled=false;
+        page.Forget.Content="Change Mac…";
         Save("home");
         page.PaintTheme(true);
         Save("dark");
