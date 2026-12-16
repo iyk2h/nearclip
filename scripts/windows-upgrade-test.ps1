@@ -77,7 +77,10 @@ try {
         }
     }
     if (!$p.HasExited) {throw 'Previous version did not exit'}
-    if ((Get-FileHash $exe).Hash -ne (Get-FileHash $Expected).Hash) {throw 'Installed preview differs from published asset'}
+    $installedHash = (Get-FileHash $exe).Hash
+    $expectedHash = (Get-FileHash $Expected).Hash
+    Write-Host "Installed SHA-256 $installedHash, expected $expectedHash"
+    if ($installedHash -ne $expectedHash) {throw 'Installed preview differs from published asset'}
     for ($i=0;$i -lt 30;$i++){
         Start-Sleep -Seconds 1
         $child=Get-Process -Name 'NearClip upgrade' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe -and $_.MainWindowTitle -like "*Windows preview $env:PREVIEW*"}
