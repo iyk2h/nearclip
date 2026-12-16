@@ -1,8 +1,14 @@
-# NearClip for Windows · Preview 2
+# NearClip for Windows · Preview 3
 
-[Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.1-preview2/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build92/NearClip-0.4.4-build92-macOS.dmg)
+[Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build92/NearClip-0.4.4-build92-macOS.dmg)
 
 Run the unsigned, self-contained EXE as a standard user on Windows 10 or 11 x64. No installer or separate .NET download is required. Verify the SHA-256 against the release before running. Keep the window open. Closing it stops NearClip.
+
+## Updates
+
+If you have Preview 1 or 2, close it and replace it once using the download link above. Start Preview 3 from a folder you can write to. Keep the EXE on your local drive.
+
+Click **Check for Updates** and confirm the download to restart. The app checks a signed release manifest and verifies the EXE against its SHA-256. The portable EXE has no Windows publisher signature. Pairing stays on this PC. Enable sharing again after restart. Finish transfers and return control before installing.
 
 ## First connection
 
