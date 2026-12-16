@@ -151,17 +151,15 @@ sealed class Wire : IDisposable
             }));
         }
 
-        (TcpClient Client,IPAddress Addr) winner=default;
-        bool won=false;
+        (TcpClient Client,IPAddress Addr)? winner=null;
         try{
             winner=await tcs.Task.ConfigureAwait(false);
-            won=true;
         }catch(TaskCanceledException){
         }finally{
             await Task.WhenAll(attempts).ConfigureAwait(false);
         }
 
-        if(!won){
+        if(winner is not {} hit){
             ct.ThrowIfCancellationRequested();
             if(errors.Count>0 && !timer.IsCancellationRequested){
                 throw errors.FirstOrDefault(e=>e.SocketErrorCode==SocketError.ConnectionRefused) ?? errors[0];
@@ -172,9 +170,9 @@ sealed class Wire : IDisposable
         }
 
         var old=tcp;
-        tcp=winner.Client;
+        tcp=hit.Client;
         old.Dispose();
-        ConnectedHost=winner.Addr.ToString();
+        ConnectedHost=hit.Addr.ToString();
     }
     async Task Write(byte[] body,CancellationToken ct)
     {
