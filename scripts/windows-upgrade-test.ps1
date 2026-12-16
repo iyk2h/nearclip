@@ -1,6 +1,14 @@
 param([string]$Expected)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TestDialog {
+  [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
+}
+'@
 $exe=Join-Path $env:RUNNER_TEMP 'NearClip upgrade.exe'
 curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.2-preview3/NearClip.exe -o $exe
 if ($LASTEXITCODE -or (Get-FileHash $exe).Hash -ne '76675b6145fd1eff6fc55b36a6328edf84f5cfae502a6819754aec842004daec') {throw 'Preview 3 mismatch'}
@@ -8,6 +16,7 @@ function Invoke-Button($root,$property,$value){
     $match=[Windows.Automation.PropertyCondition]::new($property,$value)
     $button=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$match)
     if (!$button) {throw "Missing button $value"}
+    Write-Host "Invoking $value"
     $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 $p=Start-Process $exe -PassThru
@@ -21,11 +30,14 @@ try {
     for ($i=0;$i -lt 30;$i++){
         Start-Sleep -Seconds 1
         $dialog=[Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,$condition) |
-            Where-Object {$_.Current.ProcessId -eq $p.Id} | Select-Object -First 1
+            Where-Object {$_.Current.ProcessId -eq $p.Id -and $_.Current.ClassName -eq '#32770'} | Select-Object -First 1
         if ($dialog) {break}
     }
     if (!$dialog){throw 'Update dialog missing'}
-    Invoke-Button $dialog ([Windows.Automation.AutomationElement]::AutomationIdProperty) '6'
+    # The native MessageBox uses IDYES. UI Automation can expose the caption as a non-invokable child.
+    $yes=[TestDialog]::GetDlgItem([IntPtr]$dialog.Current.NativeWindowHandle,6)
+    if (!$yes -or ![TestDialog]::PostMessage($yes,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)) {throw 'No Yes button'}
+    Write-Host 'Confirmed the preview update'
     if (!$p.WaitForExit(180000)) {throw 'Previous version did not exit'}
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash $Expected).Hash) {throw 'Installed preview differs from published asset'}
     for ($i=0;$i -lt 30;$i++){
