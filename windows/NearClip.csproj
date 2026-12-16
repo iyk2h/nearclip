@@ -9,6 +9,7 @@
     <Version>0.1.0</Version>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="LICENSES.txt" LogicalName="licenses"/>
     <EmbeddedResource Include="../protocol/file-v1.json" LogicalName="vector"/>
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2"/>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0"/>
