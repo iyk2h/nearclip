@@ -8,7 +8,7 @@ public static class TestDialog {
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
   public static IntPtr Find(uint pid){
-    var dialog=FindWindow(null,"Update NearClip");
+    var dialog=FindWindow("#32770","Update NearClip");
     GetWindowThreadProcessId(dialog,out uint owner);
     return owner==pid?dialog:IntPtr.Zero;
   }
@@ -46,9 +46,18 @@ try {
     }
     # The native MessageBox uses IDYES. UI Automation can expose the caption as a non-invokable child.
     $yes=[TestDialog]::GetDlgItem([IntPtr]$dialog,6)
-    if (!$yes -or ![TestDialog]::PostMessage($yes,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)) {throw 'No Yes button'}
-    Write-Host 'Confirmed the preview update'
-    if (!$p.WaitForExit(180000)) {throw 'Previous version did not exit'}
+    if ($yes -eq [IntPtr]::Zero -or ![TestDialog]::PostMessage($dialog,0x0111,[IntPtr]6,$yes)) {throw 'No Yes button'}
+    for ($i=0;$i -lt 12;$i++){
+        if ($p.WaitForExit(5000)) {break}
+        if ([TestDialog]::Find($p.Id) -eq $dialog) {throw 'Confirmation still open'}
+        Get-ChildItem -Path "$exe*" | Select-Object Name,Length | Out-Host
+        if ($i -eq 0 -or $i -eq 11){
+            $root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
+                $_.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty)
+            } | Where-Object {$_ -is [string] -and $_ -match 'update|preview'} | Write-Host
+        }
+    }
+    if (!$p.HasExited) {throw 'Previous version did not exit'}
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash $Expected).Hash) {throw 'Installed preview differs from published asset'}
     for ($i=0;$i -lt 30;$i++){
         Start-Sleep -Seconds 1

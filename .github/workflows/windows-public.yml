@@ -33,9 +33,6 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/windows-ui-test.ps1 -Exe $env:TEST_EXE -Preview $env:PREVIEW
-      - name: Upgrade Preview 3 through the in-app button
-        if: env.PREVIEW == '4'
-        run: ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE
       - name: Build per-user installer from the verified release
         shell: pwsh
         run: |
@@ -73,3 +70,6 @@ jobs:
         with:
           name: NearClip-Setup
           path: dist/NearClip-Setup.exe
+      - name: Upgrade Preview 3 through the in-app button
+        if: env.PREVIEW == '4'
+        run: ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE
