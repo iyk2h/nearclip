@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 88
+
+- View both Macs’ display layouts and choose an exposed edge on each side for pointer and file transfers. The map refreshes when a display changes. Update both Macs to see individual displays.
+
 ## 0.4.4 build 87
 
 - Start switching Macs sooner when you push the pointer against a screen edge. Send frequent mouse movements in smaller batches.

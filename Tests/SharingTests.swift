@@ -381,6 +381,38 @@ func mouseSharingTests() throws {
     try Check.that(a.layout == b.layout && a.side != b.side, "initial screen layouts converge on complementary sides")
     a.setSide(.right); pump()
     try Check.that(a.side == .right && b.side == .left && a.layout == b.layout, "changing layout on one Mac updates both sides")
+    let main = CGRect(x: 0, y: 0, width: 1000, height: 600)
+    let portrait = CGRect(x: 1000, y: -300, width: 600, height: 1000)
+    let top = CGRect(x: 0, y: -600, width: 1000, height: 600)
+    let group = [main, portrait, top]
+    try Check.that(!ScreenGeometry.validMap([main, main]) && !ScreenGeometry.validMap([.zero]) &&
+                   !ScreenGeometry.validMap(Array(repeating: main, count: 17)), "reject invalid screen maps")
+    try Check.that(ScreenGeometry.crossing([main, portrait], toward: .right, preferred: main)?.screen == portrait,
+                   "never use an internal seam")
+    try Check.that(ScreenGeometry.crossing(group, toward: .right, preferred: top)?.band.height == 300,
+                   "use only the exposed part of a partially covered edge")
+    a.displays = { group }; a.screensChanged(); pump()
+    try Check.that(b.peerDisplays == group, "topology refresh without a layout revision")
+    b.selectDisplay(top, slot: .left); pump()
+    try Check.that(a.layout == b.layout && a.layout?.leftDisplay == top, "select the other Mac's screen")
+    let wire = try JSONEncoder().encode(MousePacket(kind: .layout, layout: a.layout, displayFrames: group))
+    let decoded = try JSONDecoder().decode(MousePacket.self, from: wire)
+    try decoded.validate()
+    try Check.that(decoded.displayFrames == group && decoded.layout == a.layout, "screen map round trip")
+    try a.setEnabled(true); try b.setEnabled(true); pump()
+    for (sender, receiver, x, y, dx, expected) in [(a,b,999.0,-450.0,2.0,600.0),(b,a,0.0,600.0,-2.0,-450.0)] {
+        now = now.addingTimeInterval(2)
+        for _ in 0..<2 {
+            _ = sender.localMove(point: CGPoint(x: x, y: y), dx: dx, dy: 0, now: now)
+            now = now.addingTimeInterval(0.2); pump()
+        }
+        try Check.that(receiver.mode == .receiving && receiver.indicatorPoint.y == expected, "selected edge in both directions")
+        sender.endSession(); pump()
+    }
+    try a.setEnabled(false); try b.setEnabled(false); pump()
+    a.displays = { [main] }; a.screensChanged(); pump()
+    try Check.that(b.peerDisplays == [main], "unplug removes obsolete screens")
+    a.setSide(.right); pump()
     let original = a.layout
     a.receive(MousePacket(kind: .layout, layout: ScreenLayout(revision: 999, author: "B", left: "A", right: "stranger")), from: "B")
     try Check.that(a.layout == original, "reject layout naming an unpaired device")

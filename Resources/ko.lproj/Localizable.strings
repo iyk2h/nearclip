@@ -483,3 +483,4 @@
 
 "Sending" = "보내는 중";
 "Receiving" = "받는 중";
+"Click a display with a free edge to switch there. Drag to swap Macs." = "바깥쪽 가장자리가 열린 화면을 클릭해 이동 경로를 선택하세요. 드래그하면 Mac의 좌우가 바뀌어요.";

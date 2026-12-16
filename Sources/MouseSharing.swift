@@ -209,7 +209,9 @@ final class MouseSharing {
     private static func readDisplayBounds() -> [CGRect] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 32); var count: UInt32 = 0
         guard CGGetActiveDisplayList(32, &ids, &count) == .success else { return [] }
-        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }
+        return ids.prefix(Int(count)).map { CGDisplayBounds($0) }.reduce(into: [CGRect]()) {
+            if !$0.contains($1) { $0.append($1) }
+        }
     }
     var displays: () -> [CGRect]
     var send: ((String, MousePacket, @escaping (Bool) -> Void) -> Void)?
@@ -264,7 +266,7 @@ final class MouseSharing {
         if native {
             screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                     object: nil, queue: .main) { [weak self] _ in
-                if screens.refresh(), self?.active == true { self?.endSession(reason: .layoutChanged) }
+                if screens.refresh() { self?.screensChanged() }
             }
         }
         if native {
@@ -287,6 +289,7 @@ final class MouseSharing {
         if let peer, requestedPeer != nil, requestedPeer != peer { requestedPeer = nil; onConsentChange?(nil) }
         endSession(notify: false, reason: .connectionChanged); self.peer = peer; remoteEnabled = false; remoteSecureInputBlocked = false
         remoteOffReason = nil; peerSupportsNumberedSwitch = false
+        peerDisplays = []; crossing = nil
         localBrowserField = false; remoteBrowserField = false
         remoteDesktopShortcuts = nil; advertisedDesktopShortcuts = []
         self.supportsBrowserKeyboard = supportsKeyboard && supportsKeyboardResume && supportsBrowserKeyboard
@@ -308,9 +311,48 @@ final class MouseSharing {
             // Restoring a saved choice already announces readiness. Send a
             // single accurate state even if installing capture takes time.
             if wasEnabled == enabled { advertise() }
-            emit(MousePacket(kind: .layout, layout: layout))
+            publishLayout()
         } else { layout = nil; updateTimer() }
         onChange?()
+    }
+    private(set) var peerDisplays: [CGRect] = []
+    private var crossing: ScreenGeometry.Crossing?
+    var hasDisplayMap: Bool { !peerDisplays.isEmpty && ScreenGeometry.validMap(displays()) }
+
+    private func refreshCrossing() {
+        crossing = hasDisplayMap && displays().count > 1
+            ? ScreenGeometry.crossing(displays(), toward: side, preferred: layout?.selected(side.opposite)) : nil
+    }
+    func screensChanged() {
+        if active { endSession(reason: .layoutChanged) }
+        edgePush = EdgePush()
+        if peer != nil { publishLayout() }
+        onChange?()
+    }
+    private func publishLayout() {
+        refreshCrossing()
+        let frames = displays()
+        emit(MousePacket(kind: .layout, layout: layout, displayFrames: ScreenGeometry.validMap(frames) ? frames : nil))
+    }
+    func selectDisplay(_ rect: CGRect, slot: ScreenSide) {
+        guard !active, hasDisplayMap, let layout, layout.revision < UInt64.max - 101 else { return }
+        let frames = slot == side ? peerDisplays : displays()
+        guard frames.count > 1,
+              ScreenGeometry.crossing(frames, toward: slot.opposite, preferred: rect)?.screen == rect,
+              ScreenGeometry.crossing(frames, toward: slot.opposite, preferred: layout.selected(slot))?.screen != rect else { return }
+        let next = ScreenLayout(revision: layout.revision + 1, author: local, left: layout.left, right: layout.right,
+                                leftDisplay: slot == .left ? rect : layout.leftDisplay,
+                                rightDisplay: slot == .right ? rect : layout.rightDisplay)
+        self.layout = next; onLayout?(next); publishLayout(); onChange?()
+    }
+    private func acceptsEdge(_ point: CGPoint, _ rect: CGRect) -> Bool {
+        crossing?.accepts(point, on: rect) ?? true
+    }
+    private func entry(_ fraction: Double) -> (CGPoint, CGRect)? {
+        if let crossing, let (point, _) = ScreenGeometry.entry(side: side, fraction: fraction, displays: [crossing.band]) {
+            return (point, crossing.screen)
+        }
+        return ScreenGeometry.entry(side: side, fraction: fraction, displays: displays())
     }
     func setSide(_ side: ScreenSide) {
         guard let peer else { return }
@@ -319,7 +361,7 @@ final class MouseSharing {
         guard revision < UInt64.max - 100 else { return }
         let layout = ScreenLayout(revision: revision, author: local, left: side == .right ? local : peer, right: side == .right ? peer : local)
         self.layout = layout; onLayout?(layout)
-        emit(MousePacket(kind: .layout, layout: layout)); onChange?()
+        publishLayout(); onChange?()
     }
     static var permissions: MousePermissions {
         MousePermissions(accessibility: AXIsProcessTrusted(), posting: CGPreflightPostEventAccess(), monitoring: CGPreflightListenEventAccess())
@@ -499,8 +541,14 @@ final class MouseSharing {
         guard sender == peer, (try? packet.validate()) != nil else { return }
         if packet.kind == .layout {
             guard let next = packet.layout, next.isValid(local: local, peer: sender) else { return }
-            if layout == nil || next.isNewer(than: layout!) {
-                endSession(reason: .layoutChanged); layout = next; onLayout?(next); onChange?()
+            let newer = layout.map { next.isNewer(than: $0) } ?? true
+            let frames = packet.displayFrames ?? []
+            if newer || frames != peerDisplays {
+                if active { endSession(reason: .layoutChanged) }
+                edgePush = EdgePush()
+                peerDisplays = frames
+                if newer { layout = next; onLayout?(next) }
+                refreshCrossing(); onChange?()
             }
             return
         }
@@ -543,7 +591,7 @@ final class MouseSharing {
             let atPointer = packet.switchAtPointer == true
             guard enabled, remoteEnabled, mode == .local, atPointer || now >= cooldown,
                   packet.draggedFileName == nil || supportsFileDrag, let side = packet.side,
-                  let (edge, rect) = ScreenGeometry.entry(side: side, fraction: packet.fraction ?? 0.5, displays: displays()) else {
+                  let (edge, rect) = entry(packet.fraction ?? 0.5) else {
                 emit(MousePacket(kind: .deny, token: packet.token)); return
             }
             var point = edge
@@ -704,7 +752,7 @@ final class MouseSharing {
             return false
         }
         guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || willPauseOnEntry, flags == 0, now >= cooldown,
-              let rect = ScreenGeometry.exit(at: point, deltaX: dx, side: side, displays: displays()) else {
+              let rect = ScreenGeometry.exit(at: point, deltaX: dx, side: side, displays: displays()), acceptsEdge(point, rect) else {
             if edgePush.active { onEdgeProgress?(nil, side, 0) }
             edgePush = EdgePush(); return false
         }
@@ -723,15 +771,15 @@ final class MouseSharing {
     func startFileDrag(named name: String, at point: CGPoint, now: Date = Date()) -> Bool {
         if canPickUpRemoteDrag, enabled, remoteEnabled, !observeSecureInput(), FilePacket.safeName(name),
            let token, let rect = ScreenGeometry.fileExit(at: point, side: entrySide, displays: displays()),
-           rect == entryRect {
+           rect == entryRect, acceptsEdge(point, rect) {
             returningFile = true; draggedFileName = name; position = point
             if native { logger.notice("return_drag_source_captured") }
-            emit(MousePacket(kind: .returnFile, token: token, fraction: ScreenGeometry.fraction(point.y, in: rect), draggedFileName: name))
+            emit(MousePacket(kind: .returnFile, token: token, fraction: ScreenGeometry.fraction(point.y, in: crossing?.band ?? rect), draggedFileName: name))
             return returningFile
         }
         guard supportsFileDrag, enabled, remoteEnabled, mode == .local, now >= cooldown, !observeSecureInput(),
               !remoteSecureInputBlocked, localHeldKeys.isEmpty, FilePacket.safeName(name),
-              let rect = ScreenGeometry.fileExit(at: point, side: side, displays: displays()) else { return false }
+              let rect = ScreenGeometry.fileExit(at: point, side: side, displays: displays()), acceptsEdge(point, rect) else { return false }
         fileDragAnchor = point
         draggedFileName = name
         requestHandoff(at: point, rect: rect, now: now)
@@ -755,7 +803,7 @@ final class MouseSharing {
         if willPauseOnEntry || (protectedPointerAvailable && draggedFileName != nil) { protectActiveInput() }
         updateTimer()
         if native { logger.notice("control_request") }
-        emit(MousePacket(kind: .enter, token: token, side: side.opposite, fraction: atPointer ? nil : ScreenGeometry.fraction(point.y, in: rect),
+        emit(MousePacket(kind: .enter, token: token, side: side.opposite, fraction: atPointer ? nil : ScreenGeometry.fraction(point.y, in: crossing?.band ?? rect),
                          pointerOnlyEntry: keyboardPausedForSecureInput ? true : nil, draggedFileName: draggedFileName, switchAtPointer: atPointer ? true : nil))
         onChange?()
     }
@@ -1093,17 +1141,17 @@ final class MouseSharing {
             // Entry is only four points inside the screen. Do not interpret a
             // single reverse delta there as an intentional return. First move
             // into the display, then push its edge continuously, as on entry.
-            if returnArmed, atReturnEdge, pressed.isEmpty, position.y >= entryRect.minY, position.y <= entryRect.maxY {
+            if returnArmed, atReturnEdge, pressed.isEmpty, entryRect.contains(position), acceptsEdge(position, entryRect) {
                 if edgePush.advance(delta: packet.dx, at: now) >= 1 {
-                    endSession(fraction: ScreenGeometry.fraction(position.y, in: entryRect), reason: .returnEdge); return
+                    endSession(fraction: ScreenGeometry.fraction(position.y, in: crossing?.band ?? entryRect), reason: .returnEdge); return
                 }
             } else {
                 edgePush = EdgePush()
             }
             position = ScreenGeometry.project(next, displays: displays())
-            draggingAtReturnEdge = canPickUpRemoteDrag && packet.flags == 0 &&
+            draggingAtReturnEdge = canPickUpRemoteDrag && packet.flags == 0 && acceptsEdge(position, entryRect) &&
                 ScreenGeometry.fileExit(at: position, side: entrySide, displays: displays()) == entryRect
-            if canPickUpRemoteDrag, packet.flags == 0,
+            if canPickUpRemoteDrag, packet.flags == 0, acceptsEdge(position, entryRect),
                ScreenGeometry.exit(at: position, deltaX: packet.dx, side: entrySide, displays: displays(), distance: 120) == entryRect {
                 onFileEdge?(position, entrySide)
             }
@@ -1132,7 +1180,7 @@ final class MouseSharing {
     }
 
     private func returnPosition(fraction: Double, enteredAtPointer: Bool, inset: CGFloat = 24) -> CGPoint {
-        if enteredAtPointer, let (edge, rect) = ScreenGeometry.entry(side: side, fraction: fraction, displays: displays()) {
+        if enteredAtPointer || crossing != nil, let (edge, rect) = entry(fraction) {
             return ScreenGeometry.clamp(edge, to: rect, inset: inset)
         }
         return ScreenGeometry.clamp(CGPoint(x: origin.x, y: originRect.minY + originRect.height * fraction), to: originRect, inset: inset)
@@ -1294,7 +1342,7 @@ final class MouseSharing {
                 CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: UInt32($0))!)
             })
             if mode == .local, type == .leftMouseDragged, supportsFileDrag, remoteEnabled, !secureInputBlocked, !remoteSecureInputBlocked,
-               flags == 0, ScreenGeometry.exit(at: event.location, deltaX: Double(event.getIntegerValueField(.mouseEventDeltaX)), side: side, displays: displays(), distance: 120) != nil {
+               flags == 0, let candidate = ScreenGeometry.exit(at: event.location, deltaX: Double(event.getIntegerValueField(.mouseEventDeltaX)), side: side, displays: displays(), distance: 120), acceptsEdge(event.location, candidate) {
                 onFileEdge?(event.location, side)
             }
             let blocked = localMove(point: event.location, dx: Double(event.getIntegerValueField(.mouseEventDeltaX)), dy: Double(event.getIntegerValueField(.mouseEventDeltaY)), flags: flags, buttonsDown: down)
