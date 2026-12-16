@@ -7,7 +7,7 @@ archive="build/vendor/Sparkle-$version.tar.xz"
 root="build/vendor/sparkle-$version"
 mkdir -p build/vendor
 if [[ ! -f "$archive" ]]; then
-  curl --fail --location --proto '=https' --tlsv1.2 "https://github.com/sparkle-project/Sparkle/releases/download/$version/Sparkle-$version.tar.xz" -o "$archive.part"
+  curl --retry 4 --retry-delay 2 --retry-all-errors --connect-timeout 15 --fail --location --proto '=https' --tlsv1.2 "https://github.com/sparkle-project/Sparkle/releases/download/$version/Sparkle-$version.tar.xz" -o "$archive.part"
   mv "$archive.part" "$archive"
 fi
 printf '%s  %s\n' "$sha" "$archive" | shasum -a 256 -c - >&2

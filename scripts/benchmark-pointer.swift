@@ -1,7 +1,7 @@
 import AppKit
 
 // Replay decoded moves without posting to WindowServer or touching the pointer.
-// Compile with the same source list as test.sh, replacing Tests/*.swift with this file.
+// Run with bash test.sh build --pointer-benchmark.
 @main
 struct PointerBenchmark {
     static func main() throws {
@@ -29,6 +29,7 @@ struct PointerBenchmark {
         // Stay clear of the edge that returns control.
         receiver.receive(MousePacket(kind: .input, token: id, action: .move, dx: 400), from: "tx", now: now)
         precondition(last.x == 404)
+        var baseline = 0.0
         for size in [1, 4, 8] {
             var timings = [Double]()
             for _ in 0..<7 {
@@ -43,6 +44,12 @@ struct PointerBenchmark {
                 }
                 timings.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
                 precondition(last == CGPoint(x: 404, y: 450))
+                precondition(events == 8192 / size, "Unexpected presentation count")
+            }
+            let median = timings.sorted()[3]
+            if size == 1 { baseline = median }
+            if size == 8 && median > baseline * 1.2 {
+                print("::warning::Batched pointer processing took over 120% of the single event baseline")
             }
             print("read_size=\(size) moves=8192 events=\(events) median_ms=\(timings.sorted()[3])")
         }

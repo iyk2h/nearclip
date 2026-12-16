@@ -155,3 +155,11 @@ Build 26 ready envelopes may include `osMajor` (integer 10–99). It is diagnost
 ### Drag a file back to the controller (build 48)
 
 Both peers must negotiate `return-file-drag-v1` and Finder drag support. When an actual AppKit drag reaches the return edge with the remote left button held, the controlled Mac sends `returnFile` with the current input token, display height fraction, and filename. The controller accepts only while it still holds that button. Its `returnAccepted` lets the source finish the Finder copy and prepare an image preview. The controller resolves the destination on physical release and sends `dropReady`. Only that released drop can complete after pointer control returns home. File bytes use the existing authenticated transfer channel. No source path travels over the input channel.
+
+## Early pointer delivery (build 92)
+
+Both the parent and authenticated input connection must negotiate `motion-udp-v1`. The input connection sends an encrypted `motion-port` containing the decimal port. Each side binds to the local IPv4 address of the TCP route and connects the UDP socket to the peer address from that route. Missing support, IPv6, socket errors or blocked UDP leave ordered TCP delivery in place.
+
+Derive a fresh base key with `PeerLink.inputKey` using the child secret and child hello pair. Derive a separate 32-byte key per sender with HKDF-SHA256, salt `NearClip motion v1`, and the sender device ID as UTF-8 info. Each datagram is a ChaChaPoly combined box with a random nonce. Plaintext is a big-endian UInt64 followed by the same encoded feature bytes used on TCP. The counter starts at one and counts every input channel feature in that direction, including non-motion features. Probe and port messages do not count.
+
+Only unmodified, timestamped pointer moves can arrive early. The receiver accepts exactly the next sequence, up to 32 features ahead of confirmed TCP delivery. It ignores gaps and stale datagrams. TCP always carries the complete sequence and fills gaps. The receiver suppresses already delivered copies. A reconnect starts new counters and keys. Keyboard input, buttons and scroll events always use TCP. Diagnostic counters `udp_received` and `udp_first` count authenticated datagrams and those delivered ahead of TCP respectively.

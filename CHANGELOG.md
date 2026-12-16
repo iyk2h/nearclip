@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 build 92
+
+- Try encrypted UDP for early pointer delivery on IPv4 when both Macs support it. TCP keeps the full sequence and recovers missed moves.
+- Pace closely spaced moves using the destination display on macOS 14 and later. Keep the first move immediate and flush pending moves before clicks.
+- Run the pointer benchmark in macOS CI and retry transient Sparkle download failures.
+
 ## 0.4.4 build 91
 
 - When a network read contains several pointer moves, NearClip computes the full path and posts the latest position. It keeps individual drag, click and modified events in order.

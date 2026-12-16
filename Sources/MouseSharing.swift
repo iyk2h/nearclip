@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon
 import OSLog
+import QuartzCore
 
 struct MousePermissions {
     let accessibility: Bool
@@ -26,6 +27,75 @@ struct MousePermissions {
 
 // The state machine is also exercised with native=false: no event taps, cursor
 // movement, accessibility prompts or generated system input are used in tests.
+// The leading sample goes straight to WindowServer. Only follow-up events
+// inside the same frame use display pacing, with a bounded timer fallback.
+struct PointerPacing {
+    static func wait(elapsed: Double, period: Double) -> Double {
+        guard elapsed >= 0, elapsed < period * 0.7 else { return 0 }
+        return min(0.008, period - elapsed)
+    }
+}
+
+private final class PointerClock: NSObject {
+    var fire: (() -> Void)?
+    private var stop: (() -> Void)?
+    private var pause: ((Bool) -> Void)?
+    private var screen = CGRect.null
+    private var period = 0.0
+    private var last = -Double.infinity
+    private var fallback: DispatchWorkItem?
+    func reset() {
+        cancel()
+        stop?(); stop = nil; pause = nil
+        screen = .null; period = 0; last = -.infinity
+    }
+    deinit { reset() }
+    func cancel() { fallback?.cancel(); fallback = nil; pause?(true) }
+    func presented() { last = ProcessInfo.processInfo.systemUptime }
+    @objc private func frame() {
+        guard fallback != nil else { return }
+        cancel()
+        fire?()
+    }
+    func deferMove(at point: CGPoint) -> Bool {
+        guard #available(macOS 14.0, *) else { return false }
+        if !screen.contains(point) {
+            reset()
+            for display in NSScreen.screens {
+                guard let id = display.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { continue }
+                let bounds = CGDisplayBounds(id.uint32Value)
+                guard bounds.contains(point) else { continue }
+                screen = bounds
+                period = 1 / Double(max(1, display.maximumFramesPerSecond))
+                let link = display.displayLink(target: PointerTick(self), selector: #selector(PointerTick.tick(_:)))
+                link.isPaused = true
+                pause = { link.isPaused = $0 }
+                link.add(to: .main, forMode: .common)
+                stop = { link.invalidate() }
+                break
+            }
+            return false
+        }
+        if fallback != nil { return true }
+        let wait = PointerPacing.wait(elapsed: ProcessInfo.processInfo.systemUptime - last, period: period)
+        guard wait > 0 else { return false }
+        let work = DispatchWorkItem { [weak self] in self?.frame() }
+        fallback = work
+        pause?(false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
+        return true
+    }
+    @available(macOS 14.0, *)
+    private final class PointerTick: NSObject {
+        weak var clock: PointerClock?
+        init(_ clock: PointerClock) { self.clock = clock }
+        @objc func tick(_ link: CADisplayLink) {
+            if link.duration > 0 { clock?.period = link.duration }
+            clock?.frame()
+        }
+    }
+}
+
 final class MouseSharing {
     enum Mode: String { case local, requesting, controlling, receiving }
     enum Suspension: Hashable { case sleep, displaySleep, inactiveSession, screenLock, shortcutRecording }
@@ -190,6 +260,7 @@ final class MouseSharing {
     private var receivedMoves = 0
     private var combinedMoves = 0
     private var batchingInput = false
+    private let pointerClock = PointerClock()
     private var latestMotion: (packet: MousePacket, point: CGPoint)?
     private var tail: DispatchWorkItem?
     private var motionCadence = MotionCadence()
@@ -267,6 +338,7 @@ final class MouseSharing {
         let screens = DisplayBoundsCache(read: Self.readDisplayBounds)
         displays = screens.bounds
         self.local = local; self.native = native
+        pointerClock.fire = { [weak self] in self?.flushPresentation() }
         if native {
             screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                                     object: nil, queue: .main) { [weak self] _ in
@@ -1216,7 +1288,8 @@ final class MouseSharing {
         }
         // Always project each delta first, including off-screen movement.
         // Only plain cursor motion may skip intermediate WindowServer posts.
-        if batchingInput, action == .move, pressed.isEmpty, draggedFileName == nil, packet.flags == 0 {
+        if action == .move, pressed.isEmpty, draggedFileName == nil, packet.flags == 0,
+           batchingInput || (native && pointerClock.deferMove(at: position)) {
             if let x = latestMotion?.packet.dx, let y = latestMotion?.packet.dy {
                 let dx = x + packet.dx
                 let dy = y + packet.dy
@@ -1233,15 +1306,20 @@ final class MouseSharing {
             latestMotion = (packet, position)
             return
         }
+        flushPresentation()
         present(packet, at: position)
     }
     func setInputBatch(_ active: Bool) {
         batchingInput = active
-        if !active { flushPresentation() }
+        if !active, let motion = latestMotion {
+            if native && pointerClock.deferMove(at: motion.point) { return }
+            flushPresentation()
+        }
     }
     private func flushPresentation() {
         guard let motion = latestMotion else { return }
         latestMotion = nil
+        pointerClock.cancel()
         guard mode == .receiving, token == motion.packet.token else { return }
         present(motion.packet, at: motion.point)
     }
@@ -1249,6 +1327,7 @@ final class MouseSharing {
         onInput?(packet, position)
         if native {
             let action = packet.action
+            if action == .move { pointerClock.presented() }
             if action == .move, draggedFileName != nil, onFileDragMove?(position) == true { return }
             post(packet, at: position)
         }
@@ -1299,6 +1378,7 @@ final class MouseSharing {
             logger.notice("control_end role=\(old.rawValue, privacy: .public) reason=\(reason.rawValue, privacy: .public) peer_ended=\(byPeer, privacy: .public) duration_ms=\(duration, privacy: .public) sent_moves=\(self.sentMoves, privacy: .public) received_moves=\(self.receivedMoves, privacy: .public) combined_moves=\(self.combinedMoves, privacy: .public) max_timer_delay_ms=\(Int(self.maxTimerDelayMS), privacy: .public)")
         }
         sourceCursorNeedsPin = false
+        pointerClock.reset()
         latestMotion = nil; tail?.cancel(); tail = nil
         controlStarted = nil; sentMoves = 0; receivedMoves = 0; maxTimerDelayMS = 0
         if old != .local { lastEndReason = reason; endedByPeer = byPeer }
