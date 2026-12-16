@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [updates/windows.json, .github/workflows/windows-public.yml]
+    paths: [updates/windows.json, .github/workflows/windows-public.yml, windows/setup.iss]
 permissions:
   contents: read
 jobs:
@@ -26,6 +26,7 @@ jobs:
             if ($LASTEXITCODE -or (Get-FileHash $exe).Hash -ne $meta.sha256) { throw "Wrong asset on $tag" }
           }
           "TEST_EXE=$exe" >> $env:GITHUB_ENV
+          "PACKAGE_VERSION=$($meta.version)" >> $env:GITHUB_ENV
           "PREVIEW=$($meta.preview)" >> $env:GITHUB_ENV
           Get-AuthenticodeSignature $exe | Select-Object Status,StatusMessage
       - name: Launch twice and check the actual update button
@@ -60,3 +61,40 @@ jobs:
               if (!$p.WaitForExit(10000)) { throw "Exit timeout" }
             } finally { if (!$p.HasExited) { $p.Kill() } }
           }
+      - name: Build per-user installer from the verified release
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item $env:TEST_EXE dist\NearClip.exe
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) { choco install innosetup --version 6.4.3 -y --no-progress }
+          & $iscc windows\setup.iss
+          if ($LASTEXITCODE) { throw "Compiler failed" }
+      - name: Install, repair, launch and uninstall
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\NearClip'
+          $exe = Join-Path $dir 'NearClip.exe'
+          $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) 'NearClip.lnk'
+          foreach ($i in 1..2) {
+            $setup = Start-Process dist\NearClip-Setup.exe -ArgumentList '/VERYSILENT /NORESTART /SUPPRESSMSGBOXES' -Wait -PassThru
+            if ($setup.ExitCode -ne 0 -or !(Test-Path $lnk)) { throw "Install failed" }
+            if ((Get-FileHash $exe).Hash -ne (Get-FileHash $env:TEST_EXE).Hash) { throw "Installed EXE mismatch" }
+            $app = Start-Process $exe -PassThru
+            try {
+              if (!$app.WaitForInputIdle(20000)) { throw "Startup timeout" }
+              Start-Sleep -Seconds 2
+              $app.Refresh()
+              if (!$app.Responding -or $app.MainWindowTitle -notlike "*Windows preview $env:PREVIEW*") { throw "Window unavailable" }
+              $app.CloseMainWindow() | Out-Null
+              if (!$app.WaitForExit(10000)) { throw "Exit timeout" }
+            } finally { if (!$app.HasExited) { $app.Kill() } }
+          }
+          $remove = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if ($remove.ExitCode -or (Test-Path $exe) -or (Test-Path $lnk)) { throw "Uninstall failed" }
+          Get-FileHash dist\NearClip-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NearClip-Setup
+          path: dist/NearClip-Setup.exe
