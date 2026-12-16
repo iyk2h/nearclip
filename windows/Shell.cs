@@ -17,6 +17,9 @@ sealed partial class Home
     readonly CancellationTokenSource lifetime=new();
     int appearance;
     bool? previousSide;
+    bool discovering;
+    long lastDiscoverAt;
+    string lastFoundKey="";
     public Home()
     {
         Text="NearClip   /   Windows preview 4";
@@ -39,7 +42,7 @@ sealed partial class Home
             catch{Log("Could not open the help page.");}
         };
         ui.Quit.Click+=(_,_)=>ExitApp();
-        ui.Find.Click+=async(_,_)=>await Discover();
+        ui.Find.Click+=async(_,_)=>await Discover(true);
         ui.Licenses.Click+=(_,_)=>{
             using var reader=new StreamReader(typeof(Home).Assembly.GetManifestResourceStream("licenses")!);
             using var dialog=new Form{Text="Third-party licenses",Size=new(700,480)};
@@ -90,6 +93,8 @@ sealed partial class Home
         };
         timer.Tick+=(_,_)=>{
             sharing?.Tick();RefreshUI();
+            if(peer==null && running==null && !discovering && Visible && !Open(ui.Settings) && Environment.TickCount64-lastDiscoverAt>=5000)
+                _=Discover(false);
             if(wire==null)return;
             if(Environment.TickCount64-ping>5000){wire.Send(new(){["kind"]="ping"});ping=Environment.TickCount64;}
             if(ui.ClipboardSwitch.IsChecked==true && seq!=GetClipboardSequenceNumber())Publish();
@@ -109,7 +114,7 @@ sealed partial class Home
                 peer=JsonSerializer.Deserialize<Peer>(ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser));
             }catch{Log("Cannot read saved pairing. Pair again.");}
             Idle();RefreshUI();
-            if(peer!=null)await Start();else await Discover();
+            if(peer!=null)await Start();else await Discover(true);
         };
     }
     void Save(string key,int value){
@@ -195,32 +200,88 @@ sealed partial class Home
         }
         if(Open(ui.LogPanel))ui.History.ScrollToEnd();
     }
-    async Task Discover(){
-        if(!ui.Find.IsEnabled || peer!=null)return;
-        ui.Find.IsEnabled=false;ui.Results.Children.Clear();ui.SearchNote.Text="Looking for Macs…";
+    async Task Discover(bool manual=true){
+        if(discovering || peer!=null)return;
+        discovering=true;
+        lastDiscoverAt=Environment.TickCount64;
+        if(manual){
+            ui.Find.IsEnabled=false;
+            ui.Results.Children.Clear();
+            ui.SearchNote.Text="Looking for Macs…";
+        }
         try{
-            var hosts=await Zeroconf.ZeroconfResolver.ResolveAsync("_nearclip._tcp.local.",TimeSpan.FromSeconds(3),1,0,null,lifetime.Token);
+            var merged=new Dictionary<Guid,DiscoveredMac>();
+            bool mdnsOk=true, zcOk=true;
+
+            var mdnsTask=Task.Run(async ()=>{
+                try{ return await MdnsBrowser.FindPairingMacsAsync(lifetime.Token); }
+                catch(OperationCanceledException){ return []; }
+                catch{ mdnsOk=false; return []; }
+            });
+            var zcTask=Task.Run(async ()=>{
+                try{ return await Zeroconf.ZeroconfResolver.ResolveAsync("_nearclip._tcp.local.",TimeSpan.FromSeconds(2),1,0,null,lifetime.Token); }
+                catch(OperationCanceledException){ return Array.Empty<Zeroconf.IZeroconfHost>(); }
+                catch{ zcOk=false; return Array.Empty<Zeroconf.IZeroconfHost>(); }
+            });
+
+            await Task.WhenAll(mdnsTask,zcTask);
             if(IsDisposed || peer!=null)return;
-            foreach(var host in hosts){
+
+            foreach(var mac in await mdnsTask)
+                merged[mac.Device]=mac;
+
+            foreach(var host in await zcTask){
+                var ips=MdnsBrowser.RankAddresses(host.IPAddresses
+                    .Select(s=>IPAddress.TryParse(s,out var ip)?ip:null)
+                    .Where(ip=>ip!=null)!);
+                var best=ips.FirstOrDefault()?.ToString();
+                if(best==null)continue;
                 foreach(var service in host.Services.Values){
                     var name=service.ServiceName.Split("._nearclip.")[0];
                     if(!name.StartsWith("pair-"))name=host.DisplayName;
                     int sep=name.LastIndexOf('#');
                     if(!name.StartsWith("pair-") || sep<=5 || service.Port is <1 or >65535 || !Guid.TryParse(name[(sep+1)..],out var expected))continue;
-                    var ip=host.IPAddresses.FirstOrDefault(s=>System.Net.IPAddress.TryParse(s,out var a) && a.AddressFamily==AddressFamily.InterNetwork);
-                    if(ip==null || ui.Results.Children.Count>=6)continue;
-                    string endpoint=ip+":"+service.Port;
-                    var button=new W.Controls.Button{Content="Pair with "+name[5..sep],ToolTip=endpoint,Margin=new W.Thickness(0,8,0,0)};
+                    if(!merged.ContainsKey(expected))
+                        merged[expected]=new DiscoveredMac(name[5..sep],best,service.Port,expected,host.DisplayName);
+                }
+            }
+
+            var found=merged.Values
+                .OrderBy(m=>m.Name,StringComparer.CurrentCultureIgnoreCase)
+                .Take(6)
+                .ToList();
+
+            var key=string.Join("|",found.Select(m=>$"{m.Device}:{m.Host}:{m.Port}:{m.Name}"));
+            if(manual || key!=lastFoundKey){
+                lastFoundKey=key;
+                ui.Results.Children.Clear();
+                foreach(var mac in found){
+                    string endpoint=MdnsBrowser.FormatEndpoint(mac.Host,mac.Port);
+                    var button=new W.Controls.Button{Content="Pair with "+mac.Name,ToolTip=endpoint,Margin=new W.Thickness(0,8,0,0)};
                     button.Click+=async(_,_)=>{
                         if(running!=null || peer!=null)return;
                         ui.Address.Text=endpoint;
-                        await Start(expected);
+                        await Start(mac.Device);
                     };
                     ui.Results.Children.Add(button);
                 }
+                if(found.Count>0)
+                    Log($"Found {found.Count} Mac(s) on LAN.");
+                else if(manual)
+                    Log(mdnsOk || zcOk
+                        ? "No Macs found yet. Open NearClip on Mac → Pair Another Mac… or enter IP:port."
+                        : "Discovery failed. Enter the Mac’s IPv4 address and port directly.");
             }
-            ui.SearchNote.Text=ui.Results.Children.Count==0?"On the Mac, open NearClip and choose Pair Another Mac…":"Choose a Mac, then compare the six digits.";
+
+            if(found.Count==0 && !mdnsOk && !zcOk)
+                ui.SearchNote.Text="Search unavailable. Enter your Mac’s address below.";
+            else
+                ui.SearchNote.Text=found.Count==0 ? "On the Mac, open NearClip and choose Pair Another Mac…" : "Choose a Mac, then compare the six digits.";
         }catch{if(!IsDisposed)ui.SearchNote.Text="Search unavailable. Enter your Mac’s address below.";}
-        finally{if(!IsDisposed)ui.Find.IsEnabled=true;}
+        finally{
+            discovering=false;
+            lastDiscoverAt=Environment.TickCount64;
+            if(!IsDisposed)ui.Find.IsEnabled=true;
+        }
     }
 }

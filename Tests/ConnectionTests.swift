@@ -712,3 +712,48 @@ func inputStatusTests() throws {
     let unknown = Data(#"{"reason":"handshakeTimeout","idleMS":12000,"loopDelayMS":0,"stage":"forged"}"#.utf8)
     try Check.rejects("unknown handshake stages fail closed") { _ = try PeerLink.InputClosureReport.decode(unknown, negotiated: true, inputOnly: false) }
 }
+
+func windowsInteropHardeningTests() throws {
+    try Check.that(PairingLink.normalizeHost("::ffff:192.168.1.10") == "192.168.1.10", "IPv4-mapped IPv6 host normalizes to dotted IPv4")
+    try Check.that(PairingLink.normalizeHost("::FFFF:10.0.0.5%en0") == "10.0.0.5", "uppercase IPv4-mapped IPv6 strips zone and prefix")
+    try Check.that(PairingLink.normalizeHost("fe80::1%en0") == "fe80::1", "link-local IPv6 strips zone index")
+    try Check.that(PairingLink.normalizeHost("192.168.1.10") == "192.168.1.10", "plain IPv4 passes through unchanged")
+
+    // Silent peer that accepts TCP without sending PairingCommit must clear via pre-commit timeout.
+    let blackhole = try NWListener(using: LocalTransport.parameters())
+    var held: [NWConnection] = []
+    defer { blackhole.cancel(); held.forEach { $0.cancel() } }
+    blackhole.newConnectionHandler = { c in held.append(c); c.start(queue: .main) }
+    blackhole.start(queue: .main)
+    waitFor({ if case .ready = blackhole.state { return true }; return false })
+    guard let bhPort = blackhole.port else { throw ClipError.invalid("No blackhole port") }
+    var closedSucceeded: Bool?
+    let pairingLink = PairingLink(
+        connection: NWConnection(host: "127.0.0.1", port: bhPort, using: LocalTransport.parameters()),
+        device: UUID().uuidString,
+        name: "TimeoutCheck"
+    )
+    pairingLink.preCommitTimeout = 0.2
+    pairingLink.onClose = { closedSucceeded = $0 }
+    pairingLink.start()
+    waitFor({ closedSucceeded != nil }, seconds: 2)
+    try Check.that(closedSucceeded == false, "silent peer triggers pre-commit pairing timeout quickly")
+
+    // Rapid restart keeps preferredPort across brief EADDRINUSE before binding.
+    let blocker = try NWListener(using: LocalTransport.parameters())
+    var blockerPort: NWEndpoint.Port?
+    blocker.newConnectionHandler = { $0.cancel() }
+    blocker.stateUpdateHandler = { if case .ready = $0 { blockerPort = blocker.port } }
+    blocker.start(queue: .main)
+    waitFor({ blockerPort != nil })
+    guard let preferred = blockerPort else { throw ClipError.invalid("No blocker port") }
+    let code = try PairCode.create()
+    let t = try LocalTransport(code: code, device: UUID().uuidString, name: "PortReuse", discovery: false, port: preferred.rawValue)
+    defer { t.stop(); blocker.cancel() }
+    var boundPort: UInt16?
+    t.onListening = { boundPort = $0.rawValue }
+    t.start()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { blocker.cancel() }
+    waitFor({ boundPort != nil }, seconds: 3)
+    try Check.that(boundPort == preferred.rawValue, "transport preserves preferred listening port across transient EADDRINUSE")
+}

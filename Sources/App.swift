@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import OSLog
 import ServiceManagement
 
@@ -882,14 +883,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if CommandLine.arguments.contains("--light") { NSApp.appearance = NSAppearance(named: .aqua) }
         if CommandLine.arguments.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) }
     }
+    private static func localLANIPv4Address() -> String? {
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        var best: (score: Int, address: String)?
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let flags = Int32(ptr.pointee.ifa_flags)
+            guard (flags & (IFF_UP | IFF_RUNNING)) == (IFF_UP | IFF_RUNNING),
+                  (flags & IFF_LOOPBACK) == 0,
+                  let sa = ptr.pointee.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var addr = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+            var buf = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            guard inet_ntop(AF_INET, &addr, &buf, socklen_t(INET_ADDRSTRLEN)) != nil else { continue }
+            let ip = String(cString: buf)
+            let octets = ip.split(separator: ".").compactMap { Int($0) }
+            guard octets.count == 4, !(octets[0] == 169 && octets[1] == 254) else { continue }
+            let name = String(cString: ptr.pointee.ifa_name)
+            let isRFC1918 = octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1])) || (octets[0] == 192 && octets[1] == 168)
+            let score = (isRFC1918 ? 0 : 10) + (name.hasPrefix("en") ? 0 : 5)
+            if best == nil || score < best!.score { best = (score, ip) }
+        }
+        return best?.address
+    }
     private func startPairing() {
         guard !preview else { return }
         let pairing = NearbyPairing(device: device, name: deviceName)
         pairing.syncPort = transferPort == 0 ? nil : transferPort
         pairing.onListening = { [weak self] port in
-            let host = Host.current().name ?? ui("This Mac’s IP address")
-            self?.localAddress.stringValue = "\(host):\(port)"
-            self?.hasLocalAddress = true; self?.copyAddressButton?.isEnabled = true
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let lan = AppDelegate.localLANIPv4Address()
+                let bonjour = Host.current().name
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    if let lan {
+                        self.localAddress.stringValue = "\(lan):\(port)"
+                        self.localAddress.toolTip = bonjour.map { "\($0):\(port)" }
+                    } else {
+                        let fallback = bonjour ?? ui("This Mac’s IP address")
+                        self.localAddress.stringValue = "\(fallback):\(port)"
+                    }
+                    self.hasLocalAddress = true; self.copyAddressButton?.isEnabled = true
+                }
+            }
         }
         pairing.onRoute = { [weak self] route in self?.pendingRoute = route }
         self.pairing = pairing
@@ -1806,7 +1842,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouse.onFileEdge = { [weak self] point, side in
             guard let self, !self.headlessDiagnostics, !self.showingFileEdge, !self.fileEdge.isVisible else { return }
             self.showingFileEdge = true
-            let present = {
+            let present = { [weak self] in
+                guard let self else { return }
                 defer { self.showingFileEdge = false }
                 guard self.enabled, !self.files.busy, self.mouse.enabled, self.mouse.remoteEnabled,
                       self.mouse.side == side, self.mouse.canPickUpRemoteDrag || (self.mouse.mode == .local && NSEvent.pressedMouseButtons & 1 == 1),
@@ -2765,7 +2802,7 @@ private extension AppDelegate {
 
     func findCrash(after cutoff: Date, manual: Bool) {
         let previewOnly = preview
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let folder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
             let result = Result { previewOnly ? nil : try CrashReport.latest(in: folder, after: cutoff) }
             DispatchQueue.main.async { [weak self] in

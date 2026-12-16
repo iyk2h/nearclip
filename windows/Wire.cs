@@ -2,6 +2,7 @@ global using System.Text;
 global using System.Text.Json;
 global using System.Text.Json.Nodes;
 global using System.Security.Cryptography;
+global using System.Net;
 global using System.Net.Sockets;
 using System.Buffers.Binary;
 using System.Threading.Channels;
@@ -20,7 +21,7 @@ record Hello(string device, string name, byte[] nonce, int? syncPort = null, int
     }
 }
 record Reveal(Hello hello, byte[] publicKey);
-record Peer(string Host, int Port, string Local, string Remote, string Name, byte[] Key);
+record Peer(string Host, int Port, string Local, string Remote, string Name, byte[] Key, string? Group = null);
 
 static class Codec
 {
@@ -44,6 +45,8 @@ static class Codec
     }
     public static byte[] Derive(byte[] key,byte[] salt,string info,int n=32) =>
         HKDF.DeriveKey(HashAlgorithmName.SHA256,key,n,salt,Encoding.UTF8.GetBytes(info));
+    public static string Group(string codeHex) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("NearClip discovery v1:"+codeHex))[..8]).ToLowerInvariant();
     public static byte[] Salt(string label,Hello a,Hello b,object first,object second)
     {
         if (string.CompareOrdinal(a.device,b.device)>0) (first,second)=(second,first);
@@ -91,15 +94,87 @@ sealed class Cipher : IDisposable
 
 sealed class Wire : IDisposable
 {
-    readonly TcpClient tcp=new(){NoDelay=true};
+    TcpClient tcp=new(){NoDelay=true};
     readonly Channel<JsonObject> queue=Channel.CreateBounded<JsonObject>(256);
     Cipher? cipher;
     Task? writer;
-    public async Task Connect(string host,int port,CancellationToken ct)
+    public string? ConnectedHost { get; private set; }
+    static Task<IPAddress[]> DefaultResolve(string host,CancellationToken ct) =>
+        Dns.GetHostAddressesAsync(host,ct);
+    public async Task Connect(string host,int port,CancellationToken ct,Func<string,CancellationToken,Task<IPAddress[]>>? resolve=null)
     {
+        ct.ThrowIfCancellationRequested();
         using var timer=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timer.CancelAfter(6000);
-        await tcp.ConnectAsync(host,port,timer.Token);
+        timer.CancelAfter(8000);
+        var clean=host.Trim().Trim('[',']');
+        IPAddress[] list;
+        if(IPAddress.TryParse(clean,out var literal))
+            list=[literal.IsIPv4MappedToIPv6 ? literal.MapToIPv4() : literal];
+        else
+            list=await (resolve ?? DefaultResolve)(clean,timer.Token).ConfigureAwait(false);
+        list=list.Select(a=>a.IsIPv4MappedToIPv6 ? a.MapToIPv4() : a)
+            .OrderBy(a=>a.AddressFamily==AddressFamily.InterNetwork?0:a.IsIPv6LinkLocal?2:1)
+            .Distinct()
+            .Take(6)
+            .ToArray();
+        if(list.Length==0)
+            throw new SocketException((int)SocketError.HostNotFound);
+
+        using var race=CancellationTokenSource.CreateLinkedTokenSource(timer.Token);
+        var tcs=new TaskCompletionSource<(TcpClient Client,IPAddress Addr)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var errors=new List<SocketException>();
+        int remaining=list.Length;
+        var attempts=new List<Task>(list.Length);
+        for(int i=0;i<list.Length;i++)
+        {
+            int index=i;
+            var ip=list[index];
+            attempts.Add(Task.Run(async ()=>{
+                TcpClient? candidate=null;
+                try{
+                    if(index>0) await Task.Delay(index*250,race.Token).ConfigureAwait(false);
+                    candidate=new TcpClient(ip.AddressFamily){NoDelay=true};
+                    await candidate.ConnectAsync(ip,port,race.Token).ConfigureAwait(false);
+                    if(tcs.TrySetResult((candidate,ip))){
+                        candidate=null;
+                        race.Cancel();
+                    }
+                }catch(SocketException se){
+                    lock(errors) errors.Add(se);
+                }catch(OperationCanceledException){
+                }catch(ObjectDisposedException){
+                }finally{
+                    if(candidate!=null) try{candidate.Dispose();}catch{}
+                    if(Interlocked.Decrement(ref remaining)==0 && !tcs.Task.IsCompleted)
+                        tcs.TrySetCanceled();
+                }
+            }));
+        }
+
+        (TcpClient Client,IPAddress Addr) winner=default;
+        bool won=false;
+        try{
+            winner=await tcs.Task.ConfigureAwait(false);
+            won=true;
+        }catch(TaskCanceledException){
+        }finally{
+            await Task.WhenAll(attempts).ConfigureAwait(false);
+        }
+
+        if(!won){
+            ct.ThrowIfCancellationRequested();
+            if(errors.Count>0 && !timer.IsCancellationRequested){
+                throw errors.FirstOrDefault(e=>e.SocketErrorCode==SocketError.ConnectionRefused) ?? errors[0];
+            }
+            if(timer.IsCancellationRequested)
+                throw new TimeoutException($"Connection to {clean}:{port} timed out.");
+            throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        var old=tcp;
+        tcp=winner.Client;
+        old.Dispose();
+        ConnectedHost=winner.Addr.ToString();
     }
     async Task Write(byte[] body,CancellationToken ct)
     {
@@ -137,14 +212,14 @@ sealed class Wire : IDisposable
         key.GenerateSecret(new X25519PublicKeyParameters(b.publicKey,0),shared,0);
         var salt=Codec.Salt("NearClip numeric pairing v1",a.hello,b.hello,a,b);
         var digits=BinaryPrimitives.ReadUInt32BigEndian(Codec.Derive(shared,salt,"human comparison only",4))%1000000;
-        var secret=SHA256.HashData(Encoding.UTF8.GetBytes("NearClip pairing v1:"+Convert.ToHexString(
-            Codec.Derive(shared,salt,"persistent pairing secret",16))));
+        var codeHex=Convert.ToHexString(Codec.Derive(shared,salt,"persistent pairing secret",16));
+        var secret=SHA256.HashData(Encoding.UTF8.GetBytes("NearClip pairing v1:"+codeHex));
         CryptographicOperations.ZeroMemory(shared);
         if(!confirm(b.hello.name,digits.ToString("D6"))) throw new OperationCanceledException();
         using var c=new Cipher(secret,a.hello,b.hello);
         await Write(c.Seal(new(){["kind"]="pair-confirm"}),ct);
         if(c.Open(await Read(ct)).Str("kind")!="pair-confirm") throw new InvalidDataException();
-        return new(host,b.hello.syncPort.Value,a.hello.device,b.hello.device,b.hello.name,secret);
+        return new(ConnectedHost??host,b.hello.syncPort.Value,a.hello.device,b.hello.device,b.hello.name,secret,Codec.Group(codeHex));
     }
     public async Task<JsonNode> Authenticate(Peer peer,ulong clock,CancellationToken ct)
     {

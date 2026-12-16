@@ -62,7 +62,7 @@ final class IdleUpdateInstaller {
         guard !running else { return }
         let id = UUID()
         attempt = id
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let result = Result { try UpdateInstaller.verifiedHelper() }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.attempt == id else { return }
