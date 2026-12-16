@@ -1,30 +1,55 @@
 # NearClip
 
-Use one mouse and keyboard with two Macs on the same local network. Copy text or images between them, or drag a file from one screen to the other. The Macs can use different Apple accounts.
+Share a mouse, keyboard and clipboard between two Macs or a Mac and a Windows PC. Copy a screenshot on one computer and paste it into a chat on the other. Send files directly over your local network.
 
-NearClip is free and ad-free. It encrypts transfers and keeps no clipboard history.
+NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboard history. You can use different Apple accounts on the two Macs.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build92/NearClip-0.4.4-build92-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+## Download
 
-[**Download for Windows x64**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Pair a PC with a Mac](windows/README.md) · Preview
+| Computer | Download | Requirements |
+| --- | --- | --- |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build92/NearClip-0.4.4-build92-macOS.dmg) · [Build 92 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build92) | macOS 13 or later · Apple silicon or Intel |
+| Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
+
+**Mac:** Open the DMG, drag NearClip to **Applications**, then open it there. The beta is self-signed. See the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch) if macOS blocks it.
+
+**Windows:** Save `NearClip.exe` in a local folder you can write to. Check its SHA-256 against the preview notes, then run it as a standard user. The portable EXE has no Windows publisher signature. It includes the .NET runtime.
+
+## Connect your computers
+
+Connect both computers to the same trusted local network. Wi-Fi and Ethernet can work together if the devices can reach each other. NearClip pairs one computer at a time. Confirming a new pair replaces the previous one.
+
+### Mac + Windows
+
+1. On the Mac, open the NearClip menu and choose **Pair a Mac…** or **Pair Another Mac…**.
+2. On Windows, click **Search Again** and select the Mac. If it does not appear, click **Can’t see your Mac?** on the Mac. Enter the Mac’s local IPv4 address and the displayed port on Windows, then click **Pair**. The invitation expires after two minutes.
+3. Check that the six digits match and confirm on both screens. Enable **Clipboard** on Windows and try copying text in either direction.
+4. For pointer control, turn on **Mouse & Keyboard** on both computers. Move through the shared edge from the Mac. From Windows, click **Control Mac** and keep the control window in focus. Press **Esc** to return to Windows.
+
+[Windows guide](windows/README.md) · [File transfers and controls](windows/README.md#try-it) · [Connection logs](windows/README.md#troubleshooting)
+
+### Mac + Mac
+
+1. Open NearClip on both Macs and allow local network access. Click **Connect** next to the other Mac. Confirm on both screens if the six digits match.
+2. Copy text or an image with **⌘C** and paste on the other Mac with **⌘V**. For a screenshot, press **⌃⇧⌘4** and select an area.
+3. Turn on **Mouse & Keyboard** on both Macs. In **Screen Layout**, arrange the screens to match your desk. Drag a file from Finder through the shared edge to a folder on the other Mac.
 
 [![Pair two Macs, find the connected Mac in the menu bar, and drag a Finder image into a draft on the other screen.](docs/media/nearclip-connected.gif?v=79)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
-*40 seconds · Build 79. Select the preview to download the 1080p video with sound.*
+*Mac demo · 40 seconds · Build 79. Select the preview for the 1080p video with sound.*
 
-## Install and pair
+## Update NearClip
 
-1. On each Mac, open the DMG, drag **NearClip** into **Applications**, and open it there. The beta is self-signed. If macOS blocks it, follow the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch).
-2. Connect both Macs to the same Wi-Fi or Ethernet network. Allow local network access when prompted. Click **Connect** next to the other Mac. If the six digits match, confirm on both screens.
-3. Copy text or an image with **⌘C** and paste it on the other Mac with **⌘V**. To share something you copied before connecting, click **Send Now**.
+Open **Preferences → Check for Updates** on each computer. On Windows Preview 1–3, quit NearClip and replace the EXE once using the Windows download above. Preview 3 can detect an update but fail to install it.
 
-Starting with build 79, the pairing window closes after the Macs connect. Open the NearClip menu bar icon to see which Mac is connected. If it shows **Offline**, choose **Find Mac Again**. **Pair Another Mac…** replaces your saved Mac after you confirm on both Macs. **Forget Paired Mac…** stops sharing until you pair again. Choose **Open NearClip…** to see the sharing controls.
+<details>
+<summary>Mac-to-Mac shortcuts, file limits and preferences</summary>
 
-To share a screenshot, press **⌃⇧⌘4**, select an area, and paste on the other Mac.
+Use the NearClip menu bar icon to see which Mac is connected. If it shows **Offline**, choose **Find Mac Again**. Choose **Open NearClip…** to see the sharing controls. Click **Send Now** to share something you copied before connecting.
 
-## Use the other Mac
+### Pointer and keyboard
 
-Turn on **Mouse & Keyboard** on both Macs. Allow Accessibility and Input Monitoring when prompted. Open **Screen Layout** and drag the two Macs into desk order.
+Allow Accessibility and Input Monitoring when prompted.
 
 With build 89 or later on both Macs, **Screen Layout** shows all displays at the same scale. Click a display to choose its exposed edge. Drag either Mac up or down to match your desk. The pointer and files cross only along the teal marks. To rearrange displays on the same Mac, use **System Settings → Displays**.
 
@@ -37,7 +62,7 @@ With build 89 or later on both Macs, **Screen Layout** shows all displays at the
 
 Mouse, keyboard, and gesture sharing are beta features.
 
-## Send files
+### Files
 
 **Drag one file.** With mouse sharing on, drag a file from Finder across the screen edge. Drop it into a folder or a chat that accepts attachments. You can also pick up a file on the other Mac and bring it back. The original stays in place. Chat apps set their own size limits.
 
@@ -49,10 +74,14 @@ Mouse, keyboard, and gesture sharing are beta features.
 
 Both Macs need build 81 or later for files over 2 GiB. Clipboard sharing has separate limits of 20 MiB for automatic sharing and 128 MiB for **Send Now**.
 
-## Preferences and updates
+### Preferences and crash reports
 
-In build 78, open **Preferences** with **⌘,**. Earlier builds call this window **Settings**. Choose **General → Language** for English or Korean, then reopen NearClip. For automatic updates, turn on **Install updates when idle** on each Mac. When connected, both Macs must support idle updates (build 64 or later) and be idle for five minutes. NearClip waits for file transfers to finish. You can also update manually in **General**.
+Open **Preferences** with **⌘,**. Choose **General → Language** for English or Korean, then reopen NearClip. For automatic updates, turn on **Install updates when idle** on each Mac. When connected, both Macs must support idle updates (build 64 or later) and be idle for five minutes. NearClip waits for file transfers to finish.
 
 To report a crash, open **Preferences → Privacy → Review Crash Report**. Review the summary, then open a GitHub draft if you want to share it. Turn on menu bar reminders to see new reports after a restart. [Crash report details](SECURITY.md#crash-reports)
+
+</details>
+
+## Help and feedback
 
 [Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a problem in English or Korean](https://github.com/iyk2h/nearclip/issues/new?template=beta-feedback.yml) · [Security](SECURITY.md) · [Test results](docs/VALIDATION.md) · [Build from source](docs/DEVELOPMENT.md) · [MIT license](LICENSE)
