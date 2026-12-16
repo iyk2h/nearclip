@@ -8,7 +8,7 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 | Computer | Download | Requirements |
 | --- | --- | --- |
-| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build92/NearClip-0.4.4-build92-macOS.dmg) · [Build 92 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build92) | macOS 13 or later · Apple silicon or Intel |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build93/NearClip-0.4.4-build93-macOS.dmg) · [Build 93 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build93) | macOS 13 or later · Apple silicon or Intel |
 | Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
 
 **Mac:** Open the DMG, drag NearClip to **Applications**, then open it there. The beta is self-signed. See the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch) if macOS blocks it.
