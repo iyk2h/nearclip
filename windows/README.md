@@ -1,0 +1,38 @@
+# NearClip for Windows · Preview 1
+
+[Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.0-preview1/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build92/NearClip-0.4.4-build92-macOS.dmg)
+
+Run the unsigned, self-contained EXE as a standard user on Windows 10 or 11 x64. No installer or separate .NET download is required. Verify the SHA-256 against the release before running. Keep the window open. Closing it stops NearClip.
+
+## First connection
+
+1. Put the PC and Mac on the same trusted LAN. On the Mac, choose **Pair Another Mac…** in the NearClip menu. A successful pairing replaces the Mac's previous partner.
+2. Click **Can't see your Mac?** on the Mac. Enter the displayed host and port in the Windows window and click **Pair** within two minutes. If the name does not resolve, use the Mac's LAN IP with the same port.
+3. Compare all six digits. Approve on both screens only if they match. Windows saves the pairing under your current Windows account.
+4. In Windows, select the features you want for this connection. Re-enable them after a reconnect. To pair a different Mac, disconnect and click **Forget**.
+
+## Try it
+
+- **Clipboard** — Select **Sync new text and images**. Copy new text or a screenshot, then paste on the other computer. The limit is 20 MiB per item. Turn sync off before copying sensitive content. Apps do not always mark private items.
+- **Mac to PC** — Enable **Mouse & Keyboard** on the Mac and **Allow mouse and keyboard control** on Windows. Check **Screen Layout** on the Mac. Push through the assigned edge. Return through the same edge.
+- **PC to Mac** — Click **Control Mac**. Keep the control window focused. Press **Esc** to return. This preview uses the primary Windows screen, common US physical keys, and maps Mac Command to Windows Ctrl. Secure prompts, elevated apps and system shortcuts may not work.
+- **Files** — Drag one regular file from Explorer to the left drop area or use **Send file…** on either device. Choose a new filename on receipt. The limit is 2 GiB. Interrupted transfers must restart.
+- **Target a Mac app** — With input enabled, drop an Explorer file on the right area, move over a Finder folder or attachment field, and click once. Esc cancels before the click. The target app decides whether to accept the file. A saved file does not confirm attachment.
+- **From Finder** — With input enabled, drag a file across the shared edge, release, and choose a Windows destination. Drag the received file from the NearClip window into another app.
+
+## Troubleshooting
+
+The log at the bottom shows the connection stage, input state, and file progress. **Copy log** replaces the Windows clipboard. Logs stay in memory and omit typed characters, clipboard contents, filenames and pairing secrets. Check the log before sharing it.
+
+If the Mac has changed address, reopen pairing on the Mac and use the new pairing address. The saved transfer port may differ from the pairing port. If the two-minute invitation expires, reopen it.
+
+## Build
+
+Use the .NET 8 SDK. Run the following commands from the repository root on Windows.
+
+~~~powershell
+dotnet publish windows/NearClip.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o dist
+(Start-Process .\dist\NearClip.exe -ArgumentList '--self-test' -Wait -PassThru).ExitCode
+~~~
+
+A zero exit code means the packaged smoke tests passed. They do not exercise two physical devices.

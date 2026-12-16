@@ -23,9 +23,7 @@ Test two physical Macs across sleep, lock/unlock, disconnects, display scaling, 
 
 ## Windows support
 
-Add a Windows client that uses the [same protocol](SHARING-PROTOCOL.md). First validate cross-language transcript, key-derivation, and encryption fixtures. The first milestone is pairing a Mac and a Windows PC and copying plain text in both directions. Follow with images, safe file transfers, and mouse and keyboard handoff. Add Explorer drops once both input and file transfers work. Test each milestone in both directions.
-
-The current app and binaries are macOS-only. No Windows release date is set.
+The [Windows x64 preview](../windows/README.md) supports direct pairing, clipboard sync, focused input control and single-file transfers. Validate real devices, keyboard layouts, multi-monitor setups and drag targets before adding automatic edge handoff from Windows.
 
 ## Later features
 
