@@ -1,6 +1,6 @@
 # NearClip file compatibility kit
 
-Build 82. The shipping app still runs on macOS. This directory contains an independent encoder, a fixed encrypted test vector, and an offline QR experiment. No phone or Windows app is included.
+Build 87. The shipping app still runs on macOS. This directory contains an independent encoder, a fixed encrypted test vector, and an offline QR experiment. No phone or Windows app is included.
 
 ## Run the checks
 
@@ -24,6 +24,12 @@ Implement file-only consent separately from permanent Mac pairing. Do not pass a
 4. A JSON envelope has a kind and sequence. A feature envelope has base64 data containing a JSON feature packet. Negotiate the intersection of capabilities. The four frames show only the sender direction. A real sender waits for acceptance, block receipts and final completion.
 5. A binary envelope begins with byte zero and an unsigned 64-bit big-endian sequence. A two-byte big-endian length precedes a 1–512 byte JSON header. The remaining bytes are a block of 1–262144 bytes. Use exact 64-bit byte offsets. Reject unsupported offsets instead of rounding them.
 6. The receiver checks sequence, transfer ID, contiguous offsets and available space. Acknowledge only after writing a block. Verify the total length and SHA-256, then publish without overwriting and send completion. A file receipt does not imply a chat upload.
+
+## Optional file compression
+
+When both peers advertise `binary-bulk-v1` and `file-lz4-raw-v1`, bit 15 of the header length can mark a compressed file block. The low 15 bits still count only JSON metadata bytes. After the header, read the original length as a big-endian UInt32 (4096–262144 bytes), then one raw LZ4 block. The compressed body including the length must save at least one eighth of the original length, rounded down. Reject the flag on clipboard blocks or without negotiation. Bound decompression and require the exact original size. Compute offsets, acknowledgements, resume state and SHA-256 over original bytes. Plain blocks can appear anywhere in the stream.
+
+Run `NearClipTests --large-transfer` and repeat with `--noise` for a comparison with incompressible data. Both tests use loopback and transfer a 128 MiB clipboard alongside a file just over 2 GiB.
 
 ## Resume
 

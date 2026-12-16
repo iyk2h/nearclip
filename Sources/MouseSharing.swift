@@ -129,6 +129,7 @@ final class MouseSharing {
     var bindings = InputBindings()
     private(set) var peerSupportsNumberedSwitch = false
     private var requestedAtPointer = false
+    private var handoffStart = 0.0
     private var consumedSwitchKeys: Set<Int> = []
     private var sourceShortcutModifiers: UInt64 = 0
     var placeCursor: (CGPoint) -> Void = { _ in }
@@ -177,7 +178,7 @@ final class MouseSharing {
     private var pendingY: Double = 0
     private var pendingFlags: UInt64 = 0
     private var movesInFlight = 0
-    private var lastMoveObserved = Date.distantPast
+    private var burstStarted: Date?
     private static let moveInterval = 1.0 / 120
     private var tap: CFMachPort?
     private var runSource: CFRunLoopSource?
@@ -580,6 +581,10 @@ final class MouseSharing {
         switch packet.kind {
         case .accepted:
             guard mode == .requesting else { return }
+            if native {
+                let ms = Int((ProcessInfo.processInfo.systemUptime - handoffStart) * 1000)
+                logger.notice("handoff_accepted round_trip_ms=\(ms, privacy: .public)")
+            }
             if packet.pointerOnlyEntry == true {
                 guard supportsSecurePointerEntry, draggedFileName == nil else { endSession(reason: .secureInput); return }
                 protectActiveInput()
@@ -679,12 +684,17 @@ final class MouseSharing {
             // The event tap must return to WindowServer before asking it to move the cursor.
             if fileDragAnchor == nil && (dx != 0 || dy != 0) { sourceCursorNeedsPin = true }
             if pendingFlags != flags & 0x1E0000 { flushMove(force: true) }
-            let idle = now.timeIntervalSince(lastMoveObserved)
-            lastMoveObserved = now
+            // Flush sustained 500–1000 Hz bursts on the next sample after
+            // 4 ms. The existing 120 Hz timer drains the tail without extra
+            // idle wakeups. A single outstanding move still applies backpressure.
+            let elapsed = burstStarted.map { now.timeIntervalSince($0) } ?? .infinity
             pendingX = max(-4096, min(4096, pendingX + dx)); pendingY = max(-4096, min(4096, pendingY + dy)); pendingFlags = flags & 0x1E0000
             // A 125 or 240 Hz device already spaces its events. Send them on arrival;
             // only dense bursts need the timer. Socket backpressure still coalesces motion.
-            if idle >= 0.0035 || idle < 0 { flushMove() }
+            if elapsed >= 0.0039 || elapsed < 0 {
+                burstStarted = now
+                flushMove()
+            }
             return true
         }
         if mode == .requesting {
@@ -737,6 +747,7 @@ final class MouseSharing {
         return true
     }
     private func requestHandoff(at point: CGPoint, rect: CGRect, now: Date, atPointer: Bool = false) {
+        handoffStart = ProcessInfo.processInfo.systemUptime
         requestedAtPointer = atPointer
         origin = ScreenGeometry.project(point, displays: [rect]); originRect = rect
         releasedReturn = nil
@@ -1167,7 +1178,7 @@ final class MouseSharing {
         draggedFileName = nil; fileDropReleased = false; dropDeadline = nil
         mode = .local; token = nil; pendingX = 0; pendingY = 0; edgePush = EdgePush(); movesInFlight = 0
         updateTimer()
-        lastMoveObserved = .distantPast
+        burstStarted = nil
         returnArmed = false
         draggingAtReturnEdge = false
         cooldown = Date().addingTimeInterval(0.7)

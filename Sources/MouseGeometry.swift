@@ -64,7 +64,7 @@ struct EdgePush {
         began = start
         distance += min(8, abs(delta))
         let elapsed = now.timeIntervalSince(start)
-        let quick = min(distance / 24, elapsed / 0.03)
-        return min(1, max(elapsed / 0.15, quick))
+        let quick = min(distance / 24, elapsed / 0.016)
+        return min(1, max(elapsed / 0.100, quick))
     }
 }

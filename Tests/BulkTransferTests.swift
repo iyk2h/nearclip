@@ -10,6 +10,39 @@ func bulkTransferTests() throws {
     let text = "public.utf8-plain-text"
     let item = ClipMessage(id: id, stamp: stamp,
         payload: ClipPayload(type: text, data: Data(repeating: 65, count: BulkBlock.capacity - 1) + Data("한글".utf8)))
+    let header = BulkBlock.Header.file(id: id, offset: 0, dragImage: false)
+    let repeated = BulkBlock(header: header, bytes: Data(repeating: 65, count: BulkBlock.capacity))
+    var policy = FileCompressionPolicy()
+    policy.record(id, compressed: false)
+    let stride = Int64(BulkBlock.capacity)
+    try Check.that(!policy.shouldTry(id, offset: stride) && policy.shouldTry(id, offset: 32 * stride)
+                   && policy.shouldTry(UUID(), offset: stride), "skip failed compression until a new sample or file")
+    policy.record(id, compressed: true)
+    try Check.that(policy.shouldTry(id, offset: stride), "compressible blocks restore continuous encoding")
+    let normal = try repeated.encoded()
+    let packed = try repeated.encoded(compressFiles: true)
+    try Check.that(packed.count * 7 < normal.count, "repetitive file block reduces wire bytes by more than 7x")
+    try Check.that(try BulkBlock.decode(packed, allowCompression: true).bytes == repeated.bytes,
+                   "compressed file restores exact bytes")
+    try Check.rejects("compressed block requires negotiation") { _ = try BulkBlock.decode(packed) }
+    let prefix = 2 + Int(normal[0]) * 256 + Int(normal[1])
+    for size in [0, BulkBlock.capacity - 1, BulkBlock.capacity + 1, Int(UInt32.max)] {
+        var bad = packed
+        withUnsafeBytes(of: UInt32(size).bigEndian) { bad.replaceSubrange(prefix..<(prefix + 4), with: $0) }
+        try Check.rejects("reject incorrect LZ4 expansion size") { _ = try BulkBlock.decode(bad, allowCompression: true) }
+    }
+    try Check.rejects("reject truncated compressed payload") {
+        _ = try BulkBlock.decode(packed.prefix(prefix + 6), allowCompression: true)
+    }
+    let clipBlock = try BulkBlock.clipboard(item, offset: 0)
+    try Check.that(try clipBlock.encoded(compressFiles: true).count == clipBlock.encoded().count,
+                   "file compression does not change the clipboard format")
+    var noise = Data(count: BulkBlock.capacity)
+    noise.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+    let plainBlock = BulkBlock(header: header, bytes: noise)
+    let raw = try plainBlock.encoded(compressFiles: true)
+    try Check.that(try BulkBlock.decode(raw).bytes == noise, "incompressible data uses the existing raw format")
+    print("Wire bytes: original=\(normal.count) packed=\(packed.count) noise=\(raw.count)")
     let first = try tx.prepareClipboard(item, offset: 0)
     tx.commitClipboard()
     try Check.that(first.count < BulkBlock.capacity + 1024, "binary clipboard adds less than 1 KiB per full block")
@@ -100,6 +133,13 @@ func largeTransferTest() throws {
     let sentinel = Data("NearClip large file tail".utf8)
     try sentinel.write(to: source)
     let handle = try FileHandle(forWritingTo: source)
+    // An opt-in control for the sparse fixture. Reuse one random 1 MiB
+    // buffer so every independent 256 KiB block is incompressible.
+    if CommandLine.arguments.contains("--noise") {
+        var buffer = Data(count: 1024 * 1024)
+        buffer.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, $0.count) }
+        for _ in 0..<(Int(length) / buffer.count) { try handle.write(contentsOf: buffer) }
+    }
     try handle.seek(toOffset: UInt64(length) - UInt64(sentinel.count))
     try handle.write(contentsOf: sentinel)
     try handle.close()
