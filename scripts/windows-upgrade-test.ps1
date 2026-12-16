@@ -30,7 +30,7 @@ function Invoke-Button($root,$property,$value){
 }
 $p=Start-Process $exe -PassThru
 try {
-    if (!$p.WaitForInputIdle(30000)) {throw 'Preview 3 startup timeout'}
+    if (!$p.WaitForInputIdle(30000)) {throw 'Upgrade test startup timeout'}
     Start-Sleep -Seconds 3
     $p.Refresh()
     $root=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
@@ -80,12 +80,12 @@ try {
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash $Expected).Hash) {throw 'Installed preview differs from published asset'}
     for ($i=0;$i -lt 30;$i++){
         Start-Sleep -Seconds 1
-        $child=Get-Process -Name 'NearClip upgrade' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe -and $_.MainWindowTitle -like '*Windows preview 4*'}
+        $child=Get-Process -Name 'NearClip upgrade' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $exe -and $_.MainWindowTitle -like "*Windows preview $env:PREVIEW*"}
         if ($child -and $child.Responding) {break}
     }
     if (!$child -or !$child.Responding){throw 'New version did not restart'}
     $child.CloseMainWindow() | Out-Null
     if (!$child.WaitForExit(15000)) {throw 'Updated window did not close'}
     if ($manual) {Write-Host 'Manual migration from Preview 3 verified.'}
-    else {Write-Host 'Updater installed the verified Preview 4 and restarted.'}
+    else {Write-Host 'Updater installed the verified release and restarted.'}
 }finally{if (!$p.HasExited){$p.Kill()}}

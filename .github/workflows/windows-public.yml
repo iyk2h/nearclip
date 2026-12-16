@@ -71,13 +71,19 @@ jobs:
           name: NearClip-Setup
           path: dist/NearClip-Setup.exe
       - name: Test current updater from a lower assembly version
-        if: env.PREVIEW == '4'
+        if: env.PREVIEW == '4' || env.PREVIEW == '5'
         run: |
           $file = 'windows/UpdateUI.cs'
           (Get-Content $file -Raw).Replace('catch(Exception e){UpdateLog','catch(Exception e){File.WriteAllText("updater-error.txt",e.ToString());UpdateLog') | Set-Content $file
           dotnet publish windows/NearClip.csproj -r win-x64 --self-contained true -p:Version=0.1.2.9 -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -c Release -o candidate
           if ($LASTEXITCODE) {throw "Publish failed"}
           ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE -Candidate candidate/NearClip.exe
+      - name: Upgrade the published Preview 4 to Preview 5
+        if: env.PREVIEW == '5'
+        run: |
+          curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.3-preview4/NearClip.exe -o previous.exe
+          if ($LASTEXITCODE -or (Get-FileHash previous.exe).Hash -ne '9575279ac7931f35b3f91e9d95c9060efea69b4772e3f1fa0f1282e625d94440') { throw 'Preview 4 mismatch' }
+          ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE -Candidate previous.exe
       - name: Verify Preview 3 migration and documented manual fallback
         if: env.PREVIEW == '4'
         run: ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE
