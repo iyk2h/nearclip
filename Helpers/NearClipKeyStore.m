@@ -88,10 +88,13 @@ int main(int argc, const char *argv[]) {
             }
             NSMutableData *data = [NSMutableData dataWithBytes:bytes length:count];
             memset_s(bytes, sizeof(bytes), 0, sizeof(bytes));
-            OSStatus deleteStatus = SecItemDelete((__bridge CFDictionaryRef)query);
-            if (deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound) {
+            // Keep the existing key and its ACL intact if replacement fails.
+            status = SecItemUpdate((__bridge CFDictionaryRef)query,
+                (__bridge CFDictionaryRef)@{(__bridge id)kSecValueData: data});
+            if (status != errSecItemNotFound) {
                 memset_s(data.mutableBytes, data.length, 0, data.length);
-                fprintf(stderr, "Keychain status=%d\n", (int)deleteStatus);
+                if (status == errSecSuccess) return 0;
+                fprintf(stderr, "Keychain status=%d\n", (int)status);
                 return 1;
             }
             SecTrustedApplicationRef selfApp = NULL;

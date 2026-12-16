@@ -63,6 +63,18 @@ sealed partial class Home : Form
         IOException=>"Connection closed or file unavailable.",
         _=>"Stopped · "+e.GetType().Name
     };
+    static void SavePeer(Peer value)
+    {
+        var secret=ProtectedData.Protect(Codec.Json(value),null,DataProtectionScope.CurrentUser);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try {
+            File.WriteAllBytes(tmp,secret);
+            File.Move(tmp,path,true);
+        } finally {
+            try { File.Delete(tmp); } catch(IOException){} catch(UnauthorizedAccessException){}
+        }
+    }
     async Task Start(Guid? expected=null)
     {
         using var lifetime=new CancellationTokenSource();
@@ -85,21 +97,31 @@ sealed partial class Home : Form
                     Log("Compare both screens. Confirm only if the numbers match.");
                     return MessageBox.Show(this,$"Does the Mac show {digits[..3]}  {digits[3..]}?\n\nConfirm on both devices.","Pair Mac",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
                 },limit.Token,expected);
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.WriteAllBytes(path,ProtectedData.Protect(Codec.Json(result),null,DataProtectionScope.CurrentUser));
+                SavePeer(result);
                 peer=result;Log("Paired. The key is protected by your Windows account.");
                 await Task.Delay(900,ct);
             }
+            Peer? candidate=null;
             int failures=0;
             while(!ct.IsCancellationRequested){
                 using var link=new Wire();
                 try{
                     state="Connecting…";Log("Opening encrypted session…");
-                    await link.Connect(peer.Host,peer.Port,ct,MdnsBrowser.ResolveHostAsync);
+                    var route=candidate??peer;
+                    candidate=null;
+                    await link.Connect(route.Host,route.Port,ct,MdnsBrowser.ResolveHostAsync);
                     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(10000);
                     var ready=await link.Authenticate(peer,clock,timeout.Token);
                     clock=Math.Max(clock,ready["clock"]?.GetValue<ulong>()??0);
                     var features=ready["features"]!.AsArray().Select(x=>x!.GetValue<string>()).ToHashSet();
+                    ct.ThrowIfCancellationRequested();
+                    if(route!=peer){
+                        // Discovery is only a hint. Commit it after authenticated ready.
+                        SavePeer(route);
+                        peer=route;
+                        ui.Address.Text=MdnsBrowser.FormatEndpoint(peer.Host,peer.Port);
+                        Log("Verified the Mac at its new address.");
+                    }
                     link.Start(ct);wire=link;failures=0;
                     state="Connected";Log("Authenticated. Choose what to share.");
                     restoring=true;
@@ -135,10 +157,8 @@ sealed partial class Home : Form
                         try{
                             var updated=await MdnsBrowser.FindSyncRouteAsync(peer.Group,peer.Remote,ct);
                             if(updated is var (newHost,newPort) && (newHost!=peer.Host || newPort!=peer.Port)){
-                                peer=peer with {Host=newHost,Port=newPort};
-                                File.WriteAllBytes(path,ProtectedData.Protect(Codec.Json(peer),null,DataProtectionScope.CurrentUser));
-                                ui.Address.Text=MdnsBrowser.FormatEndpoint(peer.Host,peer.Port);
-                                Log("Found Mac at new address.");
+                                candidate=peer with {Host=newHost,Port=newPort};
+                                Log("Checking a new address for the paired Mac…");
                             }
                         }catch(Exception ex)when(!ct.IsCancellationRequested){
                             Log("mDNS lookup error · "+ex.GetType().Name);
