@@ -59,9 +59,21 @@ try {
         if (Test-Path updater-error.txt) {throw (Get-Content updater-error.txt -Raw)}
         Get-ChildItem -Path "$exe*" | Select-Object Name,Length | Out-Host
         if ($i -eq 0 -or $i -eq 11){
-            $root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
+            $messages=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
                 $_.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty)
-            } | Where-Object {$_ -is [string] -and $_ -match 'update|preview'} | Write-Host
+            } | Where-Object {$_ -is [string] -and $_ -match 'update|preview'}
+            $messages | Write-Host
+            # Only the immutable Preview 3 has a documented manual migration.
+            if (!$Candidate -and $messages -match 'Update failed · FileNotFoundException') {
+                if ((Get-FileHash $exe).Hash -ne '76675b6145fd1eff6fc55b36a6328edf84f5cfae502a6819754aec842004daec') {throw 'Failed update damaged Preview 3'}
+                Write-Host '::warning::Preview 3 could not install the update. Testing the documented manual replacement.'
+                $p.CloseMainWindow() | Out-Null
+                if (!$p.WaitForExit(10000)) {throw 'Could not close Preview 3'}
+                Copy-Item $Expected $exe -Force
+                Start-Process $exe
+                $manual=$true
+                break
+            }
         }
     }
     if (!$p.HasExited) {throw 'Previous version did not exit'}
@@ -74,5 +86,6 @@ try {
     if (!$child -or !$child.Responding){throw 'New version did not restart'}
     $child.CloseMainWindow() | Out-Null
     if (!$child.WaitForExit(15000)) {throw 'Updated window did not close'}
-    Write-Host 'Updater installed the verified Preview 4 and restarted.'
+    if ($manual) {Write-Host 'Manual migration from Preview 3 verified.'}
+    else {Write-Host 'Updater installed the verified Preview 4 and restarted.'}
 }finally{if (!$p.HasExited){$p.Kill()}}

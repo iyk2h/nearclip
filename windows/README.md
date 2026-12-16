@@ -6,9 +6,9 @@ Run the unsigned, self-contained EXE as a standard user on Windows 10 or 11 x64.
 
 ## Updates
 
-If you have Preview 1 or 2, close it and replace it once using the download link above. Start NearClip from a folder you can write to. Keep the EXE on your local drive.
+If you have Preview 1, 2 or 3, close it and replace it once using the download link above. Start NearClip from a folder you can write to. Keep the EXE on your local drive.
 
-In Preview 3, click **Check for Updates**. In Preview 4, open **Preferences → Check for Updates** and confirm the download to restart. The app checks a signed release manifest and verifies the EXE against its SHA-256. The portable EXE has no Windows publisher signature. Pairing stays on this PC. Enable sharing again after restart. Finish transfers and return control before installing.
+Preview 3 can find an update but fail to install it. In Preview 4, open **Preferences → Check for Updates** and confirm the download to restart. The app checks a signed release manifest and verifies the EXE against its SHA-256. The portable EXE has no Windows publisher signature. Pairing stays on this PC. Enable sharing again after restart. Finish transfers and return control before installing.
 
 ## First connection
 
