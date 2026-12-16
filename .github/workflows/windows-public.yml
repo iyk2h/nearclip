@@ -70,6 +70,14 @@ jobs:
         with:
           name: NearClip-Setup
           path: dist/NearClip-Setup.exe
+      - name: Test current updater from a lower assembly version
+        if: env.PREVIEW == '4'
+        run: |
+          $file = 'windows/UpdateUI.cs'
+          (Get-Content $file -Raw).Replace('catch(Exception e){UpdateLog','catch(Exception e){File.WriteAllText("updater-error.txt",e.ToString());UpdateLog') | Set-Content $file
+          dotnet publish windows/NearClip.csproj -r win-x64 --self-contained true -p:Version=0.1.2.9 -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -c Release -o candidate
+          if ($LASTEXITCODE) {throw "Publish failed"}
+          ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE -Candidate candidate/NearClip.exe
       - name: Upgrade Preview 3 through the in-app button
         if: env.PREVIEW == '4'
         run: ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE

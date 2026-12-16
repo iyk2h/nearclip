@@ -1,4 +1,4 @@
-param([string]$Expected)
+param([string]$Expected,[string]$Candidate)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type -TypeDefinition @'
@@ -17,8 +17,10 @@ public static class TestDialog {
 }
 '@
 $exe=Join-Path $env:RUNNER_TEMP 'NearClip upgrade.exe'
+if ($Candidate) { Copy-Item $Candidate $exe -Force } else {
 curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.2-preview3/NearClip.exe -o $exe
 if ($LASTEXITCODE -or (Get-FileHash $exe).Hash -ne '76675b6145fd1eff6fc55b36a6328edf84f5cfae502a6819754aec842004daec') {throw 'Preview 3 mismatch'}
+}
 function Invoke-Button($root,$property,$value){
     $match=[Windows.Automation.PropertyCondition]::new($property,$value)
     $button=$root.FindFirst([Windows.Automation.TreeScope]::Descendants,$match)
@@ -32,6 +34,10 @@ try {
     Start-Sleep -Seconds 3
     $p.Refresh()
     $root=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+    if ($Candidate) {
+        Invoke-Button $root ([Windows.Automation.AutomationElement]::NameProperty) 'Preferences'
+        Start-Sleep -Seconds 1
+    }
     Invoke-Button $root ([Windows.Automation.AutomationElement]::NameProperty) 'Check for Updates'
     for ($i=0;$i -lt 30;$i++){
         Start-Sleep -Seconds 1
@@ -50,6 +56,7 @@ try {
     for ($i=0;$i -lt 12;$i++){
         if ($p.WaitForExit(5000)) {break}
         if ([TestDialog]::Find($p.Id) -eq $dialog) {throw 'Confirmation still open'}
+        if (Test-Path updater-error.txt) {throw (Get-Content updater-error.txt -Raw)}
         Get-ChildItem -Path "$exe*" | Select-Object Name,Length | Out-Host
         if ($i -eq 0 -or $i -eq 11){
             $root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
@@ -67,5 +74,5 @@ try {
     if (!$child -or !$child.Responding){throw 'New version did not restart'}
     $child.CloseMainWindow() | Out-Null
     if (!$child.WaitForExit(15000)) {throw 'Updated window did not close'}
-    Write-Host "Preview 3 updated and restarted as Preview 4."
+    Write-Host 'Updater installed the verified Preview 4 and restarted.'
 }finally{if (!$p.HasExited){$p.Kill()}}
