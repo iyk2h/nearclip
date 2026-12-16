@@ -5,6 +5,13 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class TestDialog {
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr FindWindow(string cls,string title);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
+  public static IntPtr Find(uint pid){
+    var dialog=FindWindow(null,"Update NearClip");
+    GetWindowThreadProcessId(dialog,out uint owner);
+    return owner==pid?dialog:IntPtr.Zero;
+  }
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr parent, int id);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr w, IntPtr l);
 }
@@ -26,16 +33,19 @@ try {
     $p.Refresh()
     $root=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
     Invoke-Button $root ([Windows.Automation.AutomationElement]::NameProperty) 'Check for Updates'
-    $condition=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Update NearClip')
     for ($i=0;$i -lt 30;$i++){
         Start-Sleep -Seconds 1
-        $dialog=[Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,$condition) |
-            Where-Object {$_.Current.ProcessId -eq $p.Id -and $_.Current.ClassName -eq '#32770'} | Select-Object -First 1
-        if ($dialog) {break}
+        $dialog = [TestDialog]::Find($p.Id)
+        if ($dialog -ne [IntPtr]::Zero) {break}
     }
-    if (!$dialog){throw 'Update dialog missing'}
+    if ($dialog -eq [IntPtr]::Zero) {
+        $texts=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
+            $_.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty)
+        }
+        throw "Update dialog missing. $texts"
+    }
     # The native MessageBox uses IDYES. UI Automation can expose the caption as a non-invokable child.
-    $yes=[TestDialog]::GetDlgItem([IntPtr]$dialog.Current.NativeWindowHandle,6)
+    $yes=[TestDialog]::GetDlgItem([IntPtr]$dialog,6)
     if (!$yes -or ![TestDialog]::PostMessage($yes,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)) {throw 'No Yes button'}
     Write-Host 'Confirmed the preview update'
     if (!$p.WaitForExit(180000)) {throw 'Previous version did not exit'}
