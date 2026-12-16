@@ -71,7 +71,11 @@ int main(int argc, const char *argv[]) {
             if (status == errSecSuccess && result && CFGetTypeID(result) == CFDataGetTypeID()) {
                 NSData *data = CFBridgingRelease(result);
                 if (data.length != 32) return 65;
-                if (!check && fwrite(data.bytes, 1, data.length, stdout) != data.length) return 74;
+                unsigned char bytes[32];
+                memcpy(bytes, data.bytes, 32);
+                size_t written = check ? 32 : fwrite(bytes, 1, 32, stdout);
+                memset_s(bytes, sizeof(bytes), 0, sizeof(bytes));
+                if (!check && written != 32) return 74;
                 return 0;
             }
             if (result) CFRelease(result);
@@ -82,15 +86,31 @@ int main(int argc, const char *argv[]) {
             for (size_t i = 0; i < count; ++i) {
                 if (!((bytes[i] >= '0' && bytes[i] <= '9') || (bytes[i] >= 'A' && bytes[i] <= 'F'))) return 65;
             }
-            NSData *data = [NSData dataWithBytes:bytes length:count];
+            NSMutableData *data = [NSMutableData dataWithBytes:bytes length:count];
             memset_s(bytes, sizeof(bytes), 0, sizeof(bytes));
-            status = SecItemUpdate((__bridge CFDictionaryRef)query,
-                (__bridge CFDictionaryRef)@{(__bridge id)kSecValueData: data});
-            if (status == errSecItemNotFound) {
-                query[(__bridge id)kSecValueData] = data;
-                query[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-                status = SecItemAdd((__bridge CFDictionaryRef)query, NULL);
+            OSStatus deleteStatus = SecItemDelete((__bridge CFDictionaryRef)query);
+            if (deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound) {
+                memset_s(data.mutableBytes, data.length, 0, data.length);
+                fprintf(stderr, "Keychain status=%d\n", (int)deleteStatus);
+                return 1;
             }
+            SecTrustedApplicationRef selfApp = NULL;
+            SecAccessRef access = NULL;
+            NSMutableDictionary *addQuery = [query mutableCopy];
+            addQuery[(__bridge id)kSecValueData] = data;
+            addQuery[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            if (SecTrustedApplicationCreateFromPath(NULL, &selfApp) == errSecSuccess && selfApp &&
+                SecAccessCreate((__bridge CFStringRef)@"NearClip Pairing Key",
+                                (__bridge CFArrayRef)@[(__bridge id)selfApp], &access) == errSecSuccess && access) {
+                addQuery[(__bridge id)kSecAttrAccess] = (__bridge id)access;
+            }
+#pragma clang diagnostic pop
+            status = SecItemAdd((__bridge CFDictionaryRef)addQuery, NULL);
+            if (access) CFRelease(access);
+            if (selfApp) CFRelease(selfApp);
+            memset_s(data.mutableBytes, data.length, 0, data.length);
             if (status == errSecSuccess) return 0;
         }
         // Error numbers only; never emit secret bytes or item metadata on failure.

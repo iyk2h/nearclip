@@ -242,13 +242,10 @@ final class FileTransferWorker {
         job.released = !preparePreview
         status(ui("Waiting for the recipient · ") + (job.offer.name ?? ui("File")))
         var offer = job.offer
-        if preparePreview, FilePacket.canPrepareImage(name: offer.name, size: offer.size), let size = offer.size {
-            do {
-                if let bytes = try job.handle.read(upToCount: Int(size)), let thumb = PreparedDragFile.thumbnail(bytes) {
-                    offer.previewPNG = PreparedDragFile.encodePreview(thumb)
-                }
-                try job.handle.seek(toOffset: 0)
-            } catch { fail(error.localizedDescription); return }
+        if preparePreview, FilePacket.canPrepareImage(name: offer.name, size: offer.size) {
+            if let thumb = PreparedDragFile.thumbnail(url: url) {
+                offer.previewPNG = PreparedDragFile.encodePreview(thumb)
+            }
         }
         emit(offer, to: peer)
     }
@@ -492,6 +489,7 @@ final class FileTransfer {
     private let worker = FileTransferWorker()
     private var pendingPackets = 0
     private var overloaded = false
+    private var generation: UInt64 = 0
     private var timer: Timer?
     private(set) var transferSize: Int64?
     private(set) var sending = false
@@ -522,32 +520,66 @@ final class FileTransfer {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.transferSize = size; self.sending = sending
-                self.busy = busy; self.activeID = id; if !busy { self.overloaded = false }; self.onStatus?(text, progress, busy)
+                self.busy = busy; self.activeID = id
+                if !busy {
+                    if self.pendingPackets == 0 { self.overloaded = false }
+                    self.stopTimer()
+                } else {
+                    self.startTimer()
+                }
+                self.onStatus?(text, progress, busy)
             }
         }
         worker.onOffer = { [weak self] peer, offer in DispatchQueue.main.async { self?.onOffer?(peer, offer) } }
         worker.onComplete = { [weak self] url in DispatchQueue.main.async { self?.onComplete?(url) } }
     }
+    deinit { timer?.invalidate() }
     func startTimer() {
-        guard timer == nil else { return }
+        guard busy, timer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.checkTimeout() }
+        timer.tolerance = 0.25
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
+    }
+    private func stopTimer() {
+        timer?.invalidate(); timer = nil
     }
     func offer(url: URL, to peer: String, id: UUID = UUID(), keeping source: DragSourceFile? = nil, preparePreview: Bool = false, bulk: Bool = false, resumable: Bool = false) throws {
         guard !busy else { throw ClipError.invalid(ui("Finish the current file transfer first.")) }
-        busy = true; onStatus?(ui("Preparing file…"), nil, true)
+        generation &+= 1
+        let offerGeneration = generation
+        busy = true; activeID = id; startTimer(); onStatus?(ui("Preparing file…"), nil, true)
         queue.async { [self] in
             do { try withExtendedLifetime(source) { try worker.offer(url: url, to: peer, id: id, preparePreview: preparePreview, bulk: bulk, resumable: resumable) } }
-            catch { worker.onStatus?(error.localizedDescription, nil, worker.busy) }
+            catch {
+                let message = error.localizedDescription
+                let workerBusy = worker.busy
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.generation == offerGeneration else { return }
+                    self.busy = workerBusy
+                    if !workerBusy { self.activeID = nil; self.stopTimer() }
+                    self.onStatus?(message, nil, workerBusy)
+                }
+            }
         }
     }
     func sendSelection(_ urls: [URL], to peer: ConnectedPeer) {
         guard !busy else { return }
-        busy = true; onStatus?(ui("Preparing file…"), nil, true)
+        generation &+= 1
+        let offerGeneration = generation
+        busy = true; startTimer(); onStatus?(ui("Preparing file…"), nil, true)
         queue.async { [self] in
             do { try worker.sendSelection(urls, to: peer.device, bulk: peer.features.contains(SharingFeature.bulk),
                                           resume: peer.features.contains(SharingFeature.resume)) }
-            catch { worker.onStatus?(error.localizedDescription, nil, worker.busy) }
+            catch {
+                let message = error.localizedDescription
+                let workerBusy = worker.busy
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.generation == offerGeneration else { return }
+                    self.busy = workerBusy
+                    if !workerBusy { self.activeID = nil; self.stopTimer() }
+                    self.onStatus?(message, nil, workerBusy)
+                }
+            }
         }
     }
     func reconnected(_ peer: ConnectedPeer) {
@@ -559,14 +591,35 @@ final class FileTransfer {
         pendingPackets += 1
         queue.async { [self] in
             worker.receive(packet, from: peer)
-            DispatchQueue.main.async { [weak self] in self?.pendingPackets -= 1 }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingPackets = max(0, self.pendingPackets - 1)
+                if self.pendingPackets == 0 && !self.busy { self.overloaded = false }
+            }
         }
     }
     func releaseImage(id: UUID) { queue.async { [self] in worker.releaseImage(id: id) } }
     func accept(id: UUID, destination: URL, directory: ReceiveDirectory? = nil, keepBoth: Bool = false, allowResume: Bool = false) { queue.async { [self] in worker.accept(id: id, destination: destination, directory: directory, keepBoth: keepBoth, allowResume: allowResume) } }
     func decline(id: UUID) { queue.async { [self] in worker.decline(id: id) } }
     func cancel() { queue.async { [self] in worker.cancel() } }
-    func disconnected() { queue.async { [self] in worker.disconnected() } }
+    func disconnected() {
+        queue.async { [self] in
+            worker.disconnected()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.pendingPackets == 0 && !self.busy { self.overloaded = false }
+            }
+        }
+    }
     func checkTimeout(now: Date = Date()) { queue.async { [self] in worker.checkTimeout(now: now) } }
-    func stop() { timer?.invalidate(); timer = nil; queue.sync { worker.cancel() } }
+    func stop() {
+        stopTimer()
+        queue.async { [self] in
+            worker.cancel()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if self.pendingPackets == 0 && !self.busy { self.overloaded = false }
+            }
+        }
+    }
 }

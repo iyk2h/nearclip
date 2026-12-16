@@ -390,7 +390,7 @@ struct TestMain {
             }
             if CommandLine.arguments.contains("--files") {
                 try bulkTransferTests(); try transferRecoveryTests(); try fileInteropTests(); try inviteTests(); try recoveryLoopbackTest()
-                try fileRaceTests(); try fileTransferTests()
+                try fileRaceTests(); try fileTransferTests(); try fileTransferOverloadRecoveryTests()
                 print("All \(Check.count) file checks passed."); return
             }
             if CommandLine.arguments.contains("--clipboard") {
@@ -403,7 +403,7 @@ struct TestMain {
             }
             if CommandLine.arguments.contains("--network") {
                 try delayedPeerNetworkTest()
-                try inputHandshakeRecoveryTests(); try inputStatusTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try staleRouteTests(); try startupDialElectionTests(); try inputRecoveryNetworkTests()
+                try inputHandshakeRecoveryTests(); try inputStatusTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try staleRouteTests(); try startupDialElectionTests(); try inputRecoveryNetworkTests(); try pfsAndSecurityBoundaryTests()
                 try recoveryWakeTests(); try featureNetworkTests(); try legacyCapabilityTests(); try networkTests(); try cryptoTests()
                 print("All \(Check.count) network and crypto checks passed."); return
             }
@@ -411,7 +411,7 @@ struct TestMain {
             try crashReportTests()
             try delayedPeerNetworkTest()
             try asynchronousClipboardConvergenceTests(); try clipboardIPCIsolationTests(); try clipboardWorkerTests(); try inputFramingAndCadenceTests(); try finalBoundaryTests(); try clipboardBoundaryTests(); try fileRaceTests(); try inputInterruptionTests(); try inputBoundaryTests(); try persistedInputConsentTests(); try staleRouteTests(); try startupDialElectionTests()
-            try inputHandshakeRecoveryTests(); try inputStatusTests(); try windowsInteropHardeningTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try connectionHealthTests(); try updateReleaseTests(); try inputRecoveryNetworkTests(); try sharingProtocolTests(); try fileTransferTests(); try mouseSharingTests(); try mousePacingTests(); try mouseResumeTests(); try mouseAdapterTests(); try keyboardSharingTests(); try numberedMacSwitchTests(); try keyboardAdapterTests(); try gestureSharingTests(); try featureNetworkTests(); try legacyCapabilityTests()
+            try inputHandshakeRecoveryTests(); try inputStatusTests(); try windowsInteropHardeningTests(); try delayedInputRouteTests(); try inputBurstNetworkTests(); try connectionHealthTests(); try updateReleaseTests(); try inputRecoveryNetworkTests(); try sharingProtocolTests(); try fileTransferTests(); try fileTransferOverloadRecoveryTests(); try mouseSharingTests(); try mousePacingTests(); try mouseResumeTests(); try mouseAdapterTests(); try keyboardSharingTests(); try numberedMacSwitchTests(); try keyboardAdapterTests(); try gestureSharingTests(); try featureNetworkTests(); try legacyCapabilityTests(); try pfsAndSecurityBoundaryTests()
             try expiredInvitationTests(); try pairingAccessTests(); try addressTests(); try directPairingTests(); try recoveryWakeTests(); try cryptoTests(); try clipboardTests(); try networkTests(); try discoveryTests(); try numericPairingTests()
             print("\nAll \(Check.count) checks passed. General clipboard was not accessed.")
         } catch {

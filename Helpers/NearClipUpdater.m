@@ -4,6 +4,13 @@
 #import <os/log.h>
 #import <unistd.h>
 
+static os_log_t updaterLog(void) {
+    static os_log_t log;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ log = os_log_create("dev.nearclip.mac", "updater"); });
+    return log;
+}
+
 static BOOL retryableUpdateError(NSError *error) {
     // Never turn a validation/signing failure into a retry shortcut.
     NSError *cause = error;
@@ -64,6 +71,30 @@ static BOOL validHost(NSURL *url) {
                                       hostRequirement) == errSecSuccess;
 done:
     if (own) CFRelease(own); if (ownStatic) CFRelease(ownStatic); if (host) CFRelease(host);
+    if (requirement) CFRelease(requirement); if (hostRequirement) CFRelease(hostRequirement); if (raw) CFRelease(raw);
+    return valid;
+}
+static BOOL validAutomaticParent(void) {
+    pid_t parent = getppid();
+    if (parent <= 1) return NO;
+    SecCodeRef own = NULL, caller = NULL; SecStaticCodeRef ownStatic = NULL;
+    SecRequirementRef requirement = NULL, hostRequirement = NULL; CFStringRef raw = NULL;
+    BOOL valid = NO;
+    NSString *text = nil;
+    NSDictionary *attributes = @{(__bridge id)kSecGuestAttributePid: @(parent)};
+    if (SecCodeCopySelf(kSecCSDefaultFlags, &own) != errSecSuccess ||
+        SecCodeCopyStaticCode(own, kSecCSDefaultFlags, &ownStatic) != errSecSuccess ||
+        SecCodeCopyDesignatedRequirement(ownStatic, kSecCSDefaultFlags, &requirement) != errSecSuccess ||
+        SecRequirementCopyString(requirement, kSecCSDefaultFlags, &raw) != errSecSuccess) goto done;
+    text = (__bridge NSString *)raw;
+    if (![text containsString:@"identifier \"dev.nearclip.updater\""] ||
+        ![text containsString:@"certificate"] || [text containsString:@"cdhash"]) goto done;
+    text = [text stringByReplacingOccurrencesOfString:@"identifier \"dev.nearclip.updater\"" withString:@"identifier \"dev.nearclip.mac\""];
+    if (SecRequirementCreateWithString((__bridge CFStringRef)text, kSecCSDefaultFlags, &hostRequirement) != errSecSuccess ||
+        SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)attributes, kSecCSDefaultFlags, &caller) != errSecSuccess) goto done;
+    valid = SecCodeCheckValidity(caller, kSecCSStrictValidate, hostRequirement) == errSecSuccess && getppid() == parent;
+done:
+    if (own) CFRelease(own); if (ownStatic) CFRelease(ownStatic); if (caller) CFRelease(caller);
     if (requirement) CFRelease(requirement); if (hostRequirement) CFRelease(hostRequirement); if (raw) CFRelease(raw);
     return valid;
 }
@@ -129,6 +160,9 @@ done:
         fprintf(stderr, "FAIL: updater could not start.\n"); exit(2);
     }
     if (self.automatic) {
+        if (!validAutomaticParent()) {
+            fprintf(stderr, "FAIL: unauthorized automatic updater caller.\n"); exit(2);
+        }
         if (!self.updater.automaticallyDownloadsUpdates) exit(3);
         self.commands = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, STDIN_FILENO, 0, dispatch_get_main_queue());
         dispatch_source_set_event_handler(self.commands, ^{
@@ -169,7 +203,10 @@ done:
 - (BOOL)updater:(SPUUpdater *)updater shouldProceedWithUpdate:(SUAppcastItem *)item updateCheck:(SPUUpdateCheck)check error:(NSError **)error {
     (void)updater; (void)check;
     NSURL *url = item.fileURL;
-    BOOL trusted = [url.scheme isEqualToString:@"https"] && [url.host isEqualToString:@"github.com"] &&
+    NSString *lowerAbs = url.absoluteString.lowercaseString;
+    BOOL hasTraversal = [url.pathComponents containsObject:@".."] ||
+        [lowerAbs containsString:@"%2e%2e"] || [lowerAbs containsString:@"%2f.."] || [lowerAbs containsString:@"..%2f"];
+    BOOL trusted = !hasTraversal && [url.scheme isEqualToString:@"https"] && [url.host isEqualToString:@"github.com"] &&
         [url.path hasPrefix:@"/iyk2h/nearclip/releases/download/"] && !url.user && !url.password && !url.port && !url.query && !url.fragment;
 #ifdef NEARCLIP_UPDATE_TESTING
     trusted = trusted || ([url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"]);
@@ -179,7 +216,7 @@ done:
 }
 - (void)updater:(SPUUpdater *)updater didFindValidUpdate:(SUAppcastItem *)item { (void)updater; (void)item; self.found = YES; }
 - (void)logPhase:(NSString *)phase {
-    os_log_info(OS_LOG_DEFAULT, "nearclip_update_phase phase=%{public}@ elapsed_ms=%ld", phase,
+    os_log_info(updaterLog(), "nearclip_update_phase phase=%{public}@ elapsed_ms=%ld", phase,
         (long)((NSProcessInfo.processInfo.systemUptime - self.cycleStarted) * 1000));
 }
 - (void)updater:(SPUUpdater *)updater didDownloadUpdate:(SUAppcastItem *)item { (void)updater; (void)item; [self logPhase:@"downloaded"]; }
@@ -189,7 +226,7 @@ done:
 - (void)updater:(SPUUpdater *)updater didAbortWithError:(NSError *)error {
     (void)updater;
     // Fixed event + domain/code only: no downloaded paths, keys, or user content.
-    os_log_error(OS_LOG_DEFAULT, "nearclip_update_failed domain=%{public}@ code=%ld retryable=%d", error.domain, (long)error.code, retryableUpdateError(error));
+    os_log_error(updaterLog(), "nearclip_update_failed domain=%{public}@ code=%ld retryable=%d", error.domain, (long)error.code, retryableUpdateError(error));
 }
 - (void)updater:(SPUUpdater *)updater didFinishUpdateCycleForUpdateCheck:(SPUUpdateCheck)check error:(NSError *)error {
     (void)updater; (void)check;

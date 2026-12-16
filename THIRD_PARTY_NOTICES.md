@@ -29,5 +29,5 @@ SOFTWARE.
 
 ## Sparkle
 
-The update component includes Sparkle 2.10.1. Its license is included at
-`Contents/Helpers/NearClipUpdater.app/Contents/Resources/Sparkle-LICENSE.txt`.
+The update component includes [Sparkle 2.10.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1) (MIT License), verified against a pinned SHA-256 archive digest before extraction (`scripts/sparkle.env`). Its license is included at
+`Contents/Helpers/NearClipUpdater.app/Contents/Resources/Sparkle-LICENSE.txt` and source/notices are available at [sparkle-project/Sparkle](https://github.com/sparkle-project/Sparkle).
