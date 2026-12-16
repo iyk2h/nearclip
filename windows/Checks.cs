@@ -1,7 +1,28 @@
+using System.Buffers.Binary;
+
 namespace NearClip;
 static class Checks
 {
     static void Require(bool ok){if(!ok)throw new InvalidDataException();}
+    static void WriteRecord(MemoryStream ms,string name,ushort type,byte[] rdata)
+    {
+        ms.Write(MdnsBrowser.EncodeName(name));
+        Span<byte> hdr=stackalloc byte[10];
+        BinaryPrimitives.WriteUInt16BigEndian(hdr,type);
+        BinaryPrimitives.WriteUInt16BigEndian(hdr[2..],1);
+        BinaryPrimitives.WriteUInt32BigEndian(hdr[4..],120);
+        BinaryPrimitives.WriteUInt16BigEndian(hdr[8..],(ushort)rdata.Length);
+        ms.Write(hdr);
+        ms.Write(rdata);
+    }
+    static byte[] BuildSrv(int port,string target)
+    {
+        var name=MdnsBrowser.EncodeName(target);
+        var buf=new byte[6+name.Length];
+        BinaryPrimitives.WriteUInt16BigEndian(buf.AsSpan(4,2),(ushort)port);
+        name.CopyTo(buf,6);
+        return buf;
+    }
     public static int Run(bool render)
     {
         try{
@@ -57,6 +78,62 @@ static class Checks
             var key=RandomNumberGenerator.GetBytes(32);
             Require(ProtectedData.Unprotect(ProtectedData.Protect(key,null,DataProtectionScope.CurrentUser),null,DataProtectionScope.CurrentUser).SequenceEqual(key));
             Require(Desktop.CodeByKey[65]==0);
+            Require(Desktop.KeysByCode[55]==91 && Desktop.CodeByKey[91]==55);
+            Require(Desktop.KeysByCode[57]==20 && Desktop.CodeByKey[20]==57);
+            Require(Desktop.KeysByCode[122]==112 && Desktop.CodeByKey[112]==122);
+            Require(Desktop.KeysByCode[111]==123 && Desktop.CodeByKey[123]==111);
+            Require(Codec.Group("00112233445566778899AABBCCDDEEFF")=="b81a21ad3033c702");
+            var ranked=MdnsBrowser.RankAddresses([
+                IPAddress.Parse("fe80::1"),
+                IPAddress.Parse("169.254.9.9"),
+                IPAddress.Parse("127.0.0.1"),
+                IPAddress.Parse("2001:db8::1"),
+                IPAddress.Parse("172.20.10.2")
+            ]);
+            Require(ranked.Length==4 && ranked[0].Equals(IPAddress.Parse("172.20.10.2")) && ranked[^1].IsIPv6LinkLocal);
+            Require(MdnsBrowser.FormatEndpoint("fe80::1",54321)=="[fe80::1]:54321");
+            Require(MdnsBrowser.FormatEndpoint("192.168.1.10",54321)=="192.168.1.10:54321");
+            byte[] cyclic=new byte[14];
+            cyclic[12]=0xC0;cyclic[13]=0x0C;
+            Require(MdnsBrowser.ReadName(cyclic,12,out _)==null);
+            Require(MdnsBrowser.ReadName(cyclic,13,out _)==null);
+
+            var cache=new DnsCache();
+            var pkt=new MemoryStream();
+            Span<byte> hdr=stackalloc byte[12];
+            BinaryPrimitives.WriteUInt16BigEndian(hdr[2..],0x8400);
+            BinaryPrimitives.WriteUInt16BigEndian(hdr[6..],2); // ANCOUNT
+            BinaryPrimitives.WriteUInt16BigEndian(hdr[10..],5); // ARCOUNT
+            pkt.Write(hdr);
+            const string ncSvc="nc-b81a21ad3033c702-11111111-1111-1111-1111-111111111111._nearclip._tcp.local";
+            const string pairSvc="pair-한글 MacBook#22222222-2222-2222-2222-222222222222._nearclip._tcp.local";
+            WriteRecord(pkt,MdnsBrowser.ServiceType,12,MdnsBrowser.EncodeName(ncSvc));
+            WriteRecord(pkt,MdnsBrowser.ServiceType,12,MdnsBrowser.EncodeName(pairSvc));
+            WriteRecord(pkt,ncSvc,33,BuildSrv(50000,"MyMac.local"));
+            WriteRecord(pkt,pairSvc,33,BuildSrv(54321,"MyMac.local"));
+            WriteRecord(pkt,"MyMac.local",1,[169,254,10,20]);
+            WriteRecord(pkt,"MyMac.local",1,[192,168,1,42]);
+            WriteRecord(pkt,"MyMac.local",28,IPAddress.Parse("fe80::1").GetAddressBytes());
+            MdnsBrowser.ParsePacket(pkt.ToArray(),cache);
+            var macs=MdnsBrowser.ExtractPairingMacs(cache);
+            Require(macs.Count==1 && macs[0].Name=="한글 MacBook" && macs[0].Host=="192.168.1.42" &&
+                macs[0].Port==54321 && macs[0].Device==Guid.Parse("22222222-2222-2222-2222-222222222222"));
+
+            var listener=new TcpListener(IPAddress.Loopback,0);
+            listener.Start();
+            int loopPort=((IPEndPoint)listener.LocalEndpoint).Port;
+            try{
+                using var w=new Wire();
+                Task.Run(()=>w.Connect("127.0.0.1",loopPort,CancellationToken.None)).GetAwaiter().GetResult();
+                Require(w.ConnectedHost=="127.0.0.1");
+            }finally{listener.Stop();}
+            bool refused=false;
+            try{
+                using var w2=new Wire();
+                Task.Run(()=>w2.Connect("127.0.0.1",loopPort,CancellationToken.None)).GetAwaiter().GetResult();
+            }catch(SocketException){refused=true;}
+            Require(refused);
+
             if(render)ScreenChecks.Render();
             using var home=new Home();
             home.CreateControl();

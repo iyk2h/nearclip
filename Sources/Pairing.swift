@@ -58,11 +58,22 @@ final class PairingLink {
     private var remoteConfirmed = false
     private var finished = false
     private var closed = false
+    private var preCommitDeadline: Timer?
     private var deadline: Timer?
+    var preCommitTimeout: TimeInterval = 10
     var onVerify: ((String, String, @escaping (Bool) -> Void) -> Void)?
     var onPaired: ((String, String) -> Void)?
+    var onStatus: ((String) -> Void)?
     var onClose: ((Bool) -> Void)?
     var onRoute: ((DirectPeer) -> Void)?
+
+    static func normalizeHost(_ raw: String) -> String {
+        let noZone = String(raw.split(separator: "%", maxSplits: 1).first ?? "")
+        if noZone.lowercased().hasPrefix("::ffff:") {
+            return String(noZone.dropFirst(7))
+        }
+        return noZone
+    }
 
     init(connection: NWConnection, device: String, name: String, expected: String? = nil, syncPort: UInt16? = nil) {
         self.connection = connection; self.expected = expected
@@ -75,10 +86,18 @@ final class PairingLink {
             guard let self, !self.closed else { return }
             switch state {
             case .ready:
+                let preCommit = Timer(timeInterval: preCommitTimeout, repeats: false) { [weak self] _ in
+                    guard let self, self.remoteCommitment == nil else { return }
+                    self.close()
+                }
+                self.preCommitDeadline = preCommit
+                RunLoop.main.add(preCommit, forMode: .common)
                 do {
                     try self.send(JSONEncoder().encode(PairingCommit(version: 1, hash: self.agreement.local.commitment())))
                     self.readFrame()
                 } catch { self.close() }
+            case .waiting(let error):
+                self.onStatus?(NearbyPairing.failureMessage(error))
             case .failed, .cancelled: self.close()
             default: break
             }
@@ -87,9 +106,10 @@ final class PairingLink {
     }
     func close() {
         guard !closed else { return }; closed = true
+        preCommitDeadline?.invalidate(); preCommitDeadline = nil
         deadline?.invalidate(); deadline = nil
         connection.stateUpdateHandler = nil; connection.cancel()
-        onClose?(finished); onClose = nil; onVerify = nil; onPaired = nil
+        onClose?(finished); onClose = nil; onVerify = nil; onPaired = nil; onStatus = nil
     }
     private func send(_ body: Data, completion: (() -> Void)? = nil) throws {
         guard body.count <= 4096 else { throw ClipError.invalid(ui("Pairing message exceeds the size limit.")) }
@@ -124,6 +144,7 @@ final class PairingLink {
         if remoteCommitment == nil {
             let commit = try JSONDecoder().decode(PairingCommit.self, from: body)
             guard commit.version == 1, commit.hash.count == 32 else { throw ClipError.invalid(ui("Unsupported connection method.")) }
+            preCommitDeadline?.invalidate(); preCommitDeadline = nil
             remoteCommitment = commit.hash
             try send(agreement.local.encoded()); return
         }
@@ -155,7 +176,7 @@ final class PairingLink {
         finished = true
         if let port = remote.hello.syncPort, port > 0,
            case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint {
-            onRoute?(DirectPeer(host: String(describing: host), port: port, device: remote.hello.device))
+            onRoute?(DirectPeer(host: Self.normalizeHost(String(describing: host)), port: port, device: remote.hello.device))
         }
         onPaired?(code, remote.hello.name)
         // Keep the stream alive long enough for the peer to consume our confirmation.
@@ -215,7 +236,7 @@ final class NearbyPairing {
                 for c in name { if (shortName + String(c)).utf8.count > 20 { break }; shortName.append(c) }
                 if discovery { server.service = NWListener.Service(name: "pair-" + shortName + "#" + device, type: Self.serviceType) }
                 server.newConnectionHandler = { [weak self] connection in
-                    guard let self, self.accepting, self.active == nil, Date().timeIntervalSince(self.lastIncoming) > 8 else { connection.cancel(); return }
+                    guard let self, self.accepting, self.active == nil, Date().timeIntervalSince(self.lastIncoming) > 2 else { connection.cancel(); return }
                     self.lastIncoming = Date(); self.attach(connection)
                 }
                 server.stateUpdateHandler = { [weak self, weak server] state in
@@ -274,6 +295,10 @@ final class NearbyPairing {
     private func attach(_ connection: NWConnection, expected: String? = nil) {
         let link = PairingLink(connection: connection, device: device, name: name, expected: expected, syncPort: syncPort)
         link.onRoute = { [weak self] in self?.onRoute?($0) }
+        link.onStatus = { [weak self, weak link] message in
+            guard let self, self.active === link else { return }
+            self.onStatus?(message)
+        }
         active = link; onStatus?(ui("Preparing the code for both Macs."))
         link.onVerify = { [weak self] name, digits, reply in self?.onVerify?(name, digits, reply) }
         link.onPaired = { [weak self] code, name in self?.onPaired?(code, name) }
