@@ -6,6 +6,10 @@ on:
     paths-ignore:
       - README.md
       - updates/appcast.xml
+      - updates/windows.json
+      - windows/README.md
+      - scripts/windows-upgrade-test.ps1
+      - .github/workflows/windows-public.yml
   pull_request:
   workflow_dispatch:
 concurrency:
