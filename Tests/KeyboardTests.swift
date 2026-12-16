@@ -314,4 +314,7 @@ func numberedMacSwitchTests() throws {
     try Check.rejects("an entry must select exactly one positioning mode") {
         try MousePacket(kind: .enter, token: token, side: .right, fraction: 0, switchAtPointer: true).validate()
     }
+    try Check.that(InputBindings().bringBack.spokenLabel == "Option Escape" &&
+                   InputBindings().left?.spokenLabel == "Control Option 1",
+                   "spoken shortcut labels expand modifier symbols for VoiceOver")
 }

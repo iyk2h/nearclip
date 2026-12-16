@@ -2,7 +2,12 @@ import Foundation
 
 enum AppLanguage {
     static let preferenceKey = "interfaceLanguage"
-    static let current = UserDefaults.standard.string(forKey: preferenceKey) == "ko" ? "ko" : "en"
+    static let current: String = {
+        if let saved = UserDefaults.standard.string(forKey: preferenceKey), saved == "ko" || saved == "en" {
+            return saved
+        }
+        return Locale.preferredLanguages.first?.hasPrefix("ko") == true ? "ko" : "en"
+    }()
     static let translations: Bundle? = current == "ko"
         ? Bundle.main.url(forResource: "ko", withExtension: "lproj").flatMap(Bundle.init(url:))
         : nil
