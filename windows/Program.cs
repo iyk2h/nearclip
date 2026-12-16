@@ -40,7 +40,7 @@ sealed partial class Home : Form
     {
         state=peer==null?"Pair your Mac":"Disconnected";
         ui.Address.IsEnabled=peer==null;
-        if(peer!=null)ui.Address.Text=$"{peer.Host}:{peer.Port}";
+        if(peer!=null)ui.Address.Text=MdnsBrowser.FormatEndpoint(peer.Host,peer.Port);
         ui.Forget.IsEnabled=peer!=null;ui.Session.Content="Reconnect";ui.Pair.Content="Pair";
         ui.ClipboardSwitch.IsEnabled=ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=ui.Send.IsEnabled=false;
     }
@@ -58,7 +58,8 @@ sealed partial class Home : Form
         SocketException {SocketErrorCode: SocketError.ConnectionRefused} =>
             "Port closed. Open pairing on the Mac and check the latest port.",
         SocketException s=>"Network error · "+s.SocketErrorCode+". Check the address and LAN.",
-        OperationCanceledException=>"Canceled or timed out.",
+        TimeoutException=>"Connection timed out. Use the Mac’s LAN IPv4 address and latest pairing port, and allow NearClip in Windows Firewall.",
+        OperationCanceledException=>"Canceled.",
         IOException=>"Connection closed or file unavailable.",
         _=>"Stopped · "+e.GetType().Name
     };
@@ -69,14 +70,16 @@ sealed partial class Home : Form
         ui.Forget.IsEnabled=ui.Address.IsEnabled=false;ui.Session.Content="Disconnect";ui.Pair.Content="Cancel";
         try{
             if(peer==null){
-                if(!Uri.TryCreate("tcp://"+ui.Address.Text.Trim(),UriKind.Absolute,out var u) || u.Port is <1 or >65535 || u.UserInfo.Length>0){
+                var raw=ui.Address.Text.Trim();
+                if(raw.StartsWith("tcp://",StringComparison.OrdinalIgnoreCase)) raw=raw[6..];
+                if(!Uri.TryCreate("tcp://"+raw,UriKind.Absolute,out var u) || u.Port is <1 or >65535 || u.UserInfo.Length>0){
                     Log("Use a host name or IP followed by the port, e.g. 192.168.1.20:54321.");return;
                 }
                 state="Pairing…";Log("Connecting to the pairing address…");
                 using var first=new Wire();
                 using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(120000);
                 var host=u.DnsSafeHost;
-                await first.Connect(host,u.Port,limit.Token);
+                await first.Connect(host,u.Port,limit.Token,MdnsBrowser.ResolveHostAsync);
                 Log("Verifying the Mac’s key…");
                 var result=await first.Pair(host,(_,digits)=>{
                     Log("Compare both screens. Confirm only if the numbers match.");
@@ -92,23 +95,29 @@ sealed partial class Home : Form
                 using var link=new Wire();
                 try{
                     state="Connecting…";Log("Opening encrypted session…");
-                    await link.Connect(peer.Host,peer.Port,ct);
+                    await link.Connect(peer.Host,peer.Port,ct,MdnsBrowser.ResolveHostAsync);
                     using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(10000);
                     var ready=await link.Authenticate(peer,clock,timeout.Token);
                     clock=Math.Max(clock,ready["clock"]?.GetValue<ulong>()??0);
                     var features=ready["features"]!.AsArray().Select(x=>x!.GetValue<string>()).ToHashSet();
                     link.Start(ct);wire=link;failures=0;
                     state="Connected";Log("Authenticated. Choose what to share.");
-                    ui.ClipboardSwitch.IsEnabled=true;
-                    if(features.Contains("files-v1")){
-                        transfer=new(link.Feature,message=>{ui.FileNote.Text=message;Log(message);},p=>received=p);ui.Send.IsEnabled=true;
-                    }
-                    if(features.Contains("mouse-v1") && features.Contains("keyboard-v1")){
-                        sharing=new(this,peer,link.Feature,Log);
-                        canPlace=features.Contains("finder-drag-v1");
-                        sharing.OnDrop=(file,id)=>transfer?.Offer(file,id);
-                        ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=true;sharing.Enable(false);
-                    }
+                    restoring=true;
+                    try{
+                        ui.ClipboardSwitch.IsEnabled=true;
+                        if(LoadPref("ClipboardOn")==1)ui.ClipboardSwitch.IsChecked=true;
+                        if(features.Contains("files-v1")){
+                            transfer=new(link.Feature,message=>{ui.FileNote.Text=message;Log(message);},p=>received=p);ui.Send.IsEnabled=true;
+                        }
+                        if(features.Contains("mouse-v1") && features.Contains("keyboard-v1")){
+                            sharing=new(this,peer,link.Feature,Log,features.Contains("remote-secure-keyboard-v1"));
+                            canPlace=features.Contains("finder-drag-v1");
+                            sharing.OnDrop=(file,id)=>transfer?.Offer(file,id);
+                            ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=true;
+                            if(LoadPref("InputOn")==1)ui.InputSwitch.IsChecked=true;
+                            else sharing.Enable(false);
+                        }
+                    }finally{restoring=false;}
                     while(!ct.IsCancellationRequested){
                         var msg=await link.Next(ct);
                         ct.ThrowIfCancellationRequested();
@@ -120,11 +129,28 @@ sealed partial class Home : Form
                         if(packet["keyboard"] is {} k)sharing?.Receive(k,true);
                     }
                 }catch(Exception e)when(!ct.IsCancellationRequested){
-                    Log(Explain(e));if(e is CryptographicException || ++failures>=5)break;
+                    Log(Explain(e));
+                    if(e is CryptographicException || ++failures>=5)break;
+                    if(e is SocketException or TimeoutException && !string.IsNullOrEmpty(peer.Group)){
+                        try{
+                            var updated=await MdnsBrowser.FindSyncRouteAsync(peer.Group,peer.Remote,ct);
+                            if(updated is var (newHost,newPort) && (newHost!=peer.Host || newPort!=peer.Port)){
+                                peer=peer with {Host=newHost,Port=newPort};
+                                File.WriteAllBytes(path,ProtectedData.Protect(Codec.Json(peer),null,DataProtectionScope.CurrentUser));
+                                ui.Address.Text=MdnsBrowser.FormatEndpoint(peer.Host,peer.Port);
+                                Log("Found Mac at new address.");
+                            }
+                        }catch(Exception ex)when(!ct.IsCancellationRequested){
+                            Log("mDNS lookup error · "+ex.GetType().Name);
+                        }
+                    }
                 }finally{
-                    sharing?.Stop(false);sharing=null;transfer?.Dispose();transfer=null;wire=null;
-                    ui.ClipboardSwitch.IsChecked=ui.InputSwitch.IsChecked=false;
-                    ui.ClipboardSwitch.IsEnabled=ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=ui.Send.IsEnabled=false;
+                    restoring=true;
+                    try{
+                        sharing?.Stop(false);sharing=null;transfer?.Dispose();transfer=null;wire=null;
+                        ui.ClipboardSwitch.IsChecked=ui.InputSwitch.IsChecked=false;
+                        ui.ClipboardSwitch.IsEnabled=ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=ui.Send.IsEnabled=false;
+                    }finally{restoring=false;}
                 }
                 state="Reconnecting…";await Task.Delay(2000,ct);
             }
