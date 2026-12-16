@@ -4,7 +4,7 @@ Use one mouse and keyboard with two Macs on the same local network. Copy text or
 
 NearClip is free and ad-free. It encrypts transfers and keeps no clipboard history.
 
-[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build88/NearClip-0.4.4-build88-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
+[**Download NearClip for Mac**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build89/NearClip-0.4.4-build89-macOS.dmg) · [Release notes](https://github.com/iyk2h/nearclip/releases) · macOS 13 or later · Apple silicon and Intel
 
 [![Pair two Macs, find the connected Mac in the menu bar, and drag a Finder image into a draft on the other screen.](docs/media/nearclip-connected.gif?v=79)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
