@@ -594,6 +594,9 @@ func inputFramingAndCadenceTests() throws {
     try Check.that(steady.count == count, "legacy peer without timing resets interval comparison")
     for n in 0..<500 { steady.record(sent: 20000 + Double(n) / 120, arrived: 30000 + Double(n) / 120) }
     try Check.that(steady.count == 240, "cadence windows remain bounded during long sessions")
+    for n in 0...240 { bursty.record(sent: 30000 + Double(n) / 100, arrived: 40000 + Double(n) / 100) }
+    try Check.that(bursty.count == 240 && bursty.sourceP95 == 10 && bursty.arrivalP95 == 10 && bursty.excessP95 == 0,
+                   "old bursts age out of all three timing windows together")
     let token = UUID()
     let motion = MousePacket(kind: .input, token: token, action: .move, dx: 3, motionSentAt: 500)
     try Check.that(try FeaturePacket.decode(FeaturePacket(mouse: motion).encoded()).mouse?.motionSentAt == 500,

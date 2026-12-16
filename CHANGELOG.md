@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4 build 91
+
+- When a network read contains several pointer moves, NearClip computes the full path and posts the latest position. It keeps individual drag, click and modified events in order.
+- Schedule the last sample of a short movement burst for the 4 ms send deadline. Reduce the number of file blocks in flight when input latency rises repeatedly above its baseline.
+
 ## 0.4.4 build 90
 
 - Release cancelled Finder drags while folder access is pending. Ignore any result that arrives after cancellation.

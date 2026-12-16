@@ -107,6 +107,7 @@ struct InputMeasurements {
 
 struct MotionCadence {
     private var previous: (sent: Double, arrived: Double)?
+    private var cursor = 0
     private var sentIntervals: [Double] = []
     private var arrivalIntervals: [Double] = []
     private var excessIntervals: [Double] = []
@@ -121,11 +122,18 @@ struct MotionCadence {
         let source = sent - previous.sent, arrival = arrived - previous.arrived
         // Ignore deliberate pauses, changed clock origins, and invalid ordering.
         guard source > 0, source <= 0.1, arrival >= 0 else { return }
-        sentIntervals.append(source * 1000); arrivalIntervals.append(arrival * 1000)
-        excessIntervals.append(max(0, arrival - source) * 1000)
+        let excess = max(0, arrival - source) * 1000
         if source >= 0.004 && arrival < 0.002 { bursts += 1 }
-        if sentIntervals.count > 240 {
-            sentIntervals.removeFirst(); arrivalIntervals.removeFirst(); excessIntervals.removeFirst()
+        // Percentiles only need the most recent samples, in any order.
+        if count < 240 {
+            sentIntervals.append(source * 1000)
+            arrivalIntervals.append(arrival * 1000)
+            excessIntervals.append(excess)
+        } else {
+            sentIntervals[cursor] = source * 1000
+            arrivalIntervals[cursor] = arrival * 1000
+            excessIntervals[cursor] = excess
+            cursor = (cursor + 1) % 240
         }
     }
     private func p95(_ values: [Double]) -> Int {

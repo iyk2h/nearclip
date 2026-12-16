@@ -188,6 +188,10 @@ final class MouseSharing {
     private var controlStarted: TimeInterval?
     private var sentMoves = 0
     private var receivedMoves = 0
+    private var combinedMoves = 0
+    private var batchingInput = false
+    private var latestMotion: (packet: MousePacket, point: CGPoint)?
+    private var tail: DispatchWorkItem?
     private var motionCadence = MotionCadence()
     private var lastCadenceLog = -Double.infinity
     var motionTimingLabel: String? { motionCadence.label }
@@ -468,7 +472,7 @@ final class MouseSharing {
     private func updateTimer() {
         guard native else { return }
         if active, inputActivity == nil {
-            inputActivity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+            inputActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
                 reason: "Interactive input sharing")
         } else if !active, let activity = inputActivity {
             ProcessInfo.processInfo.endActivity(activity); inputActivity = nil
@@ -480,6 +484,7 @@ final class MouseSharing {
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
     }
     private func beganControl() {
+        combinedMoves = 0
         motionCadence = MotionCadence(); lastCadenceLog = -Double.infinity
         controlStarted = ProcessInfo.processInfo.systemUptime
         sentMoves = 0; receivedMoves = 0; maxTimerDelayMS = 0
@@ -559,6 +564,7 @@ final class MouseSharing {
     }
     func receive(_ packet: MousePacket, from sender: String, now: Date = Date()) {
         guard sender == peer, (try? packet.validate()) != nil else { return }
+        if packet.kind != .input || packet.action != .move || packet.flags != 0 { flushPresentation() }
         if packet.kind == .layout {
             guard let next = packet.layout, next.isValid(local: local, peer: sender) else { return }
             let newer = layout.map { next.isNewer(than: $0) } ?? true
@@ -754,7 +760,7 @@ final class MouseSharing {
             if fileDragAnchor == nil && (dx != 0 || dy != 0) { sourceCursorNeedsPin = true }
             if pendingFlags != flags & 0x1E0000 { flushMove(force: true) }
             // Flush sustained 500–1000 Hz bursts on the next sample after
-            // 4 ms. The existing 120 Hz timer drains the tail without extra
+            // 4 ms. A one-shot deadline drains the tail without extra
             // idle wakeups. A single outstanding move still applies backpressure.
             let elapsed = burstStarted.map { now.timeIntervalSince($0) } ?? .infinity
             pendingX = max(-4096, min(4096, pendingX + dx)); pendingY = max(-4096, min(4096, pendingY + dy)); pendingFlags = flags & 0x1E0000
@@ -763,6 +769,8 @@ final class MouseSharing {
             if elapsed >= 0.0039 || elapsed < 0 {
                 burstStarted = now
                 flushMove()
+            } else {
+                scheduleTail(after: 0.004 - elapsed)
             }
             return true
         }
@@ -894,6 +902,7 @@ final class MouseSharing {
         return true
     }
     func receiveGesture(_ packet: DockSwipePacket, from sender: String, now: Date = Date()) {
+        flushPresentation()
         guard draggedFileName == nil, enabled, remoteEnabled, gesturesSupported, mode == .receiving,
               sender == peer, packet.token == token, (try? packet.validate()) != nil else { return }
         observeSecureInput()
@@ -1057,6 +1066,7 @@ final class MouseSharing {
         return true
     }
     func receiveKeyboard(_ packet: KeyboardPacket, from sender: String, now: Date = Date()) {
+        flushPresentation()
         guard draggedFileName == nil, sender == peer, mode == .receiving,
               (try? packet.validate()) != nil else { return }
         observeSecureInput(checkBrowserFocus: true)
@@ -1130,7 +1140,20 @@ final class MouseSharing {
             lastBeat = now; emit(MousePacket(kind: .heartbeat, token: token))
         }
     }
+    // A short burst can stop between maintenance ticks. Drain its tail on
+    // the same 4 ms deadline as continuous motion, only while data is pending.
+    private func scheduleTail(after delay: TimeInterval) {
+        guard native, tail == nil, movesInFlight == 0, pendingX != 0 || pendingY != 0 else { return }
+        let work = DispatchWorkItem { [weak self, session = token] in
+            guard let self, self.token == session else { return }
+            self.tail = nil
+            self.flushMove()
+        }
+        tail = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
     private func flushMove(force: Bool = false) {
+        tail?.cancel(); tail = nil
         guard mode == .controlling, force || movesInFlight == 0, pendingX != 0 || pendingY != 0 else { return }
         observeSecureInput()
         guard mode == .controlling, pendingX != 0 || pendingY != 0 else { return }
@@ -1169,10 +1192,11 @@ final class MouseSharing {
             } else {
                 edgePush = EdgePush()
             }
-            position = ScreenGeometry.project(next, displays: displays())
-            draggingAtReturnEdge = canPickUpRemoteDrag && packet.flags == 0 && acceptsEdge(position, entryRect) &&
+            position = entryRect.contains(next) ? next : ScreenGeometry.project(next, displays: displays())
+            let pickup = !pressed.isEmpty && packet.flags == 0 && canPickUpRemoteDrag && acceptsEdge(position, entryRect)
+            draggingAtReturnEdge = pickup &&
                 ScreenGeometry.fileExit(at: position, side: entrySide, displays: displays()) == entryRect
-            if canPickUpRemoteDrag, packet.flags == 0, acceptsEdge(position, entryRect),
+            if pickup,
                ScreenGeometry.exit(at: position, deltaX: packet.dx, side: entrySide, displays: displays(), distance: 120) == entryRect {
                 onFileEdge?(position, entrySide)
             }
@@ -1190,8 +1214,41 @@ final class MouseSharing {
             }
         case .scroll: break
         }
+        // Always project each delta first, including off-screen movement.
+        // Only plain cursor motion may skip intermediate WindowServer posts.
+        if batchingInput, action == .move, pressed.isEmpty, draggedFileName == nil, packet.flags == 0 {
+            if let x = latestMotion?.packet.dx, let y = latestMotion?.packet.dy {
+                let dx = x + packet.dx
+                let dy = y + packet.dy
+                if abs(dx) <= 4096 && abs(dy) <= 4096 {
+                    latestMotion?.packet.dx = dx
+                    latestMotion?.packet.dy = dy
+                    latestMotion?.packet.motionSentAt = packet.motionSentAt
+                    latestMotion?.point = position
+                    combinedMoves += 1
+                    return
+                }
+                flushPresentation()
+            }
+            latestMotion = (packet, position)
+            return
+        }
+        present(packet, at: position)
+    }
+    func setInputBatch(_ active: Bool) {
+        batchingInput = active
+        if !active { flushPresentation() }
+    }
+    private func flushPresentation() {
+        guard let motion = latestMotion else { return }
+        latestMotion = nil
+        guard mode == .receiving, token == motion.packet.token else { return }
+        present(motion.packet, at: motion.point)
+    }
+    private func present(_ packet: MousePacket, at position: CGPoint) {
         onInput?(packet, position)
         if native {
+            let action = packet.action
             if action == .move, draggedFileName != nil, onFileDragMove?(position) == true { return }
             post(packet, at: position)
         }
@@ -1239,9 +1296,10 @@ final class MouseSharing {
         sentGesture = nil; receivedGesture = nil; lastGestureHeard = nil
         if old != .local, native {
             let duration = Int((ProcessInfo.processInfo.systemUptime - (controlStarted ?? ProcessInfo.processInfo.systemUptime)) * 1000)
-            logger.notice("control_end role=\(old.rawValue, privacy: .public) reason=\(reason.rawValue, privacy: .public) peer_ended=\(byPeer, privacy: .public) duration_ms=\(duration, privacy: .public) sent_moves=\(self.sentMoves, privacy: .public) received_moves=\(self.receivedMoves, privacy: .public) max_timer_delay_ms=\(Int(self.maxTimerDelayMS), privacy: .public)")
+            logger.notice("control_end role=\(old.rawValue, privacy: .public) reason=\(reason.rawValue, privacy: .public) peer_ended=\(byPeer, privacy: .public) duration_ms=\(duration, privacy: .public) sent_moves=\(self.sentMoves, privacy: .public) received_moves=\(self.receivedMoves, privacy: .public) combined_moves=\(self.combinedMoves, privacy: .public) max_timer_delay_ms=\(Int(self.maxTimerDelayMS), privacy: .public)")
         }
         sourceCursorNeedsPin = false
+        latestMotion = nil; tail?.cancel(); tail = nil
         controlStarted = nil; sentMoves = 0; receivedMoves = 0; maxTimerDelayMS = 0
         if old != .local { lastEndReason = reason; endedByPeer = byPeer }
         fileDragAnchor = nil
@@ -1365,10 +1423,10 @@ final class MouseSharing {
                 CGEventSource.buttonState(.combinedSessionState, button: CGMouseButton(rawValue: UInt32($0))!)
             })
             if mode == .local, type == .leftMouseDragged, supportsFileDrag, remoteEnabled, !secureInputBlocked, !remoteSecureInputBlocked,
-               flags == 0, let candidate = ScreenGeometry.exit(at: event.location, deltaX: Double(event.getIntegerValueField(.mouseEventDeltaX)), side: side, displays: displays(), distance: 120), acceptsEdge(event.location, candidate) {
+               flags == 0, let candidate = ScreenGeometry.exit(at: event.location, deltaX: event.getDoubleValueField(.mouseEventDeltaX), side: side, displays: displays(), distance: 120), acceptsEdge(event.location, candidate) {
                 onFileEdge?(event.location, side)
             }
-            let blocked = localMove(point: event.location, dx: Double(event.getIntegerValueField(.mouseEventDeltaX)), dy: Double(event.getIntegerValueField(.mouseEventDeltaY)), flags: flags, buttonsDown: down)
+            let blocked = localMove(point: event.location, dx: event.getDoubleValueField(.mouseEventDeltaX), dy: event.getDoubleValueField(.mouseEventDeltaY), flags: flags, buttonsDown: down)
             if blocked {
                 if returningFile && mode == .controlling {
                     if onFileDragMove?(event.location) == true { return nil }

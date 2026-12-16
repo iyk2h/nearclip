@@ -146,6 +146,7 @@ final class PeerLink {
     private var decodingFrames = 0
     private(set) var features: Set<String> = []
     private(set) var peerOSMajor: Int?
+    var onInputBatch: ((Bool) -> Void)?
     var onFeature: ((PeerLink, FeaturePacket) -> Void)?
     private var clipboardFrameInFlight = false
     private let bulkReceiver = BulkReceiver()
@@ -286,6 +287,7 @@ final class PeerLink {
                 self.logger.notice("input_channel_ready elapsed_ms=\(Int((ProcessInfo.processInfo.systemUptime - self.createdAt) * 1000), privacy: .public)")
                 if wasReady { self.onInputChange?(self) } else { self.onReady?(self) }
             }
+            child.onInputBatch = onInputBatch
             child.onFeature = { [weak self, weak child] _, packet in
                 guard let self, self.inputLink === child, self.ready, !self.closed, self.features.contains(packet.feature) else { return }
                 self.onFeature?(self, packet)
@@ -426,6 +428,11 @@ final class PeerLink {
             self.inputReadCallbacks += 1
             do {
                 let frames = try self.inputFrames.append(data ?? Data())
+                // A single read can contain a backlog of authenticated events.
+                // Scope presentation to this read, with no timer or extra socket wait.
+                let batch = frames.count > 1 ? self.onInputBatch : nil
+                batch?(true)
+                defer { batch?(false) }
                 for frame in frames {
                     guard !self.closed else { return }
                     try self.handle(frame)
@@ -830,6 +837,7 @@ final class LocalTransport {
     var onPeers: (([String]) -> Void)?
     var onPeerDetails: (([ConnectedPeer]) -> Void)?
     var onMetrics: ((String, InputHealth) -> Void)?
+    var onInputBatch: ((Bool) -> Void)?
     var onFeature: ((String, FeaturePacket) -> Void)?
     var onClip: ((ClipMessage) -> Void)?
     var onStatus: ((String?) -> Void)?
@@ -1147,6 +1155,7 @@ final class LocalTransport {
             }
             self.publishPeers()
         }
+        link.onInputBatch = onInputBatch
         link.onInputChange = { [weak self] _ in self?.publishPeers() }
         link.onMetrics = { [weak self] link, health in
             if let peer = link.remote?.device { self?.onMetrics?(peer, health) }
