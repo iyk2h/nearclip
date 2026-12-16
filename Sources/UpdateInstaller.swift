@@ -24,6 +24,19 @@ enum UpdateInstaller {
         }
         return url
     }
+    private static func matchesVerifiedUpdater(pid: pid_t) -> Bool {
+        var own: SecCode?, ownStatic: SecStaticCode?, requirement: SecRequirement?, raw: CFString?
+        guard SecCodeCopySelf([], &own) == errSecSuccess, let own,
+              SecCodeCopyStaticCode(own, [], &ownStatic) == errSecSuccess, let ownStatic,
+              SecCodeCopyDesignatedRequirement(ownStatic, [], &requirement) == errSecSuccess, let requirement,
+              SecRequirementCopyString(requirement, [], &raw) == errSecSuccess, let raw else { return false }
+        let text = (raw as String).replacingOccurrences(of: "identifier \"dev.nearclip.mac\"", with: "identifier \"dev.nearclip.updater\"")
+        var expected: SecRequirement?, guest: SecCode?
+        let attributes: NSDictionary = [kSecGuestAttributePid as String: pid]
+        guard SecRequirementCreateWithString(text as CFString, [], &expected) == errSecSuccess, let expected,
+              SecCodeCopyGuestWithAttributes(nil, attributes, [], &guest) == errSecSuccess, let guest else { return false }
+        return SecCodeCheckValidity(guest, SecCSFlags(rawValue: kSecCSStrictValidate), expected) == errSecSuccess
+    }
     static func open(completion: @escaping (Error?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try verifiedHelper() }
@@ -32,7 +45,8 @@ enum UpdateInstaller {
                 case .failure(let error): completion(error)
                 case .success(let url):
                     if let running = NSRunningApplication.runningApplications(withBundleIdentifier: "dev.nearclip.updater")
-                        .first(where: { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }) {
+                        .first(where: { $0.bundleURL?.standardizedFileURL == url.standardizedFileURL }),
+                       matchesVerifiedUpdater(pid: running.processIdentifier) {
                         running.activate(options: [.activateAllWindows]); completion(nil); return
                     }
                     let configuration = NSWorkspace.OpenConfiguration(); configuration.activates = true
@@ -74,22 +88,25 @@ final class IdleUpdateInstaller {
                     let task = Process(), input = Pipe(), output = Pipe()
                     task.executableURL = helper.appendingPathComponent("Contents/MacOS/NearClipUpdater")
                     task.arguments = ["--automatic", "-AppleLanguages", "(\(AppLanguage.current))"]
+                    task.environment = [:]
                     task.standardInput = input
                     task.standardOutput = output
                     let reader = output.fileHandleForReading
-                    reader.readabilityHandler = { handle in
+                    reader.readabilityHandler = { [weak self] handle in
                         let data = handle.availableData
                         if data.isEmpty { handle.readabilityHandler = nil; return }
                         guard data.contains(0x52) else { return }
-                        DispatchQueue.main.async {
-                            guard self.attempt == id else { return }
+                        DispatchQueue.main.async { [weak self] in
+                            guard let self, self.attempt == id else { return }
                             self.ready = true
                             self.onReady?()
                         }
                     }
-                    task.terminationHandler = { task in
+                    task.terminationHandler = { [weak self] task in
                         reader.readabilityHandler = nil
-                        DispatchQueue.main.async { self.finish(id, success: task.terminationStatus == 0) }
+                        DispatchQueue.main.async { [weak self] in
+                            self?.finish(id, success: task.terminationStatus == 0)
+                        }
                     }
                     let writer = input.fileHandleForWriting
                     _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)

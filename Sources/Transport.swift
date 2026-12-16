@@ -64,6 +64,11 @@ final class PeerLink {
     private var lastSlowQueueLog = -Double.infinity
     private let clipboardEncodingQueue = DispatchQueue(label: "dev.nearclip.clipboard-encoding", qos: .userInitiated)
     private let decodingQueue = DispatchQueue(label: "dev.nearclip.frame-decoding", qos: .userInitiated)
+    private var ephemeralPrivate: Curve25519.KeyAgreement.PrivateKey?
+    private let usePFS: Bool
+    private let pinnedDevice: String?
+    private var viabilityWork: DispatchWorkItem?
+    private var parentHandshakeDeadline: DispatchWorkItem?
     let id = UUID()
     let connection: NWConnection
     let local: Hello
@@ -74,6 +79,7 @@ final class PeerLink {
     private(set) var authenticated = false
     private(set) var closed = false
     private var cipher: SessionCipher?
+    var hasForwardSecrecy: Bool { cipher?.hasForwardSecrecy == true }
     private var inputFrames = InputFrameBuffer()
     private var motionUDP: MotionDatagram?
     private var motionSequence: UInt64 = 0
@@ -138,7 +144,14 @@ final class PeerLink {
     // bound to both authenticated identities/nonces. Never sent on the wire.
     static func inputKey(secret: SymmetricKey, local: Hello, remote: Hello) throws -> SymmetricKey {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        let transcript = try encoder.encode([local, remote].sorted { $0.device < $1.device })
+        var normalizedLocal = local
+        var normalizedRemote = remote
+        // Legacy peers omit ephemeralKey; strip it when either side does not negotiate PFS.
+        if local.ephemeralKey == nil || remote.ephemeralKey == nil {
+            normalizedLocal.ephemeralKey = nil
+            normalizedRemote.ephemeralKey = nil
+        }
+        let transcript = try encoder.encode([normalizedLocal, normalizedRemote].sorted { $0.device < $1.device })
         return HKDF<SHA256>.deriveKey(inputKeyMaterial: secret, salt: transcript,
             info: Data("NearClip authenticated input channel v1".utf8), outputByteCount: 32)
     }
@@ -174,11 +187,20 @@ final class PeerLink {
     var onClock: ((UInt64) -> Void)?
 
     init(connection: NWConnection, secret: SymmetricKey, device: String, name: String,
-         endpointKey: String? = nil, expectedDevice: String? = nil, advertisedFeatures: [String] = SharingFeature.supported, inputOnly: Bool = false) {
+         endpointKey: String? = nil, expectedDevice: String? = nil, pinnedDevice: String? = nil, advertisedFeatures: [String] = SharingFeature.supported, inputOnly: Bool = false, usePFS: Bool = true) {
         self.inputOnly = inputOnly
+        self.usePFS = usePFS
+        self.pinnedDevice = pinnedDevice
         self.advertisedFeatures = advertisedFeatures
         self.connection = connection; self.secret = secret
-        self.local = Hello.make(device: device, name: name)
+        if usePFS {
+            let (hello, ephemeral) = Hello.makeWithEphemeral(device: device, name: name)
+            self.local = hello
+            self.ephemeralPrivate = ephemeral
+        } else {
+            self.local = Hello.make(device: device, name: name)
+            self.ephemeralPrivate = nil
+        }
         self.endpointKey = endpointKey; self.expectedDevice = expectedDevice
     }
     func start() {
@@ -189,6 +211,25 @@ final class PeerLink {
             }
             handshakeDeadline = timeout
             DispatchQueue.main.asyncAfter(deadline: .now() + inputHandshakeTimeout, execute: timeout)
+        } else if expectedDevice == nil {
+            let timeout = DispatchWorkItem { [weak self] in
+                guard let self, !self.closed, !self.authenticated else { return }
+                self.close(.handshakeTimeout)
+            }
+            parentHandshakeDeadline = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: timeout)
+        }
+        connection.viabilityUpdateHandler = { [weak self] viable in
+            guard let self, !self.closed else { return }
+            self.viabilityWork?.cancel(); self.viabilityWork = nil
+            guard !viable, self.ready else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, !self.closed, self.ready else { return }
+                self.logger.notice("connection_unviable_timeout input_only=\(self.inputOnly, privacy: .public)")
+                self.close(.networkFailure)
+            }
+            self.viabilityWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
         }
         connection.stateUpdateHandler = { [weak self] state in
             guard let self, !self.closed else { return }
@@ -218,6 +259,10 @@ final class PeerLink {
         guard !inputOnly, advertisedFeatures.contains(SharingFeature.inputChannel) else { sendHello(); return }
         startInputListener()
     }
+    private static func endpointHost(_ endpoint: NWEndpoint?) -> String? {
+        guard case .hostPort(let host, _) = endpoint else { return nil }
+        return PairingLink.normalizeHost(String(describing: host))
+    }
     private func startInputListener() {
         guard !closed, inputListener == nil else { return }
         do {
@@ -225,9 +270,22 @@ final class PeerLink {
             inputListener = listener
             listener.newConnectionHandler = { [weak self, weak listener] connection in
                 guard let self, let listener, self.inputListener === listener, !self.closed, self.inputLink == nil, self.pendingInputConnection == nil else { connection.cancel(); return }
+                if let expectedHost = Self.endpointHost(self.connection.currentPath?.remoteEndpoint),
+                   let incomingHost = Self.endpointHost(connection.endpoint),
+                   expectedHost != incomingHost {
+                    connection.cancel(); return
+                }
                 // The independent socket can arrive before its parent's ready
                 // frame. Hold one candidate until parent authentication finishes.
-                if !self.authenticated { self.pendingInputConnection = connection; return }
+                if !self.authenticated {
+                    self.pendingInputConnection = connection
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self, weak connection] in
+                        guard let self, let connection, self.pendingInputConnection === connection, !self.authenticated else { return }
+                        self.pendingInputConnection = nil
+                        connection.cancel()
+                    }
+                    return
+                }
                 guard self.features.contains(SharingFeature.inputChannel),
                       self.local.device > (self.remote?.device ?? "") else { connection.cancel(); return }
                 self.startInput(connection)
@@ -240,7 +298,13 @@ final class PeerLink {
                     self.inputPort = port.rawValue; self.listenerRetry = 0; self.sendHello()
                 case .failed(let error):
                     self.recordNetworkError(error)
-                    self.recoverInputListener()
+                    if case .posix(.EADDRINUSE) = error {
+                        self.inputListener?.stateUpdateHandler = nil; self.inputListener?.cancel(); self.inputListener = nil
+                        self.inputPort = nil
+                        self.close(.networkFailure)
+                    } else {
+                        self.recoverInputListener()
+                    }
                 case .cancelled: self.recoverInputListener()
                 default: break
                 }
@@ -277,13 +341,14 @@ final class PeerLink {
     private func startInput(_ connection: NWConnection) {
         guard let remote, inputLink == nil, !closed else { connection.cancel(); return }
         do {
-            let key = try Self.inputKey(secret: secret, local: local, remote: remote)
+            let inputSecret = (cipher?.hasForwardSecrecy == true ? cipher?.derivedSecret : nil) ?? secret
+            let key = try Self.inputKey(secret: inputSecret, local: local, remote: remote)
             var inputFeatures = [SharingFeature.mouse, SharingFeature.keyboard]
             for feature in [SharingFeature.gestures, SharingFeature.inputMetrics, SharingFeature.motionUDP] where features.contains(feature) {
                 inputFeatures.append(feature)
             }
             let child = PeerLink(connection: connection, secret: key, device: local.device, name: local.name,
-                expectedDevice: remote.device, advertisedFeatures: inputFeatures, inputOnly: true)
+                expectedDevice: remote.device, advertisedFeatures: inputFeatures, inputOnly: true, usePFS: usePFS)
             inputLink = child
             child.inputHandshakeTimeout = inputHandshakeTimeout
             child.onReady = { [weak self] _ in
@@ -372,6 +437,7 @@ final class PeerLink {
     private func startMetrics() {
         guard inputOnly, features.contains(SharingFeature.inputMetrics), metricsTimer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.probe() }
+        timer.tolerance = 0.1
         metricsTimer = timer; RunLoop.main.add(timer, forMode: .common)
     }
     private func probe() {
@@ -411,6 +477,8 @@ final class PeerLink {
         closed = true; authenticated = false; ready = false; pendingClip = nil
         decodingQueue.async { [bulkReceiver] in bulkReceiver.discard() }
         handshakeDeadline?.cancel(); handshakeDeadline = nil
+        parentHandshakeDeadline?.cancel(); parentHandshakeDeadline = nil
+        viabilityWork?.cancel(); viabilityWork = nil
         listenerRetryWork?.cancel(); listenerRetryWork = nil
         retryInputWork?.cancel(); retryInputWork = nil; metricsTimer?.invalidate(); metricsTimer = nil
         inputListener?.stateUpdateHandler = nil; inputListener?.cancel(); inputListener = nil
@@ -418,6 +486,7 @@ final class PeerLink {
         pendingInputConnection?.cancel(); pendingInputConnection = nil
         let queued = featureQueue; featureQueue = []
         queued.forEach { $0.2(false) }
+        connection.viabilityUpdateHandler = nil
         connection.stateUpdateHandler = nil
         connection.cancel()
         onClose?(self)
@@ -463,7 +532,7 @@ final class PeerLink {
         connection.receive(minimumIncompleteLength: remaining, maximumLength: remaining) { [weak self] data, _, complete, error in
             guard let self, !self.closed else { return }
             if partial.isEmpty, let data, data.count == size { completion(data); return }
-            var all = partial
+            var all = partial.isEmpty && size > 4096 ? Data(capacity: size) : partial
             if let data { all.append(data) }
             if all.count == size { completion(all) }
             else if error != nil || complete { self.close(error == nil ? .peerClosed : .networkFailure) }
@@ -484,6 +553,16 @@ final class PeerLink {
             } catch { self.close(.invalidFrame) }
         }
     }
+    private func deliver(_ delivery: BulkReceiver.Delivery) throws {
+        switch delivery {
+        case .message(let envelope): try handleMessage(envelope)
+        case .feature(let packet): try deliverFeature(packet)
+        case .clipboard(let clip):
+            incomingClipAt = nil
+            onClip?(self, clip)
+        case .pending: incomingClipAt = ProcessInfo.processInfo.systemUptime
+        }
+    }
     private func processFrame(_ data: Data) {
         // Small input frames keep their direct path. Only one frame is decoded
         // at a time, so async bulk decoding cannot reorder receive sequences.
@@ -500,13 +579,15 @@ final class PeerLink {
         if allowBulk && data.count <= BulkBlock.maxEncodedSize + 64 { readFrame() }
         decodingQueue.async { [weak self, bulkReceiver] in
             let start = ProcessInfo.processInfo.systemUptime
-            let result = Result { () throws -> BulkReceiver.Delivery in
-                let envelope = try cipher.open(data, allowBulk: allowBulk)
-                if envelope.kind == "bulk", let data = envelope.data {
-                    return try bulkReceiver.receive(BulkBlock.decode(data, allowCompression: compressed), from: remote.device)
+            let result = autoreleasepool {
+                Result { () throws -> BulkReceiver.Delivery in
+                    let envelope = try cipher.open(data, allowBulk: allowBulk)
+                    if envelope.kind == "bulk", let data = envelope.data {
+                        return try bulkReceiver.receive(BulkBlock.decode(data, allowCompression: compressed), from: remote.device)
+                    }
+                    if envelope.kind == "clip" || envelope.kind == "clip-cancel" { bulkReceiver.discard() }
+                    return .message(envelope)
                 }
-                if envelope.kind == "clip" || envelope.kind == "clip-cancel" { bulkReceiver.discard() }
-                return .message(envelope)
             }
             let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
             DispatchQueue.main.async {
@@ -514,14 +595,7 @@ final class PeerLink {
                 self.decodingFrames -= 1
                 if elapsedMS >= 16 { self.logger.notice("frame_decode_slow elapsed_ms=\(elapsedMS, privacy: .public)") }
                 do {
-                    switch try result.get() {
-                    case .message(let envelope): try self.handleMessage(envelope)
-                    case .feature(let packet): try self.deliverFeature(packet)
-                    case .clipboard(let clip):
-                        self.incomingClipAt = nil
-                        self.onClip?(self, clip)
-                    case .pending: self.incomingClipAt = ProcessInfo.processInfo.systemUptime
-                    }
+                    try self.deliver(try result.get())
                     self.lastReceived = Date(); self.readFrame()
                 } catch { self.close(.invalidFrame) }
             }
@@ -531,10 +605,10 @@ final class PeerLink {
         if remote == nil {
             let hello = try JSONDecoder().decode(Hello.self, from: data)
             try hello.validate()
-            if let expectedDevice, hello.device != expectedDevice { throw ClipError.invalid(ui("Device mismatch.")) }
+            if let expected = expectedDevice ?? pinnedDevice, hello.device != expected { throw ClipError.invalid(ui("Device mismatch.")) }
             remote = hello
             handshakeStage = .authenticating
-            let cipher = try SessionCipher(secret: secret, local: local, remote: hello)
+            let cipher = try SessionCipher(secret: secret, local: local, remote: hello, ephemeralPrivate: usePFS ? ephemeralPrivate : nil)
             self.cipher = cipher
             let offer = try inputPort.map { try JSONEncoder().encode(InputOffer(port: $0, syncPort: syncPortProvider?())) }
             try sendFrame(cipher.seal(kind: "ready", clock: clockProvider?() ?? 0, features: advertisedFeatures, data: offer, app: AppVersion.current))
@@ -554,11 +628,12 @@ final class PeerLink {
             }
             if let clock = message.clock { onClock?(clock) }
             features = Set((message.features ?? []).prefix(32)).intersection(advertisedFeatures)
-            logger.notice("peer_input_build build=\(self.appVersion?.build ?? 0, privacy: .public) browser_keyboard=\(self.features.contains(SharingFeature.browserKeyboard), privacy: .public) remote_secure_keyboard=\(self.features.contains(SharingFeature.remoteSecureKeyboard), privacy: .public)")
+            logger.notice("peer_input_build build=\(self.appVersion?.build ?? 0, privacy: .public) browser_keyboard=\(self.features.contains(SharingFeature.browserKeyboard), privacy: .public) remote_secure_keyboard=\(self.features.contains(SharingFeature.remoteSecureKeyboard), privacy: .public) pfs=\(cipher.hasForwardSecrecy, privacy: .public)")
             logger.notice("input_capabilities input_only=\(self.inputOnly, privacy: .public) gesture_local=\(self.advertisedFeatures.contains(SharingFeature.gestures), privacy: .public) gesture_peer=\((message.features ?? []).contains(SharingFeature.gestures), privacy: .public) gesture_ready=\(self.features.contains(SharingFeature.gestures), privacy: .public) os_major=\(DockSwipeAdapter.systemMajor, privacy: .public) reported_major=\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion, privacy: .public) peer_os_major=\(message.osMajor ?? 0, privacy: .public)")
             authenticated = true
             handshakeStage = .ready
             handshakeDeadline?.cancel(); handshakeDeadline = nil
+            parentHandshakeDeadline?.cancel(); parentHandshakeDeadline = nil
             if features.contains(SharingFeature.inputChannel) {
                 guard let data = message.data, let offer = try? JSONDecoder().decode(InputOffer.self, from: data),
                       offer.port != 0 else { throw ClipError.invalid(ui("Couldn’t verify the input connection.")) }
@@ -697,9 +772,9 @@ final class PeerLink {
         if inputOnly { flushInput(); return }
         guard !sending, bulkInFlight < 2, !closed, authenticated, let cipher else { return }
         // Interleave copies with a long file stream. Control frames keep their place.
-        if !featureQueue.isEmpty && !(lastFrameWasFile && pendingClip != nil && featureQueue.first?.0 == "bulk") {
+        if !featureQueue.isEmpty && !(lastFrameWasFile && pendingClip != nil && (featureQueue.first?.0 == "bulk" || (featureQueue.first?.1.count ?? 0) > 4096)) {
             let (kind, data, reply, queuedAt, block) = featureQueue.removeFirst(); sending = true
-            lastFrameWasFile = kind == "bulk"
+            lastFrameWasFile = kind == "bulk" || data.count > 4096
             let uptime = ProcessInfo.processInfo.systemUptime
             let waitMS = (uptime - queuedAt) * 1000
             maxQueueWaitMS = max(maxQueueWaitMS, waitMS)
@@ -712,9 +787,11 @@ final class PeerLink {
                 // Reserve the outbound sequence until this frame is submitted.
                 // Encode the next block while the socket drains its predecessor.
                 clipboardEncodingQueue.async { [weak self] in
-                    let result = Result { () throws -> (Data, Bool) in
-                        let payload = try block.encoded(compressFiles: true)
-                        return (try Framing.encode(cipher.seal(kind: kind, data: payload)), payload.first! & 0x80 != 0)
+                    let result = autoreleasepool {
+                        Result { () throws -> (Data, Bool) in
+                            let payload = try block.encoded(compressFiles: true)
+                            return (try Framing.encode(cipher.seal(kind: kind, data: payload)), payload.first! & 0x80 != 0)
+                        }
                     }
                     DispatchQueue.main.async {
                         guard let self, !self.closed else { reply(false); return }
@@ -750,7 +827,7 @@ final class PeerLink {
         // cipher operation can run during preparation, preserving sequence order.
         clipboardEncodingQueue.async { [weak self] in
             let start = ProcessInfo.processInfo.systemUptime
-            let result = Result { try Framing.encode(cipher.prepareClipboard(clip, offset: offset)) }
+            let result = autoreleasepool { Result { try Framing.encode(cipher.prepareClipboard(clip, offset: offset)) } }
             let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
             DispatchQueue.main.async {
                 guard let self, !self.closed else { return }
@@ -819,7 +896,8 @@ final class PeerLink {
             incomingClipAt = nil
             decodingQueue.async { [bulkReceiver] in bulkReceiver.expire(now: now) }
         }
-        if (!ready && Date().timeIntervalSince(created) > 12) || Date().timeIntervalSince(lastReceived) > 90 {
+        let handshakeLimit: TimeInterval = expectedDevice == nil && !authenticated ? 4 : 12
+        if (!ready && Date().timeIntervalSince(created) > handshakeLimit) || Date().timeIntervalSince(lastReceived) > 90 {
             close(ready ? .idleTimeout : .handshakeTimeout); return
         }
         if inputOnly {
@@ -856,6 +934,7 @@ final class LocalTransport {
     private var retryWork: DispatchWorkItem?
     private var retryCount = 0
     private var pathAvailable: Bool?
+    private var lastInterfaceSignature: [String]?
     private var listenerIssue: NetworkNotice?
     private var browserIssue: NetworkNotice?
     private var connectionIssue: NetworkNotice?
@@ -873,6 +952,7 @@ final class LocalTransport {
     private var directFallbackWork: DispatchWorkItem?
     private var nextDiscoveryRefresh: TimeInterval = 0
     private var discoveryRefreshDelay: TimeInterval = 12
+    var expectedPeerDevice: String?
     var onPeers: (([String]) -> Void)?
     var onPeerDetails: (([ConnectedPeer]) -> Void)?
     var onMetrics: ((String, InputHealth) -> Void)?
@@ -925,7 +1005,10 @@ final class LocalTransport {
             let monitor = NWPathMonitor(); pathMonitor = monitor
             monitor.pathUpdateHandler = { [weak self, weak monitor] path in
                 guard let self, let monitor, self.pathMonitor === monitor, self.running else { return }
-                self.networkPathChanged(available: path.status == .satisfied)
+                let interfaces = path.availableInterfaces.map(\.name).sorted()
+                let interfaceChanged = self.lastInterfaceSignature != nil && self.lastInterfaceSignature != interfaces
+                self.lastInterfaceSignature = interfaces
+                self.networkPathChanged(available: path.status == .satisfied, interfaceChanged: interfaceChanged)
             }
             monitor.start(queue: .main)
         }
@@ -943,7 +1026,12 @@ final class LocalTransport {
             if self.discovery && self.browser == nil { self.startBrowser() }
             self.connectDiscovered(); self.connectDirectPeer()
         }
+        timer.tolerance = 0.5
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
+    }
+    deinit {
+        timer?.invalidate()
+        pathMonitor?.cancel()
     }
     func stop() {
         running = false; timer?.invalidate(); timer = nil
@@ -962,11 +1050,12 @@ final class LocalTransport {
     }
     // Path events accelerate recovery; they never gate LAN traffic on internet
     // reachability or tear down an authenticated connection that still works.
-    func networkPathChanged(available: Bool) {
+    func networkPathChanged(available: Bool, interfaceChanged: Bool = false) {
         guard running else { return }
+        let changed = pathAvailable != available || interfaceChanged
         pathAvailable = available
         recoveryWork?.cancel(); recoveryWork = nil
-        if available {
+        if available && changed {
             connectionIssue = nil
             let work = DispatchWorkItem { [weak self] in self?.reconnectNow() }
             recoveryWork = work
@@ -1104,6 +1193,12 @@ final class LocalTransport {
         }
         browser.start(queue: .main)
     }
+    private var unauthenticatedInboundCount: Int {
+        links.values.filter { !$0.authenticated && $0.expectedDevice == nil }.count
+    }
+    private var outboundOrAuthenticatedCount: Int {
+        links.values.filter { $0.expectedDevice != nil || $0.authenticated }.count
+    }
     private func connectDiscovered() {
         guard running else { return }
         for (key, (endpoint, peer)) in endpoints {
@@ -1113,7 +1208,7 @@ final class LocalTransport {
                   !links.values.contains(where: {
                 $0.endpointKey == key || ($0.ready && $0.remote?.device == peer) ||
                 ($0.expectedDevice == peer && $0.connectingFor < Self.discoveryGrace - 0.05)
-            }), links.count < 8 else { continue }
+            }), outboundOrAuthenticatedCount < 8 else { continue }
             // Replace only the stale outbound direct attempt. Two concurrent
             // outgoing sessions would defeat the legacy direction-based election.
             for stale in Array(links.values) where !stale.ready && stale.endpointKey == nil && stale.expectedDevice == peer {
@@ -1153,7 +1248,7 @@ final class LocalTransport {
     }
     private func connectDirectPeer(immediate: Bool = false) {
         guard running, let peer = directPeer, peerCount == 0,
-              !links.values.contains(where: { $0.expectedDevice == peer.device }), links.count < 8,
+              !links.values.contains(where: { $0.expectedDevice == peer.device }), outboundOrAuthenticatedCount < 8,
               let port = NWEndpoint.Port(rawValue: peer.port) else { return }
         // Give Bonjour a chance first, then let either side recover a broken connection.
         directAttempts += 1
@@ -1165,9 +1260,14 @@ final class LocalTransport {
         accept(NWConnection(host: "127.0.0.1", port: port, using: Self.parameters()), expected: expected)
     }
     private func accept(_ connection: NWConnection, key: String? = nil, expected: String? = nil) {
-        guard running, links.count < 8 else { connection.cancel(); return }
+        guard running else { connection.cancel(); return }
+        if expected == nil {
+            guard unauthenticatedInboundCount < 8 else { connection.cancel(); return }
+        } else {
+            guard outboundOrAuthenticatedCount < 8 else { connection.cancel(); return }
+        }
         let link = PeerLink(connection: connection, secret: secret, device: device, name: name,
-                            endpointKey: key, expectedDevice: expected)
+                            endpointKey: key, expectedDevice: expected, pinnedDevice: expectedPeerDevice)
         links[link.id] = link
         link.syncPortProvider = { [weak self] in
             guard let listener = self?.listener, case .ready = listener.state else { return nil }
@@ -1181,6 +1281,12 @@ final class LocalTransport {
         }
         link.onReady = { [weak self] link in
             guard let self else { return }
+            if let pinned = self.expectedPeerDevice, link.remote?.device != pinned {
+                link.close(.duplicate); return
+            }
+            if self.links.values.contains(where: { $0.id != link.id && $0.ready && $0.remote?.device != link.remote?.device }) {
+                link.close(.duplicate); return
+            }
             self.connectionIssue = nil
             self.retryWork?.cancel(); self.retryWork = nil; self.retryCount = 0
             self.resetDiscoveryRefresh()

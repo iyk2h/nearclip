@@ -81,6 +81,7 @@ final class PairingLink {
     }
     func start() {
         let deadline = Timer(timeInterval: 120, repeats: false) { [weak self] _ in self?.close() }
+        deadline.tolerance = 1.0
         self.deadline = deadline; RunLoop.main.add(deadline, forMode: .common)
         connection.stateUpdateHandler = { [weak self] state in
             guard let self, !self.closed else { return }
@@ -90,6 +91,7 @@ final class PairingLink {
                     guard let self, self.remoteCommitment == nil else { return }
                     self.close()
                 }
+                preCommit.tolerance = 0.5
                 self.preCommitDeadline = preCommit
                 RunLoop.main.add(preCommit, forMode: .common)
                 do {
@@ -258,6 +260,8 @@ final class NearbyPairing {
                 var found: [String: NearbyMac] = [:]
                 for result in results {
                     guard case .service(let service, _, _, _) = result.endpoint, service.hasPrefix("pair-"), service.count > 42 else { continue }
+                    let hashIndex = service.index(service.endIndex, offsetBy: -37)
+                    guard service[hashIndex] == "#" else { continue }
                     let device = String(service.suffix(36))
                     guard UUID(uuidString: device) != nil, device != self.device else { continue }
                     found[device] = NearbyMac(device: device, name: String(service.dropFirst(5).dropLast(37)), endpoint: result.endpoint)

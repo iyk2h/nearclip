@@ -25,7 +25,7 @@ struct AppVersion: Codable, Equatable, Comparable {
     }
     var label: String { "\(version) · build \(build)" }
     static var current: Self {
-        Self(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.3",
+        Self(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.4",
              build: Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0") ?? 0)
     }
     static func < (lhs: Self, rhs: Self) -> Bool {
