@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4 build 86
+
+- Check Finder files and destination folders in the background so a folder permission prompt does not block mouse input.
+- Ignore late folder approvals after a cancelled drop or a change of connection.
+
 ## 0.4.4 build 85
 
 - Resume file drops after reconnecting. If the destination app changes, attach the received file from NearClip.

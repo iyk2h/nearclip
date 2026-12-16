@@ -208,6 +208,10 @@ func fileTransferTests() throws {
     var imageSource = DragSourceFile(from: board)
     let temporary = imageSource?.url
     try Check.that(temporary?.lastPathComponent == "Image.png" && (try temporary.map { try Data(contentsOf: $0) }) == png, "raw image drag preserves bytes in a private file")
+    let metadata = imageSource!.sizeCheck
+    waitFor { metadata.value != nil }
+    try Check.that(metadata === imageSource?.sizeCheck && metadata.value == png.count,
+                   "periodic Finder callbacks reuse validated source size")
     imageSource = nil
     try Check.that(temporary.map { !FileManager.default.fileExists(atPath: $0.path) } == true, "raw drag source is removed when the transfer releases it")
     board.setString("private", forType: .init("org.nspasteboard.ConcealedType"))
@@ -235,6 +239,19 @@ func fileTransferTests() throws {
     guard let dropDirectory = ReceiveDirectory.finderDrop(at: nested, named: "photo.png", roots: [root]) else {
         throw ClipError.invalid("Finder drop did not pin the selected folder")
     }
+    let early = DropAccess { ReceiveDirectory.finderDrop(at: nested, named: "photo.png", roots: [root]) }
+    waitFor { early.value != nil }
+    var earlyMatch = false
+    early.whenReady { earlyMatch = $0?.matches(nested) == true }
+    try Check.that(earlyMatch, "folder pinned before the offer remains available")
+    let blocked = DispatchSemaphore(value: 0)
+    var abandoned: DropAccess<Int>? = DropAccess { _ = blocked.wait(timeout: .now() + 3); return 1 }
+    var delivered = false
+    abandoned?.whenReady { _ in delivered = true }
+    abandoned = nil
+    blocked.signal()
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    try Check.that(!delivered, "late access cannot revive a cancelled drag")
     try Check.that(dropDirectory.matches(nested), "Finder drop pins a folder below a personal destination")
     try Check.that(ReceiveDirectory.finderDrop(at: root, named: "photo.png", roots: [root]) != nil, "Finder drop accepts the desktop itself")
     try Check.that(ReceiveDirectory.finderDrop(at: root, named: ".profile", roots: [root]) == nil, "hidden incoming names require local approval")
@@ -475,6 +492,24 @@ func mouseSharingTests() throws {
     try Check.that(a.returningFile && a.indicatorPoint.y == 450 && returnID.map(a.isReceivingDrop) == true, "return cursor preserves the relative height and prepares the file")
     _ = b.localKey(action: .modifiers, keyCode: 0); pump()
     try Check.that(a.returningFile && b.returningFile, "an unrecognized flags update cannot discard an accepted return drag")
+    let prompt = DispatchSemaphore(value: 0)
+    var deniedOnMain = false
+    let pending = DropAccess<Int> {
+        guard !Thread.isMainThread, prompt.wait(timeout: .now() + 4) == .success else { return 1 }
+        return nil
+    }
+    pending.whenReady { deniedOnMain = Thread.isMainThread && $0 == nil }
+    // Advance both input clocks beyond the two-second silence limit while
+    // folder access is unresolved. No file has been released yet.
+    for _ in 0..<6 {
+        now = now.addingTimeInterval(0.55)
+        a.tick(now: now); b.tick(now: now); pump()
+    }
+    try Check.that(a.returningFile && b.returningFile && offers == 0 && !deniedOnMain,
+                   "return drag heartbeats continue through slow folder access")
+    prompt.signal()
+    waitFor { deniedOnMain }
+    try Check.that(deniedOnMain && a.enabled && b.enabled, "denied access returns on main without disabling input")
     let folderPoint = CGPoint(x: 220, y: 170)
     _ = a.localMove(point: folderPoint, dx: -9, dy: 1, buttonsDown: true, now: now)
     try Check.that(offers == 0 && returnPoint == nil, "hover cannot commit a returned file")
