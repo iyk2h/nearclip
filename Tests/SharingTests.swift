@@ -245,13 +245,27 @@ func fileTransferTests() throws {
     early.whenReady { earlyMatch = $0?.matches(nested) == true }
     try Check.that(earlyMatch, "folder pinned before the offer remains available")
     let blocked = DispatchSemaphore(value: 0)
-    var abandoned: DropAccess<Int>? = DropAccess { _ = blocked.wait(timeout: .now() + 3); return 1 }
+    let worker = DispatchQueue(label: "nearclip.test.drop-access")
+    var abandoned: DropAccess<Int>? = DropAccess(queue: worker) {
+        _ = blocked.wait(timeout: .now() + 5)
+        return 1
+    }
+    weak var released = abandoned
     var delivered = false
     abandoned?.whenReady { _ in delivered = true }
     abandoned = nil
+    let releasedWhilePending = released == nil
     blocked.signal()
-    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-    try Check.that(!delivered, "late access cannot revive a cancelled drag")
+    // The serial worker enqueues the result on main before this marker.
+    let drained = DispatchSemaphore(value: 0)
+    worker.async { DispatchQueue.main.async { drained.signal() } }
+    var finished = false
+    waitFor {
+        finished = finished || drained.wait(timeout: .now()) == .success
+        return finished
+    }
+    try Check.that(releasedWhilePending, "pending access does not retain a cancelled drag")
+    try Check.that(finished && !delivered, "late access cannot revive a cancelled drag")
     try Check.that(dropDirectory.matches(nested), "Finder drop pins a folder below a personal destination")
     try Check.that(ReceiveDirectory.finderDrop(at: root, named: "photo.png", roots: [root]) != nil, "Finder drop accepts the desktop itself")
     try Check.that(ReceiveDirectory.finderDrop(at: root, named: ".profile", roots: [root]) == nil, "hidden incoming names require local approval")
