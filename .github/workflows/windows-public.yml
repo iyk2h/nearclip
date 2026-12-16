@@ -1,0 +1,62 @@
+name: Windows public download
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [updates/windows.json, .github/workflows/windows-public.yml]
+permissions:
+  contents: read
+jobs:
+  public:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download both assets and check pinned SHA-256
+        shell: pwsh
+        run: |
+          $feed = Get-Content updates/windows.json -Raw | ConvertFrom-Json
+          $meta = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($feed.payload)) | ConvertFrom-Json
+          $url = 'https://github.com/iyk2h/nearclip/releases/download'
+          $folder = Join-Path $env:RUNNER_TEMP "다운로드 폴더"
+          New-Item -Type Directory $folder | Out-Null
+          $exe = Join-Path $folder 'NearClip (1).exe'
+          foreach ($tag in @("windows-v$($meta.version)-preview$($meta.preview)",'windows-preview')) {
+            curl.exe -fLsS --retry 3 "$url/$tag/NearClip.exe" -o $exe
+            if ($LASTEXITCODE -or (Get-FileHash $exe).Hash -ne $meta.sha256) { throw "Wrong asset on $tag" }
+          }
+          "TEST_EXE=$exe" >> $env:GITHUB_ENV
+          "PREVIEW=$($meta.preview)" >> $env:GITHUB_ENV
+          Get-AuthenticodeSignature $exe | Select-Object Status,StatusMessage
+      - name: Launch twice and check the actual update button
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          function Find-Control($root,$name) {
+            $filter=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,$name)
+            $root.FindFirst([Windows.Automation.TreeScope]::Descendants,$filter)
+          }
+          foreach ($attempt in 1..2) {
+            $p = Start-Process -FilePath $env:TEST_EXE -PassThru
+            try {
+              if (!$p.WaitForInputIdle(30000)) { throw "Window timeout" }
+              Start-Sleep -Seconds 2
+              $p.Refresh()
+              if ($p.MainWindowTitle -notlike "*Windows preview $env:PREVIEW*" -or !$p.Responding) { throw "No responsive main window" }
+              $root=[Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+              if (!(Find-Control $root 'Pair')) { throw "Missing Pair" }
+              $button=Find-Control $root 'Check for Updates'
+              $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+              for ($i=0;$i -lt 25;$i++){
+                Start-Sleep -Seconds 1
+                $texts=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition) | ForEach-Object {
+                  $_.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty)
+                }
+                if ("$texts" -like '*up to date*') { break }
+              }
+              if ($i -ge 25) { throw "Update check failed. $texts" }
+              Write-Host "Run $attempt. Pair and signed update check OK."
+              $p.CloseMainWindow() | Out-Null
+              if (!$p.WaitForExit(10000)) { throw "Exit timeout" }
+            } finally { if (!$p.HasExited) { $p.Kill() } }
+          }
