@@ -646,12 +646,12 @@ func mousePacingTests() throws {
     try Check.that(!cache.refresh(), "display enumeration order does not end a session")
     let base = Date(timeIntervalSinceReferenceDate: 10)
     var push = EdgePush()
-    try Check.that(push.advance(delta: 200, at: base) < 1 && push.advance(delta: 20, at: base.addingTimeInterval(0.016)) < 1 &&
-                   push.advance(delta: 20, at: base.addingTimeInterval(0.032)) == 1,
-                   "a deliberate edge push crosses in 32 ms; the initial impact alone cannot cross")
+    try Check.that(push.advance(delta: 200, at: base) < 1 && push.advance(delta: 20, at: base.addingTimeInterval(0.008)) < 1 &&
+                   push.advance(delta: 20, at: base.addingTimeInterval(0.017)) == 1,
+                   "a deliberate edge push crosses in 17 ms; the initial impact alone cannot cross")
     push = EdgePush()
     try Check.that(push.advance(delta: 1, at: base) < 1 && push.advance(delta: 1, at: base.addingTimeInterval(0.04)) < 1 &&
-                   push.advance(delta: 1, at: base.addingTimeInterval(0.16)) == 1, "light pressure keeps the usual dwell")
+                   push.advance(delta: 1, at: base.addingTimeInterval(0.101)) == 1, "light pressure needs a sustained 100 ms dwell")
     try Check.that(push.advance(delta: 20, at: base.addingTimeInterval(2)) < 1, "separate edge contacts cannot combine")
 
     let mouse = MouseSharing(local: "A", native: false)
@@ -705,13 +705,13 @@ func mousePacingTests() throws {
     try enter()
     _ = mouse.localMove(point: .zero, dx: 1, dy: 2, now: now)
     try Check.that(sent.count == 1 && sent[0].dx == 1, "first cursor movement is sent without waiting for a timer tick")
-    for step in 1...8 {
+    for step in 1...9 {
         _ = mouse.localMove(point: .zero, dx: 1, dy: 2, now: now.addingTimeInterval(Double(step) / 1000))
     }
-    try Check.that(sent.count == 1, "1000 Hz device burst is coalesced within one 120 Hz update interval")
+    try Check.that(sent.map(\.dx) == [1, 4, 4], "1000 Hz motion flushes every four milliseconds under sustained load")
     mouse.tick(now: now.addingTimeInterval(0.009))
     var moves = sent.filter { $0.action == .move }
-    try Check.that(moves.count == 2 && moves.reduce(0) { $0 + $1.dx } == 9 && moves.reduce(0) { $0 + $1.dy } == 18,
+    try Check.that(moves.count == 4 && moves.reduce(0) { $0 + $1.dx } == 10 && moves.reduce(0) { $0 + $1.dy } == 20,
                    "timer drains the final movement sample without dropping distance")
     now = now.addingTimeInterval(0.010)
     _ = mouse.localMove(point: .zero, dx: 3, dy: 0, now: now)

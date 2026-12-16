@@ -1,4 +1,5 @@
 import Carbon
+import Compression
 import Foundation
 
 struct ConnectedPeer {
@@ -14,6 +15,7 @@ struct ConnectedPeer {
 }
 
 enum SharingFeature {
+    static let compressedFiles = "file-lz4-raw-v1"
     static let resume = "file-resume-v1"
     static let files = "files-v1"
     static let bulk = "binary-bulk-v1"
@@ -34,7 +36,7 @@ enum SharingFeature {
     static let inputDiagnostics = "input-diagnostics-v1"
     static let idleUpdate = "idle-update-v1"
     static let dropReceipt = "drop-receipt-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt, bulk, resume]
+    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt, bulk, resume, compressedFiles]
     static let maxPacket = 128 * 1024
 }
 
@@ -336,6 +338,17 @@ struct KeyboardPacket: Codable {
 
 // Binary blocks share the parent session's authentication and sequence. Keep
 // metadata small and portable while sending the actual bytes without Base64.
+struct FileCompressionPolicy {
+    private var incompressible: UUID?
+    mutating func record(_ id: UUID, compressed: Bool) {
+        incompressible = compressed ? nil : id
+    }
+    func shouldTry(_ id: UUID, offset: Int64) -> Bool {
+        // Probe again every 8 MiB in case the content type changes.
+        id != incompressible || offset % Int64(32 * BulkBlock.capacity) == 0
+    }
+}
+
 struct BulkBlock {
     static let capacity = 256 * 1024
     static let maxHeader = 512
@@ -357,10 +370,31 @@ struct BulkBlock {
         return Self(header: header, bytes: payload.data.dropFirst(offset).prefix(capacity))
     }
 
-    func encoded() throws -> Data {
+    // A negotiated file block can set bit 15 of the metadata length. The
+    // metadata then precedes a big-endian UInt32 size and one raw LZ4 block.
+    // Offsets, receipts, and file hashes always refer to uncompressed bytes.
+    func encoded(compressFiles: Bool = false) throws -> Data {
         let metadata = try JSONEncoder().encode(header)
         guard metadata.count <= Self.maxHeader, (1...Self.capacity).contains(bytes.count) else {
             throw ClipError.invalid(ui("Invalid sharing message."))
+        }
+        if compressFiles, case .file = header, bytes.count >= 4096 {
+            let prefix = 2 + metadata.count + 4
+            let budget = bytes.count - bytes.count / 8 - 4
+            var result = Data(count: prefix + budget)
+            let count = result.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
+                bytes.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                    compression_encode_buffer(dst.baseAddress!.advanced(by: prefix).assumingMemoryBound(to: UInt8.self),
+                        budget, src.baseAddress!.assumingMemoryBound(to: UInt8.self), src.count, nil, COMPRESSION_LZ4_RAW)
+                }
+            }
+            if count > 0 {
+                result.count = prefix + count
+                withUnsafeBytes(of: (UInt16(metadata.count) | 0x8000).bigEndian) { result.replaceSubrange(0..<2, with: $0) }
+                result.replaceSubrange(2..<(prefix - 4), with: metadata)
+                withUnsafeBytes(of: UInt32(bytes.count).bigEndian) { result.replaceSubrange((prefix - 4)..<prefix, with: $0) }
+                return result
+            }
         }
         var block = Data(capacity: 2 + metadata.count + bytes.count)
         withUnsafeBytes(of: UInt16(metadata.count).bigEndian) { block.append(contentsOf: $0) }
@@ -369,14 +403,34 @@ struct BulkBlock {
         return block
     }
 
-    static func decode(_ block: Data) throws -> Self {
+    static func decode(_ block: Data, allowCompression: Bool = false) throws -> Self {
         guard block.count > 2 else { throw ClipError.invalid(ui("Invalid sharing message.")) }
-        let length = block.withUnsafeBytes { Int($0.loadUnaligned(as: UInt16.self).bigEndian) }
+        let field = block.withUnsafeBytes { $0.loadUnaligned(as: UInt16.self).bigEndian }
+        let length = Int(field & 0x7fff)
         guard (1...maxHeader).contains(length), (1...capacity).contains(block.count - 2 - length) else {
             throw ClipError.invalid(ui("Invalid sharing message."))
         }
         let header = try JSONDecoder().decode(Header.self, from: block.dropFirst(2).prefix(length))
-        return Self(header: header, bytes: block.dropFirst(2 + length))
+        let body = block.dropFirst(2 + length)
+        guard field & 0x8000 != 0 else { return Self(header: header, bytes: body) }
+        guard allowCompression, case .file = header, body.count > 4 else {
+            throw ClipError.invalid(ui("Invalid sharing message."))
+        }
+        let size = body.withUnsafeBytes { Int($0.loadUnaligned(as: UInt32.self).bigEndian) }
+        guard (4096...capacity).contains(size), body.count <= size - size / 8 else {
+            throw ClipError.invalid(ui("Invalid sharing message."))
+        }
+        // One spare byte distinguishes an oversized expansion from an exact fit.
+        var plain = Data(count: size + 1)
+        let decoded = plain.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
+            body.dropFirst(4).withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                compression_decode_buffer(dst.baseAddress!.assumingMemoryBound(to: UInt8.self), dst.count,
+                    src.baseAddress!.assumingMemoryBound(to: UInt8.self), src.count, nil, COMPRESSION_LZ4_RAW)
+            }
+        }
+        guard decoded == size else { throw ClipError.invalid(ui("Invalid sharing message.")) }
+        plain.count = size
+        return Self(header: header, bytes: plain)
     }
 }
 

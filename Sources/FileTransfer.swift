@@ -168,6 +168,7 @@ final class FileTransferWorker {
         var hash = SHA256()
         var offset: Int64 = 0
         let stamp: FileStamp?
+        var transferStart = 0.0
         var confirmed: Int64 = 0
         var confirmedHash = SHA256()
         var pending: [(end: Int64, hash: SHA256, sent: TimeInterval)] = []
@@ -405,7 +406,12 @@ final class FileTransferWorker {
                 onReceiveFinished?(message.id, true)
                 status(ui("File saved · ") + destination.lastPathComponent, progress: 1); onComplete?(destination)
             case .complete:
-                guard outgoing?.finishing == true else { throw ClipError.invalid(ui("Unexpected transfer completion.")) }
+                guard let job = outgoing, job.finishing else { throw ClipError.invalid(ui("Unexpected transfer completion.")) }
+                let duration = ProcessInfo.processInfo.systemUptime - job.transferStart
+                if duration > 0 {
+                    let rate = Int(Double(job.confirmed) / duration / 1000)
+                    transferLog.notice("file_verified elapsed_ms=\(Int(duration * 1000), privacy: .public) rate_kB_s=\(rate, privacy: .public)")
+                }
                 outgoing = nil
                 if let batch = selection { selection?.remaining = batch.remaining.dropFirst(); advance() }
                 else { status(ui("File saved on the other Mac."), progress: 1); onComplete?(nil) }
@@ -415,6 +421,7 @@ final class FileTransferWorker {
         } catch { if self.peer == peer, activeID == message.id { fail(error.localizedDescription) } }
     }
     private func sendChunks(_ job: Outgoing) throws {
+        if job.transferStart == 0 { job.transferStart = ProcessInfo.processInfo.systemUptime }
         let size = job.offer.size!
         let capacity = job.offer.bulk == true ? BulkBlock.capacity : FilePacket.chunkSize
         while outgoing === job && job.pending.count < min(job.chunkWindow, job.window.limit, job.window.inputLimit) && job.offset < size {

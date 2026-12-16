@@ -298,6 +298,8 @@ private func oneWayDiscoveryRecovery(code: String) throws {
     waitFor({ secondary.separateInputPeerCount == 1 && primary.separateInputPeerCount == 1 }, seconds: 7)
     try Check.that(secondary.separateInputPeerCount == 1 && primary.separateInputPeerCount == 1,
                    "one-sided discovery restores input even when only the secondary Mac can dial")
+    try Check.that(ProcessInfo.processInfo.systemUptime - started < 3,
+                   "live discovery skips the 4.5 second saved-address fallback")
     print("MEASURE: one-sided discovery \(Int((ProcessInfo.processInfo.systemUptime - started) * 1000)) ms on local TCP")
     try Check.that(verified.count == 1 && verified.first?.port == secondaryPort.rawValue && verified.first?.device == secondary.device,
                    "an incoming parent learns the authenticated listening port, never the ephemeral source port")

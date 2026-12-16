@@ -139,7 +139,11 @@ final class PeerLink {
     private let advertisedFeatures: [String]
     private var sending = false
     private var inputFramesInFlight = 0
-    private var featureQueue: [(String, Data, (Bool) -> Void, TimeInterval)] = []
+    private var featureQueue: [(String, Data, (Bool) -> Void, TimeInterval, BulkBlock?)] = []
+    private var bulkInFlight = 0
+    private var compressionPolicy = FileCompressionPolicy()
+    private var readingFrame = false
+    private var decodingFrames = 0
     private(set) var features: Set<String> = []
     private(set) var peerOSMajor: Int?
     var onFeature: ((PeerLink, FeaturePacket) -> Void)?
@@ -440,6 +444,7 @@ final class PeerLink {
         let remaining = size - partial.count
         connection.receive(minimumIncompleteLength: remaining, maximumLength: remaining) { [weak self] data, _, complete, error in
             guard let self, !self.closed else { return }
+            if partial.isEmpty, let data, data.count == size { completion(data); return }
             var all = partial
             if let data { all.append(data) }
             if all.count == size { completion(all) }
@@ -448,11 +453,14 @@ final class PeerLink {
         }
     }
     private func readFrame() {
+        guard !closed, !readingFrame, decodingFrames < 2 else { return }
+        readingFrame = true
         readExactly(4) { [weak self] header in
             guard let self else { return }
             do {
                 let count = try Framing.length(header, limit: self.authenticated && !self.inputOnly ? Framing.maxFrame : 4096)
                 self.readExactly(count) { [weak self] body in
+                    self?.readingFrame = false
                     self?.processFrame(body)
                 }
             } catch { self.close(.invalidFrame) }
@@ -467,12 +475,17 @@ final class PeerLink {
             return
         }
         let allowBulk = supportsBulk
+        let compressed = features.contains(SharingFeature.compressedFiles)
+        // Overlap one socket read with the serial decoder. Never read ahead
+        // across the handshake or while decoding a large legacy clipboard.
+        decodingFrames += 1
+        if allowBulk && data.count <= BulkBlock.maxEncodedSize + 64 { readFrame() }
         decodingQueue.async { [weak self, bulkReceiver] in
             let start = ProcessInfo.processInfo.systemUptime
             let result = Result { () throws -> BulkReceiver.Delivery in
                 let envelope = try cipher.open(data, allowBulk: allowBulk)
                 if envelope.kind == "bulk", let data = envelope.data {
-                    return try bulkReceiver.receive(BulkBlock.decode(data), from: remote.device)
+                    return try bulkReceiver.receive(BulkBlock.decode(data, allowCompression: compressed), from: remote.device)
                 }
                 if envelope.kind == "clip" || envelope.kind == "clip-cancel" { bulkReceiver.discard() }
                 return .message(envelope)
@@ -480,6 +493,7 @@ final class PeerLink {
             let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - start) * 1000)
             DispatchQueue.main.async {
                 guard let self, !self.closed else { return }
+                self.decodingFrames -= 1
                 if elapsedMS >= 16 { self.logger.notice("frame_decode_slow elapsed_ms=\(elapsedMS, privacy: .public)") }
                 do {
                     switch try result.get() {
@@ -624,23 +638,23 @@ final class PeerLink {
                let offset = file.offset, let bytes = file.bytes {
                 try packet.validate()
                 let block = BulkBlock(header: .file(id: file.id, offset: offset, dragImage: packet.dragImage != nil), bytes: bytes)
-                enqueue(kind: "bulk", data: try block.encoded(), completion: completion)
+                enqueue(kind: "bulk", data: Data(), block: block, completion: completion)
             } else {
                 enqueue(kind: "feature", data: try packet.encoded(), completion: completion)
             }
         } catch { completion(false) }
     }
-    private func enqueue(kind: String, data: Data, completion: @escaping (Bool) -> Void) {
-        guard ready, !closed, featureQueue.count + inputFramesInFlight < 32 else { completion(false); return }
-        featureQueue.append((kind, data, completion, ProcessInfo.processInfo.systemUptime))
+    private func enqueue(kind: String, data: Data, block: BulkBlock? = nil, completion: @escaping (Bool) -> Void) {
+        guard ready, !closed, featureQueue.count + inputFramesInFlight + bulkInFlight < 32 else { completion(false); return }
+        featureQueue.append((kind, data, completion, ProcessInfo.processInfo.systemUptime, block))
         peakQueueDepth = max(peakQueueDepth, featureQueue.count); flush()
     }
     private func flush() {
         if inputOnly { flushInput(); return }
-        guard !sending, !closed, authenticated, let cipher else { return }
+        guard !sending, bulkInFlight < 2, !closed, authenticated, let cipher else { return }
         // Interleave copies with a long file stream. Control frames keep their place.
         if !featureQueue.isEmpty && !(lastFrameWasFile && pendingClip != nil && featureQueue.first?.0 == "bulk") {
-            let (kind, data, reply, queuedAt) = featureQueue.removeFirst(); sending = true
+            let (kind, data, reply, queuedAt, block) = featureQueue.removeFirst(); sending = true
             lastFrameWasFile = kind == "bulk"
             let uptime = ProcessInfo.processInfo.systemUptime
             let waitMS = (uptime - queuedAt) * 1000
@@ -649,7 +663,32 @@ final class PeerLink {
                 lastSlowQueueLog = uptime
                 logger.notice("send_queue_slow wait_ms=\(Int(waitMS), privacy: .public) remaining=\(self.featureQueue.count, privacy: .public)")
             }
+            if let block, case let .file(id, offset, _) = block.header,
+               features.contains(SharingFeature.compressedFiles), compressionPolicy.shouldTry(id, offset: offset) {
+                // Reserve the outbound sequence until this frame is submitted.
+                // Encode the next block while the socket drains its predecessor.
+                clipboardEncodingQueue.async { [weak self] in
+                    let result = Result { () throws -> (Data, Bool) in
+                        let payload = try block.encoded(compressFiles: true)
+                        return (try Framing.encode(cipher.seal(kind: kind, data: payload)), payload.first! & 0x80 != 0)
+                    }
+                    DispatchQueue.main.async {
+                        guard let self, !self.closed else { reply(false); return }
+                        self.sending = false
+                        guard case .success(let (frame, packed)) = result else { reply(false); self.close(.invalidFrame); return }
+                        self.compressionPolicy.record(id, compressed: packed)
+                        self.submitBulk(frame, reply: reply)
+                    }
+                }
+                return
+            }
             do {
+                if let block {
+                    let frame = try Framing.encode(cipher.seal(kind: kind, data: block.encoded()))
+                    sending = false
+                    submitBulk(frame, reply: reply)
+                    return
+                }
                 let frame = try Framing.encode(cipher.seal(kind: kind, data: data))
                 connection.send(content: frame, completion: .contentProcessed { [weak self] error in
                     guard let self else { reply(false); return }
@@ -693,13 +732,25 @@ final class PeerLink {
             }
         }
     }
+    private func submitBulk(_ frame: Data, reply: @escaping (Bool) -> Void) {
+        bulkInFlight += 1
+        connection.send(content: frame, completion: .contentProcessed { [weak self] error in
+            guard let self else { reply(false); return }
+            self.bulkInFlight -= 1
+            if error != nil { self.close(.networkFailure) }
+            reply(error == nil && !self.closed)
+            self.flush()
+        })
+        flush()
+    }
+
     private func flushInput() {
         // Submit small frames in sequence without waiting for each socket-send
         // completion. Bound both the window and total queue; never reorder a
         // modifier, click, key release, gesture boundary, or session transition.
         guard ready, !closed, let cipher else { return }
         while inputFramesInFlight < 4, !featureQueue.isEmpty, !closed {
-            let (kind, data, reply, queuedAt) = featureQueue.removeFirst()
+            let (kind, data, reply, queuedAt, _) = featureQueue.removeFirst()
             let waitMS = (ProcessInfo.processInfo.systemUptime - queuedAt) * 1000
             maxQueueWaitMS = max(maxQueueWaitMS, waitMS)
             if kind == "feature" { measurements.queueWait(waitMS) }
@@ -768,6 +819,10 @@ final class LocalTransport {
     private var preferredPort: UInt16
     private var directPeer: DirectPeer?
     private var directAttempts = 0
+    // A live discovery result is stronger than a possibly obsolete saved
+    // address. Keep the old direct-only grace period for legacy dialers.
+    private static let discoveryGrace: TimeInterval = 0.4
+    private var discoveryFallbackAt: TimeInterval = 0
     private var directFallbackAt: TimeInterval = 0
     private var directFallbackWork: DispatchWorkItem?
     private var nextDiscoveryRefresh: TimeInterval = 0
@@ -807,7 +862,9 @@ final class LocalTransport {
         // The lower identity owns startup dialing, just as it owns Bonjour and
         // input dialing. Let legacy peers finish their four-second retry before
         // the other side falls back to a direct connection.
-        directFallbackAt = ProcessInfo.processInfo.systemUptime + 4.5
+        let started = ProcessInfo.processInfo.systemUptime
+        discoveryFallbackAt = started + Self.discoveryGrace
+        directFallbackAt = started + 4.5
         let fallback = DispatchWorkItem { [weak self] in
             self?.directFallbackWork = nil
             self?.connectDiscovered()
@@ -873,6 +930,7 @@ final class LocalTransport {
         guard running else { return }
         recoveryWork?.cancel(); recoveryWork = nil
         if refreshDiscovery && peerCount == 0 {
+            discoveryFallbackAt = 0
             directFallbackAt = 0
             refreshNetworkServices()
         }
@@ -990,10 +1048,10 @@ final class LocalTransport {
         for (key, (endpoint, peer)) in endpoints {
             // Discovery can be one-sided. After the startup grace period the
             // other Mac may also dial. onReady resolves simultaneous dials.
-            guard device < peer || ProcessInfo.processInfo.systemUptime >= directFallbackAt,
+            guard device < peer || ProcessInfo.processInfo.systemUptime >= discoveryFallbackAt,
                   !links.values.contains(where: {
                 $0.endpointKey == key || ($0.ready && $0.remote?.device == peer) ||
-                ($0.expectedDevice == peer && $0.connectingFor < 0.75)
+                ($0.expectedDevice == peer && $0.connectingFor < Self.discoveryGrace - 0.05)
             }), links.count < 8 else { continue }
             // Replace only the stale outbound direct attempt. Two concurrent
             // outgoing sessions would defeat the legacy direction-based election.
@@ -1013,11 +1071,12 @@ final class LocalTransport {
         let work = DispatchWorkItem { [weak self] in
             self?.routeRaceWork = nil; self?.connectDiscovered()
         }
-        routeRaceWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
+        routeRaceWork = work; DispatchQueue.main.asyncAfter(deadline: .now() + Self.discoveryGrace, execute: work)
     }
     private func retrySoon(preferSaved: Bool) {
         guard running, peerCount == 0, retryWork == nil else { return }
-        let delay = min(4.0, 0.5 * pow(2, Double(min(retryCount, 3))))
+        // One quick retry for a peer restarting or roaming, then the previous backoff.
+        let delay = retryCount == 0 ? 0.15 : min(4.0, 0.5 * pow(2, Double(min(retryCount, 3))))
         retryCount += 1
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.running else { return }

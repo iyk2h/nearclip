@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4 build 87
+
+- Start switching Macs sooner when you push the pointer against a screen edge. Send frequent mouse movements in smaller batches.
+- Reconnect sooner when only one Mac finds the other or a saved address stops responding.
+- Compress file blocks that save at least 12.5% and skip most compression attempts on ZIP archives and other dense files. Both Macs need build 87 for compression.
+
 ## 0.4.4 build 86
 
 - Check Finder files and destination folders in the background so a folder permission prompt does not block mouse input.
