@@ -5,6 +5,9 @@ static class Checks
     public static int Run()
     {
         try{
+            var signature=Convert.FromBase64String("acFryKnsZA9CWd/AcXOZeYEu6t7MqKBrcD5TUu+jtWV3VRLzwb530zXKkjkzX1eY4AtF+FtYYPj2esplcTaaAQ==");
+            Require(Updates.Signed("NearClip Windows x64 update v1"u8.ToArray(),signature));
+            Require(!Updates.Signed("NearClip Windows x64 update v2"u8.ToArray(),signature));
             const string mac="한글 MacBook\u00a0Pro / 🖥 \\u00a0";
             Require(Encoding.UTF8.GetString(Codec.Canon(mac))=="\"한글 MacBook\u00a0Pro \\/ 🖥 \\\\u00a0\"");
             using var stream=typeof(Checks).Assembly.GetManifestResourceStream("vector")!;
@@ -18,6 +21,19 @@ static class Checks
             Require(!Transfer.Safe("../secret") && !Transfer.Safe("NUL.txt") && !Transfer.Safe("file:stream") && Transfer.Safe("사진.png"));
             var dir=Directory.CreateTempSubdirectory();
             try{
+                var original=Path.Combine(dir.FullName,"app.exe");
+                var stage=original+".download";
+                var previous=original+".previous";
+                File.WriteAllText(original,"old");
+                var sample=new ReleaseInfo("nearclip-win-x64-v1","0.2.0",4,3,Convert.ToHexString(SHA256.HashData("new"u8)));
+                File.WriteAllText(stage,"bad");
+                try{Updates.Replace(original,stage,previous,sample,()=>{});return 4;}catch(CryptographicException){}
+                Require(File.ReadAllText(original)=="old");
+                File.WriteAllText(stage,"new");
+                try{Updates.Replace(original,stage,previous,sample,()=>throw new IOException());return 5;}catch(IOException){}
+                Require(File.ReadAllText(original)=="old");
+                Updates.Replace(original,stage,previous,sample,()=>{});
+                Require(File.ReadAllText(original)=="new" && File.ReadAllText(previous)=="old");
                 var src=Path.Combine(dir.FullName,"test.bin");
                 var dest=src+".received";
                 var data=RandomNumberGenerator.GetBytes(200003);

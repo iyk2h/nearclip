@@ -9,12 +9,16 @@ static class Program
         ApplicationConfiguration.Initialize();
         if(args.Contains("--self-test"))return Checks.Run();
         using var mutex=new Mutex(true,@"Local\NearClipWindows",out var first);
+        if(!first && args is ["--updated",_]){
+            try{first=mutex.WaitOne(15000);}catch(AbandonedMutexException){first=true;}
+        }
         if(!first){ MessageBox.Show("NearClip is already running.");return 0; }
+        if(args is ["--updated",var id]) Updates.Cleanup(id);
         Application.Run(new Home());return 0;
     }
 }
 
-sealed class Home : Form
+sealed partial class Home : Form
 {
     [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
     static readonly string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NearClip","pair.dat");
@@ -45,7 +49,7 @@ sealed class Home : Form
     }
     public Home()
     {
-        Text="NearClip   /   Windows preview 2";
+        Text="NearClip   /   Windows preview 3";
         Font=new("Segoe UI",10);BackColor=Color.White;
         ClientSize=new(740,660);MinimumSize=new(640,600);StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -54,7 +58,7 @@ sealed class Home : Form
         void Add(Control c,SizeType size=SizeType.AutoSize,float height=0){
             int row=box.RowCount++;box.RowStyles.Add(new(size,height));box.Controls.Add(c,0,row);
         }
-        Add(status);
+        Add(Row(status,update)); update.Click+=async(_,_)=>await UpdateApp();
         Add(new Label{AutoSize=true,Padding=new(0,8,0,8),Text="Mac → Pair Another Mac… → Can't see your Mac?  Use its IP and port.\r\nConfirm the same six digits on both screens. This replaces the Mac’s current pairing."});
         Add(Row(address,connect,forget));
         Add(Row(clipboard,input));
