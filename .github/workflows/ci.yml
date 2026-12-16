@@ -1,5 +1,12 @@
 name: macOS checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    # The release script publishes the feed and download link after testing the tag.
+    paths-ignore:
+      - README.md
+      - updates/appcast.xml
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

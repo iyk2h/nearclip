@@ -10,8 +10,10 @@ final class DropAccess<Value> {
     private var finished = false
     private var completion: ((Value?) -> Void)?
 
-    init(_ check: @escaping () -> Value?) {
-        DispatchQueue.global(qos: .userInitiated).async {
+    init(queue: DispatchQueue = .global(qos: .userInitiated), _ check: @escaping () -> Value?) {
+        // Capturing self in the outer closure would keep a cancelled request
+        // alive while the main queue starts delivering the result.
+        queue.async { [weak self] in
             let result = check()
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }

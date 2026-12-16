@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4 build 90
+
+- Release cancelled Finder drags while folder access is pending. Ignore any result that arrives after cancellation.
+
 ## 0.4.4 build 89
 
 - Align the two Macs vertically in Screen Layout. The teal marks show the shared portion of the display edges. Pointers and files keep their height when crossing. Update both Macs to use this feature.
