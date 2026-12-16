@@ -14,7 +14,7 @@ static class Desktop
     [DllImport("user32.dll")]static extern uint SendInput(uint n,ref Input input,int size);
     static bool Post(Input i)=>SendInput(1,ref i,Marshal.SizeOf<Input>())==1;
     public static bool Press(int key,bool down)=>Post(new(){type=1,data=new(){key=new(){
-        vk=(ushort)key,flags=(down?0:2)|(key is >=33 and <=46?1:0)}}});
+        vk=(ushort)key,flags=(down?0:2)|(key is >=33 and <=46 or 91 or 92?1:0)}}});
     public static bool MouseEvent(int flags,int data=0)=>Post(new(){data=new(){mouse=new(){flags=flags,data=data}}});
     public static readonly Dictionary<int,int> KeysByCode=new(){
         [0]='A',[1]='S',[2]='D',[3]='F',[4]='H',[5]='G',[6]='Z',[7]='X',[8]='C',[9]='V',
@@ -22,8 +22,11 @@ static class Desktop
         [20]='3',[21]='4',[22]='6',[23]='5',[24]=187,[25]='9',[26]='7',[27]=189,[28]='8',
         [29]='0',[30]=221,[31]='O',[32]='U',[33]=219,[34]='I',[35]='P',[36]=13,[37]='L',
         [38]='J',[39]=222,[40]='K',[41]=186,[42]=220,[43]=188,[44]=191,[45]='N',[46]='M',
-        [47]=190,[48]=9,[49]=32,[50]=192,[51]=8,[53]=27,[56]=16,[58]=18,[59]=17,
-        [115]=36,[116]=33,[117]=46,[119]=35,[121]=34,[123]=37,[124]=39,[125]=40,[126]=38
+        [47]=190,[48]=9,[49]=32,[50]=192,[51]=8,[53]=27,
+        [54]=92,[55]=91,[56]=16,[57]=20,[58]=18,[59]=17,
+        [96]=116,[97]=117,[98]=118,[99]=114,[100]=119,[101]=120,[103]=122,[109]=121,[111]=123,
+        [115]=36,[116]=33,[117]=46,[118]=115,[119]=35,[120]=113,[121]=34,[122]=112,
+        [123]=37,[124]=39,[125]=40,[126]=38
     };
     public static readonly Dictionary<int,int> CodeByKey=KeysByCode.ToDictionary(x=>x.Value,x=>x.Key);
 }
@@ -33,27 +36,42 @@ sealed class ControlPad : Form
     public Action<string,int,int,int>? Motion;
     public Action<int,bool>? Stroke;
     public bool Placing;
+    readonly System.Windows.Forms.Timer moveTimer=new(){Interval=8};
+    int pendingDx,pendingDy;
+    long lastMoveSent;
     public ControlPad()
     {
         Text="Controlling Mac    ·    Esc to return";
         Size=new(500,200);StartPosition=FormStartPosition.CenterParent;
         BackColor=Color.FromArgb(23,43,50);ForeColor=Color.White;
         ShowInTaskbar=false;
+        moveTimer.Tick+=(_,_)=>FlushMotion();
         Deactivate+=(_,_)=>Close();
         Shown+=(_,_)=>{Cursor.Hide();Cursor.Position=Center;};
-        FormClosed+=(_,_)=>Cursor.Show();
+        FormClosed+=(_,_)=>{moveTimer.Stop();moveTimer.Dispose();pendingDx=pendingDy=0;Cursor.Show();};
         MouseMove+=(_,e)=>{
             var c=Center;
             var pt=PointToScreen(e.Location);
             if(pt==c)return;
-            Motion?.Invoke("move",pt.X-c.X,pt.Y-c.Y,0);
+            pendingDx+=pt.X-c.X;pendingDy+=pt.Y-c.Y;
             if(Visible) Cursor.Position=c;
+            if(Environment.TickCount64-lastMoveSent>=8) FlushMotion();
+            else if(!moveTimer.Enabled) moveTimer.Start();
         };
         MouseDown+=(_,e)=>Button(e,"down");
         MouseUp+=(_,e)=>Button(e,"up");
-        MouseWheel+=(_,e)=>Motion?.Invoke("scroll",0,e.Delta/2,0);
+        MouseWheel+=(_,e)=>{FlushMotion();Motion?.Invoke("scroll",0,e.Delta/2,0);};
     }
-    void Button(MouseEventArgs e,string action)=>Motion?.Invoke(action,0,0,e.Button==MouseButtons.Left?0:e.Button==MouseButtons.Right?1:2);
+    void FlushMotion()
+    {
+        moveTimer.Stop();
+        if(pendingDx==0 && pendingDy==0)return;
+        int dx=pendingDx,dy=pendingDy;
+        pendingDx=pendingDy=0;
+        lastMoveSent=Environment.TickCount64;
+        Motion?.Invoke("move",dx,dy,0);
+    }
+    void Button(MouseEventArgs e,string action){FlushMotion();Motion?.Invoke(action,0,0,e.Button==MouseButtons.Left?0:e.Button==MouseButtons.Right?1:2);}
     Point Center=>PointToScreen(new(ClientSize.Width/2,ClientSize.Height/2));
     protected override void OnPaint(PaintEventArgs e)=>TextRenderer.DrawText(e.Graphics,
         Placing?"Click once to drop on the Mac. Esc cancels.":"Mouse and keyboard → Mac\r\nPress Esc to return to Windows",Font,ClientRectangle,ForeColor,
@@ -64,14 +82,14 @@ sealed class ControlPad : Form
         if(m.Msg is not (256 or 257 or 260 or 261))return false;
         int vk=(int)m.WParam;
         if(vk==27){Close();return true;}
-        if(Desktop.CodeByKey.TryGetValue(vk,out var code))Stroke?.Invoke(code,m.Msg is 256 or 260);
+        if(Desktop.CodeByKey.TryGetValue(vk,out var code)){FlushMotion();Stroke?.Invoke(code,m.Msg is 256 or 260);}
         return true;
     }
     protected override bool ProcessCmdKey(ref Message m,Keys keyData)=>ForwardKey(ref m)||base.ProcessCmdKey(ref m,keyData);
     protected override void WndProc(ref Message m){if(!ForwardKey(ref m))base.WndProc(ref m);}
 }
 
-sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log)
+sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log,bool allowSecureKeyboard=false)
 {
     bool enabled,remote,receiving,secure;
     string? token,placing;
@@ -92,7 +110,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         send(new{mouse=new{kind="layout",dx=0,dy=0,button=0,clicks=1,flags=0,layout}});
     }
     long heard,beat;
-    double x,y;
+    double x,y,scrollX,scrollY;
     ControlPad? pad;
     readonly HashSet<int> held=new(),buttons=new(),outKeys=new();
     int flags;
@@ -124,6 +142,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(!Active)return;
         if(notify)Mouse("leave");
         token=placing=null;receiving=fromMac=waitingDrop=false;
+        scrollX=scrollY=0;
         foreach(int k in held) Desktop.Press(k,false);
         foreach(int b in buttons) Desktop.MouseEvent(4<<(2*b));
         held.Clear();buttons.Clear();outKeys.Clear();flags=0;
@@ -144,7 +163,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(!Active || receiving || secure || placing!=null)return;
         var repeat=down && !outKeys.Add(code);
         if(!down && !outKeys.Remove(code))return;
-        int mask=code switch{56=>0x20000,58=>0x80000,59=>0x40000,_=>0};
+        int mask=code switch{54 or 55=>0x100000,56 or 60=>0x20000,57=>0x10000,58 or 61=>0x80000,59 or 62=>0x40000,_=>0};
         flags=down?flags|mask:flags&~mask;
         if(mask!=0 && repeat)return;
         send(new{keyboard=new{token,keyCode=code,action=mask!=0?"modifiers":down?"down":"up",flags,isRepeat=repeat}});
@@ -160,9 +179,11 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
             layoutRevision=revision;macSide=left==peer.Remote?"left":"right";return;
         }
         if(!key && kind=="availability"){
-            remote=p.Yes("enabled") && p.Yes("keyboardEnabled");secure=p.Yes("secureInputActive");
+            bool activeSecure=p.Yes("secureInputActive");
+            remote=p.Yes("enabled") && p.Yes("keyboardEnabled");
+            secure=activeSecure && !(allowSecureKeyboard || p.Yes("acceptsBrowserKeyboard"));
             if(!remote || secure)Stop();
-            log(secure?"Mac secure input active.":remote?"Mac input ready.":"Mac input off.");return;
+            log(secure?"Mac secure input active.":activeSecure?"Mac secure input active (remote typing allowed).":remote?"Mac input ready.":"Mac input off.");return;
         }
         string t=p.Str("token");
         if(!Guid.TryParseExact(t,"D",out _))return;
@@ -174,9 +195,9 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
             if(fromMac)log("Finder file at pointer. Release to choose where to save.");
             token=t;receiving=true;heard=Environment.TickCount64;
             edge=p.Str("side");
-            var r=Screen.PrimaryScreen!.Bounds;
+            var r=SystemInformation.VirtualScreen;
             x=edge=="left"?r.Left+20:r.Right-21;
-            y=r.Top+Math.Clamp(p["fraction"]?.GetValue<double>()??.5,0,1)*(r.Height-1);
+            y=r.Top+Math.Clamp(p["fraction"]?.GetValue<double>()??.5,0,1)*Math.Max(1,r.Height-1);
             Cursor.Position=new((int)x,(int)y);
             Mouse("accepted");log("Mac controls Windows. Move back through the entry edge to return.");return;
         }
@@ -209,8 +230,8 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(key){
             int c=p.Int("keyCode"),f=p.Int("flags");
             if(p.Str("action")=="modifiers"){
-                Set(16,(f&0x20000)!=0);Set(17,(f&0x140000)!=0);Set(18,(f&0x80000)!=0);
-            }else if(Desktop.KeysByCode.TryGetValue(c,out int vk) && vk is not (16 or 17 or 18))
+                Set(16,(f&0x20000)!=0);Set(17,(f&0x140000)!=0);Set(18,(f&0x80000)!=0);Set(20,(f&0x10000)!=0);
+            }else if(Desktop.KeysByCode.TryGetValue(c,out int vk) && vk is not (16 or 17 or 18 or 20 or 91 or 92))
                 Set(vk,p.Str("action")=="down");
             return;
         }
@@ -220,7 +241,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(b is <0 or >2 || Math.Abs(dx)>4096 || Math.Abs(dy)>4096)return;
         switch(p.Str("action")){
             case "move":
-                var r=Screen.PrimaryScreen!.Bounds;
+                var r=SystemInformation.VirtualScreen;
                 x=Math.Clamp(x+dx,r.Left,r.Right-1);y=Math.Clamp(y+dy,r.Top,r.Bottom-1);
                 Cursor.Position=new((int)x,(int)y);
                 if(buttons.Count==0 && (edge=="left"?x<=r.Left && dx<0:x>=r.Right-1 && dx>0))Stop();
@@ -228,8 +249,12 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
             case "down": if(buttons.Add(b))Desktop.MouseEvent(2<<(2*b));break;
             case "up": if(buttons.Remove(b))Desktop.MouseEvent(4<<(2*b));break;
             case "scroll":
-                if(dy!=0)Desktop.MouseEvent(2048,(int)dy*2);
-                if(dx!=0)Desktop.MouseEvent(4096,(int)dx*2);
+                scrollY+=dy*12.0;
+                int wy=(int)Math.Truncate(scrollY);
+                if(wy!=0){scrollY-=wy;Desktop.MouseEvent(2048,wy);}
+                scrollX+=dx*12.0;
+                int wx=(int)Math.Truncate(scrollX);
+                if(wx!=0){scrollX-=wx;Desktop.MouseEvent(4096,wx);}
                 break;
         }
     }

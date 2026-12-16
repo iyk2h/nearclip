@@ -102,16 +102,22 @@ sealed partial class Home : Form
                     var features=ready["features"]!.AsArray().Select(x=>x!.GetValue<string>()).ToHashSet();
                     link.Start(ct);wire=link;failures=0;
                     state="Connected";Log("Authenticated. Choose what to share.");
-                    ui.ClipboardSwitch.IsEnabled=true;
-                    if(features.Contains("files-v1")){
-                        transfer=new(link.Feature,message=>{ui.FileNote.Text=message;Log(message);},p=>received=p);ui.Send.IsEnabled=true;
-                    }
-                    if(features.Contains("mouse-v1") && features.Contains("keyboard-v1")){
-                        sharing=new(this,peer,link.Feature,Log);
-                        canPlace=features.Contains("finder-drag-v1");
-                        sharing.OnDrop=(file,id)=>transfer?.Offer(file,id);
-                        ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=true;sharing.Enable(false);
-                    }
+                    restoring=true;
+                    try{
+                        ui.ClipboardSwitch.IsEnabled=true;
+                        if(LoadPref("ClipboardOn")==1)ui.ClipboardSwitch.IsChecked=true;
+                        if(features.Contains("files-v1")){
+                            transfer=new(link.Feature,message=>{ui.FileNote.Text=message;Log(message);},p=>received=p);ui.Send.IsEnabled=true;
+                        }
+                        if(features.Contains("mouse-v1") && features.Contains("keyboard-v1")){
+                            sharing=new(this,peer,link.Feature,Log,features.Contains("remote-secure-keyboard-v1"));
+                            canPlace=features.Contains("finder-drag-v1");
+                            sharing.OnDrop=(file,id)=>transfer?.Offer(file,id);
+                            ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=true;
+                            if(LoadPref("InputOn")==1)ui.InputSwitch.IsChecked=true;
+                            else sharing.Enable(false);
+                        }
+                    }finally{restoring=false;}
                     while(!ct.IsCancellationRequested){
                         var msg=await link.Next(ct);
                         ct.ThrowIfCancellationRequested();
@@ -139,9 +145,12 @@ sealed partial class Home : Form
                         }
                     }
                 }finally{
-                    sharing?.Stop(false);sharing=null;transfer?.Dispose();transfer=null;wire=null;
-                    ui.ClipboardSwitch.IsChecked=ui.InputSwitch.IsChecked=false;
-                    ui.ClipboardSwitch.IsEnabled=ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=ui.Send.IsEnabled=false;
+                    restoring=true;
+                    try{
+                        sharing?.Stop(false);sharing=null;transfer?.Dispose();transfer=null;wire=null;
+                        ui.ClipboardSwitch.IsChecked=ui.InputSwitch.IsChecked=false;
+                        ui.ClipboardSwitch.IsEnabled=ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=ui.Send.IsEnabled=false;
+                    }finally{restoring=false;}
                 }
                 state="Reconnecting…";await Task.Delay(2000,ct);
             }
