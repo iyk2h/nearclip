@@ -128,12 +128,12 @@
        <StackPanel x:Name="Results"/>
        <Border Style="{StaticResource Rule}"/>
        <TextBlock Style="{StaticResource Title}" Text="Connect by address"/>
-       <TextBlock Style="{StaticResource Hint}" Text="On your Mac, choose Pair Another Mac… → Can’t see your Mac? Enter the address shown there."/>
+       <TextBlock Style="{StaticResource Hint}" Text="Choose Can’t see your Mac? on the Mac and enter its address below."/>
        <DockPanel Margin="0,11,0,0">
         <Button DockPanel.Dock="Right" x:Name="Pair" Content="Pair" Background="#1379E3" Foreground="White" Width="90" Margin="10,0,0,0"/>
         <TextBox x:Name="Address" AutomationProperties.Name="Mac address and port" FontFamily="Consolas" MaxLength="270"/>
        </DockPanel>
-       <TextBlock Style="{StaticResource Hint}" Text="Example  192.168.1.20:54321   ·   Invitations last two minutes."/>
+       <TextBlock Style="{StaticResource Hint}" Text="Example   192.168.1.20:54321   ·   The invitation expires in two minutes."/>
       </StackPanel>
      </Border>
      <Border x:Name="Device" Style="{StaticResource Card}" Visibility="Collapsed">
@@ -186,7 +186,7 @@
        <DockPanel>
         <Button DockPanel.Dock="Right" Content="Send File…" x:Name="Send" Margin="10,0,0,0"/>
         <Button DockPanel.Dock="Right" Content="Cancel" x:Name="Cancel" Visibility="Collapsed"/>
-        <TextBlock Style="{StaticResource Icon}" Text="&#xE898;"/>
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE8A5;"/>
         <StackPanel>
          <TextBlock Style="{StaticResource Title}" Text="Files"/>
          <TextBlock Style="{StaticResource Hint}" x:Name="FileNote" Text="Send one file at a time, up to 2 GiB."/>
