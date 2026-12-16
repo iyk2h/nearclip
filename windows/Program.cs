@@ -35,6 +35,7 @@ sealed class Home : Form
     string lastDevice="";
     uint seq;
     long ping;
+    bool canPlace;
     string? received;
     static Button ButtonFor(string name)=>new(){AutoSize=true,Text=name,Padding=new(5,1,5,1)};
     static FlowLayoutPanel Row(params Control[] items)
@@ -58,10 +59,30 @@ sealed class Home : Form
         Add(Row(address,connect,forget));
         Add(Row(clipboard,input));
         Add(Row(control,send,cancel));
-        Add(drop,SizeType.Absolute,70);
+        var place=new Label{Text="Drop here, then click a target on Mac",Dock=DockStyle.Fill,AllowDrop=true,
+            TextAlign=ContentAlignment.MiddleCenter,BackColor=Color.AliceBlue,ForeColor=Color.MidnightBlue};
+        var zones=new TableLayoutPanel{ColumnCount=2,Dock=DockStyle.Fill};
+        zones.ColumnStyles.Add(new(SizeType.Percent,50));zones.ColumnStyles.Add(new(SizeType.Percent,50));
+        zones.Controls.Add(drop);zones.Controls.Add(place);
+        Add(zones,SizeType.Absolute,76);
+        place.DragEnter+=(_,e)=>e.Effect=canPlace && input.Checked && transfer is {Busy:false} &&
+            sharing is {Active:false} && e.Data?.GetDataPresent(DataFormats.FileDrop)==true?DragDropEffects.Copy:DragDropEffects.None;
+        place.DragDrop+=(_,e)=>{
+            if(e.Data?.GetData(DataFormats.FileDrop) is string[] {Length:1} items && File.Exists(items[0]) &&
+                Encoding.UTF8.GetByteCount(Path.GetFileName(items[0]))<=255 && transfer is {Busy:false}){
+                Activate();control.Focus();sharing?.Request(items[0]);
+            }else Log("Choose one file with a shorter name.");
+        };
         var file=ButtonFor("Drag received file from here");file.Enabled=false;
         var copy=ButtonFor("Copy log");
-        Add(Row(file,copy));
+        var notices=ButtonFor("Licenses");
+        notices.Click+=(_,_)=>{
+            using var reader=new StreamReader(typeof(Home).Assembly.GetManifestResourceStream("licenses")!);
+            using var dialog=new Form{Text="Third-party licenses",Size=new(700,480)};
+            dialog.Controls.Add(new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,Text=reader.ReadToEnd()});
+            dialog.ShowDialog(this);
+        };
+        Add(Row(file,copy,notices));
         Add(log,SizeType.Percent,100);
         Controls.Add(box);
         connect.Click+=async(_,_)=>{if(running!=null)running.Cancel();else await Start();};
@@ -167,6 +188,8 @@ sealed class Home : Form
                     }
                     if(features.Contains("mouse-v1") && features.Contains("keyboard-v1")){
                         sharing=new(this,peer,link.Feature,Log);
+                        canPlace=features.Contains("finder-drag-v1");
+                        sharing.OnDrop=(file,id)=>transfer?.Offer(file,id);
                         input.Enabled=control.Enabled=true;sharing.Enable(false);
                     }
                     while(!ct.IsCancellationRequested){

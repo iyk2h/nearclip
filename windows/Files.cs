@@ -11,15 +11,15 @@ sealed class Transfer(Action<object> send, Action<string> log, Action<string> sa
     IncrementalHash? hash;
     readonly Queue<long> pending=new();
     public bool Busy=>id!=null;
-    public void Offer(string path)
+    public void Offer(string path,string? dropId=null)
     {
         if(Busy){ log("A transfer is already active."); return; }
         try{
             stream=File.OpenRead(path);
             size=stream.Length;
-            if(size>Limit) throw new InvalidDataException();
+            if(size>Limit || Encoding.UTF8.GetByteCount(Path.GetFileName(path))>255) throw new InvalidDataException();
             outgoing=true;
-            id=Codec.Id();
+            id=dropId??Codec.Id();
             hash=IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             send(new{file=new{kind="offer",id,name=Path.GetFileName(path),size}});
             log("Waiting for the Mac to accept the file.");

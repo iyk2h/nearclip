@@ -32,6 +32,7 @@ sealed class ControlPad : Form
 {
     public Action<string,int,int,int>? Motion;
     public Action<int,bool>? Stroke;
+    public bool Placing;
     public ControlPad()
     {
         Text="Controlling Mac    ·    Esc to return";
@@ -55,7 +56,7 @@ sealed class ControlPad : Form
     void Button(MouseEventArgs e,string action)=>Motion?.Invoke(action,0,0,e.Button==MouseButtons.Left?0:e.Button==MouseButtons.Right?1:2);
     Point Center=>PointToScreen(new(ClientSize.Width/2,ClientSize.Height/2));
     protected override void OnPaint(PaintEventArgs e)=>TextRenderer.DrawText(e.Graphics,
-        "Mouse and keyboard → Mac\r\nPress Esc to return to Windows",Font,ClientRectangle,ForeColor,
+        Placing?"Click once to drop on the Mac. Esc cancels.":"Mouse and keyboard → Mac\r\nPress Esc to return to Windows",Font,ClientRectangle,ForeColor,
         TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
     protected override bool ProcessKeyPreview(ref Message m)=>ForwardKey(ref m)||base.ProcessKeyPreview(ref m);
     bool ForwardKey(ref Message m)
@@ -73,7 +74,10 @@ sealed class ControlPad : Form
 sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log)
 {
     bool enabled,remote,receiving,secure;
-    string? token;
+    string? token,placing;
+    public Action<string,string>? OnDrop;
+    bool waitingDrop,fromMac;
+    long pendingSince;
     string edge="left",macSide="right";
     long heard,beat;
     double x,y;
@@ -93,21 +97,21 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         var m=new JsonObject{["kind"]=kind,["token"]=session??token,["dx"]=Math.Clamp(dx,-4096,4096),
             ["dy"]=Math.Clamp(dy,-4096,4096),["button"]=button,["clicks"]=1,["flags"]=flags,["action"]=action};
         if(kind=="availability"){m["enabled"]=enabled;m["keyboardEnabled"]=enabled;}
-        if(kind=="enter"){m["side"]=macSide=="right"?"left":"right";m["fraction"]=0.5;}
+        if(kind=="enter"){m["side"]=macSide=="right"?"left":"right";m["fraction"]=0.5;if(placing!=null)m["draggedFileName"]=Path.GetFileName(placing);}
         send(new{mouse=m});
     }
-    public void Request()
+    public void Request(string? path=null)
     {
         if(!enabled || !remote || secure){log("Enable Mouse & Keyboard on both devices and exit secure input.");return;}
         if(Active)return;
         heard=Environment.TickCount64;
-        token=Codec.Id();Mouse("enter");log("Requesting Mac control…");
+        placing=path;token=Codec.Id();Mouse("enter");log("Requesting Mac control…");
     }
     public void Stop(bool notify=true)
     {
         if(!Active)return;
         if(notify)Mouse("leave");
-        token=null;receiving=false;
+        token=placing=null;receiving=fromMac=waitingDrop=false;
         foreach(int k in held) Desktop.Press(k,false);
         foreach(int b in buttons) Desktop.MouseEvent(4<<(2*b));
         held.Clear();buttons.Clear();outKeys.Clear();flags=0;
@@ -119,12 +123,13 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     {
         if(!Active)return;
         var now=Environment.TickCount64;
+        if(waitingDrop && now-pendingSince>4000){log("No drop confirmation. Retry with Send file.");Stop();return;}
         if(now-heard>2400){log("Input heartbeat timed out.");Stop();}
         else if(now-beat>400){beat=now;Mouse("heartbeat");}
     }
     void Key(int code,bool down)
     {
-        if(!Active || receiving || secure)return;
+        if(!Active || receiving || secure || placing!=null)return;
         var repeat=down && !outKeys.Add(code);
         if(!down && !outKeys.Remove(code))return;
         int mask=code switch{56=>0x20000,58=>0x80000,59=>0x40000,_=>0};
@@ -146,9 +151,11 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         string t=p.Str("token");
         if(!Guid.TryParseExact(t,"D",out _))return;
         if(!key && kind=="enter"){
-            if(Active || !enabled || !remote || secure || p["draggedFileName"]!=null){
+            if(Active || !enabled || !remote || secure){
                 Mouse("deny",session:t);return;
             }
+            fromMac=p["draggedFileName"]!=null;
+            if(fromMac)log("Finder file at pointer. Release to choose where to save.");
             token=t;receiving=true;heard=Environment.TickCount64;
             edge=p.Str("side");
             var r=Screen.PrimaryScreen!.Bounds;
@@ -162,9 +169,25 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(kind is "leave" or "deny"){Stop(false);return;}
         if(kind=="accepted" && !receiving && pad==null){
             if(!owner.ContainsFocus){Stop();return;}
-            pad=new(){Motion=(a,u,v,b)=>Mouse("input",a,u,v,b),Stroke=Key};
+            pad=new(){Placing=placing!=null,Motion=(a,u,v,b)=>{
+                if(waitingDrop)return;
+                if(placing==null || a=="move"){Mouse("input",a,u,v,b);return;}
+                if(a=="up" && b==0){
+                    waitingDrop=true;pendingSince=Environment.TickCount64;
+                    Mouse("dropFile");log("Checking Mac drop target…");
+                }
+            },Stroke=Key};
             pad.FormClosed+=(_,_)=>{pad=null;Stop();};
             pad.Show(owner);log("Controlling Mac. Esc returns control.");return;
+        }
+        if(kind=="dropFile" && receiving && fromMac){
+            fromMac=false;Mouse("dropReady");return;
+        }
+        if(kind=="dropReady" && !receiving && waitingDrop && placing!=null){
+            OnDrop?.Invoke(placing,t);
+            placing=null;waitingDrop=false;
+            if(pad!=null){pad.Placing=false;pad.Invalidate();}
+            return;
         }
         if(!receiving)return;
         if(key){
