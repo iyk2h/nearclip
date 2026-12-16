@@ -5,6 +5,8 @@ static class Checks
     public static int Run()
     {
         try{
+            const string mac="한글 MacBook\u00a0Pro / 🖥 \\u00a0";
+            Require(Encoding.UTF8.GetString(Codec.Canon(mac))=="\"한글 MacBook\u00a0Pro \\/ 🖥 \\\\u00a0\"");
             using var stream=typeof(Checks).Assembly.GetManifestResourceStream("vector")!;
             var v=JsonNode.Parse(stream)!;
             using var c=new Cipher(v.Bytes("key"),v["recipient"]!.Deserialize<Hello>()!,v["sender"]!.Deserialize<Hello>()!);

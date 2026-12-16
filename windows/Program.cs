@@ -18,7 +18,7 @@ sealed class Home : Form
 {
     [DllImport("user32.dll")]static extern uint GetClipboardSequenceNumber();
     static readonly string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"NearClip","pair.dat");
-    readonly TextBox address=new(){Width=290,PlaceholderText="mac.local:54321"};
+    readonly TextBox address=new(){Width=290,PlaceholderText="192.168.1.20:54321"};
     readonly Button connect=ButtonFor("Pair"),forget=ButtonFor("Forget"),control=ButtonFor("Control Mac"),send=ButtonFor("Send file…"),cancel=ButtonFor("Cancel transfer");
     readonly CheckBox clipboard=new(){Text="Sync new text and images",AutoSize=true},input=new(){Text="Allow mouse and keyboard control",AutoSize=true};
     readonly Label status=new(){Text="Pair your Mac",AutoSize=true,Font=new("Segoe UI",16,FontStyle.Bold)};
@@ -45,7 +45,7 @@ sealed class Home : Form
     }
     public Home()
     {
-        Text="NearClip   /   Windows preview 1";
+        Text="NearClip   /   Windows preview 2";
         Font=new("Segoe UI",10);BackColor=Color.White;
         ClientSize=new(740,660);MinimumSize=new(640,600);StartPosition=FormStartPosition.CenterScreen;
         AutoScaleMode=AutoScaleMode.Dpi;
@@ -55,7 +55,7 @@ sealed class Home : Form
             int row=box.RowCount++;box.RowStyles.Add(new(size,height));box.Controls.Add(c,0,row);
         }
         Add(status);
-        Add(new Label{AutoSize=true,Padding=new(0,8,0,8),Text="Mac → Pair Another Mac… → Can't see your Mac?  Enter its address below.\r\nConfirm the same six digits on both screens. This replaces the Mac’s current pairing."});
+        Add(new Label{AutoSize=true,Padding=new(0,8,0,8),Text="Mac → Pair Another Mac… → Can't see your Mac?  Use its IP and port.\r\nConfirm the same six digits on both screens. This replaces the Mac’s current pairing."});
         Add(Row(address,connect,forget));
         Add(Row(clipboard,input));
         Add(Row(control,send,cancel));
@@ -141,7 +141,11 @@ sealed class Home : Form
     }
     static string Explain(Exception e)=>e switch{
         CryptographicException=>"Authentication failed. Check the pairing.",
-        SocketException s=>"Network error · "+s.SocketErrorCode+". Check the Mac address and Wi-Fi.",
+        SocketException {SocketErrorCode: SocketError.NoData or SocketError.HostNotFound or SocketError.TryAgain} =>
+            "Windows cannot resolve this name. Enter the Mac’s IPv4 address and pairing port, e.g. 192.168.1.20:54321.",
+        SocketException {SocketErrorCode: SocketError.ConnectionRefused} =>
+            "Port closed. Open pairing on the Mac and check the latest port.",
+        SocketException s=>"Network error · "+s.SocketErrorCode+". Check the address and LAN.",
         OperationCanceledException=>"Canceled or timed out.",
         IOException=>"Connection closed or file unavailable.",
         _=>"Stopped · "+e.GetType().Name
@@ -159,9 +163,10 @@ sealed class Home : Form
                 status.Text="Pairing…";Log("Connecting to the pairing address…");
                 using var first=new Wire();
                 using var limit=CancellationTokenSource.CreateLinkedTokenSource(ct);limit.CancelAfter(120000);
-                await first.Connect(u.DnsSafeHost,u.Port,limit.Token);
+                var host=u.DnsSafeHost;
+                await first.Connect(host,u.Port,limit.Token);
                 Log("Verifying the Mac’s key…");
-                var result=await first.Pair(u.DnsSafeHost,(_,digits)=>{
+                var result=await first.Pair(host,(_,digits)=>{
                     Log("Compare both screens. Confirm only if the numbers match.");
                     return MessageBox.Show(this,$"Does the Mac show {digits[..3]}  {digits[3..]}?\n\nConfirm on both devices.","Pair Mac",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
                 },limit.Token);

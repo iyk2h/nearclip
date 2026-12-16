@@ -30,7 +30,18 @@ static class Codec
         DefaultIgnoreCondition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
     };
     public static byte[] Json(object v) => JsonSerializer.SerializeToUtf8Bytes(v, options);
-    public static byte[] Canon(object v) => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(v,options).Replace("/",@"\/"));
+    public static byte[] Canon(object v)
+    {
+        // Foundation writes Unicode directly, even NBSP in "MacBook Pro".
+        // Consume escaped backslashes first so literal \u sequences stay literal.
+        var json=System.Text.RegularExpressions.Regex.Replace(JsonSerializer.Serialize(v,options),
+            @"\\\\|\\u([0-9a-fA-F]{4})", m=>{
+                if(!m.Groups[1].Success)return m.Value;
+                var ch=(char)Convert.ToInt32(m.Groups[1].Value,16);
+                return ch<' ' ? m.Value.ToLowerInvariant() : ch.ToString();
+            });
+        return Encoding.UTF8.GetBytes(json.Replace("/",@"\/"));
+    }
     public static byte[] Derive(byte[] key,byte[] salt,string info,int n=32) =>
         HKDF.DeriveKey(HashAlgorithmName.SHA256,key,n,salt,Encoding.UTF8.GetBytes(info));
     public static byte[] Salt(string label,Hello a,Hello b,object first,object second)
