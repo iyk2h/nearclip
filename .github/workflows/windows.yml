@@ -36,7 +36,7 @@ jobs:
           path: screens/*.png
           if-no-files-found: error
       - name: Exercise the production dashboard
-        run: ./scripts/windows-ui-test.ps1 -Exe (Resolve-Path dist/NearClip.exe) -Preview 4
+        run: ./scripts/windows-ui-test.ps1 -Exe (Resolve-Path dist/NearClip.exe) -Preview 5
       - name: Verify running EXE replacement on Windows
         shell: pwsh
         run: |
@@ -45,7 +45,15 @@ jobs:
           $p = Start-Process $test -PassThru
           try {
             if (!$p.WaitForInputIdle(20000)) { throw "Startup timeout" }
-            [IO.File]::Move($test, "$test.previous")
+            # WaitForInputIdle may return while the single-file host still has the EXE open.
+            for ($attempt=0; ; $attempt++) {
+              if ($p.HasExited) { throw "App exited before replacement" }
+              try { [IO.File]::Move($test, "$test.previous"); break }
+              catch [IO.IOException] {
+                if (($_.Exception.HResult -band 0xffff) -ne 32 -or $attempt -ge 20) { throw }
+                Start-Sleep -Milliseconds 250
+              }
+            }
             Copy-Item .\dist\NearClip.exe $test
             $p.CloseMainWindow() | Out-Null
             if (!$p.WaitForExit(15000)) { throw "Shutdown timeout" }

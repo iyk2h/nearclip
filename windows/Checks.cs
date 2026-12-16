@@ -53,7 +53,10 @@ static class Checks
                 File.WriteAllText(stage,"new");
                 try{Updates.Replace(original,stage,previous,sample,()=>throw new IOException());return 5;}catch(IOException){}
                 Require(File.ReadAllText(original)=="old");
+                using var transientLock=File.Open(original,FileMode.Open,FileAccess.Read,FileShare.Read);
+                var unlock=Task.Run(()=>{Thread.Sleep(120);transientLock.Dispose();});
                 Updates.Replace(original,stage,previous,sample,()=>{});
+                unlock.GetAwaiter().GetResult();
                 Require(File.ReadAllText(original)=="new" && File.ReadAllText(previous)=="old");
                 var src=Path.Combine(dir.FullName,"test.bin");
                 var dest=src+".received";

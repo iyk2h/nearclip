@@ -68,7 +68,7 @@ static class Updates
         using var locked=File.Open(staged,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
         if(locked.Length!=release.size || !CryptographicOperations.FixedTimeEquals(
             SHA256.HashData(locked),Convert.FromHexString(release.sha256)))throw new CryptographicException();
-        File.Move(target,backup);
+        MoveCurrent(target,backup);
         bool moved=false;
         try{
             File.Move(staged,target);moved=true;
@@ -77,6 +77,16 @@ static class Updates
             if(moved)File.Move(target,staged);
             File.Move(backup,target);
             throw;
+        }
+    }
+    // Only retry the initial rename. No backup exists and nothing has been launched yet.
+    static void MoveCurrent(string exe,string backup)
+    {
+        for(int attempt=0;;attempt++){
+            try { File.Move(exe,backup); return; }
+            catch(IOException e) when((e.HResult & 0xffff)==32 && attempt<5){
+                Thread.Sleep(100);
+            }
         }
     }
     public static void Install(string staged,ReleaseInfo release)
