@@ -41,7 +41,7 @@ Mouse, keyboard, and gesture sharing are beta features.
 
 **Track a transfer.** Keep working while the file transfers. The menu bar icon shows progress. Open the menu for the percentage or an error message. Transfers of 16 MiB or more also show a brief size hint when they take longer than half a second.
 
-**After a disconnect.** Keep both apps open and reconnect within ten minutes. With build 85 on both Macs, NearClip can resume an accepted file transfer, including a Finder drop. If a chat drop loses its target, drag the verified file from NearClip’s **Files** section into the chat. NearClip never repeats an attachment automatically. Image previews use a separate channel and cannot resume.
+**After a disconnect.** Keep both apps open and reconnect within ten minutes. With build 85 or later on both Macs, NearClip can resume an accepted file transfer, including a Finder drop. If a chat drop loses its target, drag the verified file from NearClip’s **Files** section into the chat. NearClip never repeats an attachment automatically. Image previews use a separate channel and cannot resume.
 
 Both Macs need build 81 or later for files over 2 GiB. Clipboard sharing has separate limits of 20 MiB for automatic sharing and 128 MiB for **Send Now**.
 

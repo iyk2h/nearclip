@@ -20,8 +20,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private lazy var fileBadge = DraggedFileBadge()
     private var draggingFile: (source: DragSourceFile, connection: UUID)?
     private var showingFileEdge = false
-    private var fileDestination: (id: UUID, name: String, folder: URL?, directory: ReceiveDirectory?, date: Date)?
+    private var fileDestination: (id: UUID, name: String, folder: URL?, directory: DropAccess<ReceiveDirectory>?, date: Date)?
     private var approvedDropDirectory: ReceiveDirectory?
+    private var pendingFolderAccess: DropAccess<ReceiveDirectory>?
     private var lastFileDropID: UUID?
     private let dropLog = Logger(subsystem: "dev.nearclip.mac", category: "drop")
     private var outgoingReceipts = PendingDropReceipts()
@@ -1764,9 +1765,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let url = source.url
             guard let self, let peer = self.featurePeer, self.enabled, !self.files.busy,
                   self.draggingFile == nil,
-                  let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
-                  values.isRegularFile == true, values.isSymbolicLink == false,
-                  let size = values.fileSize else { return false }
+                  let size = source.sizeCheck.value else { return false }
             guard size <= FilePacket.sizeLimit(bulk: peer.features.contains(SharingFeature.bulk)) else {
                 self.fileLabel.stringValue = ui("Update NearClip on both Macs to send files over 2 GiB.")
                 return false
@@ -1818,7 +1817,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouse.onFileDragAccepted = { [weak self] id in
             guard let self, let peer = self.featurePeer, peer.features.contains(SharingFeature.dragImage),
                   let drag = self.draggingFile, drag.connection == peer.connection,
-                  let size = try? drag.source.url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  let size = drag.source.sizeCheck.value,
                   FilePacket.canPrepareImage(name: drag.source.url.lastPathComponent, size: Int64(size)) else { return }
             do {
                 try self.dragImages.offer(url: drag.source.url, to: peer.device, id: id, keeping: drag.source, preparePreview: true, bulk: peer.features.contains(SharingFeature.bulk))
@@ -1938,6 +1937,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             transport.sendFeature(FeaturePacket(file: packet), to: peer, completion: reply)
         }
         files.onStatus = { [weak self] text, progress, busy in
+            if !busy { self?.pendingFolderAccess = nil }
             if !busy, progress == nil, self?.preparedDrop?.usesFileTransfer == true { self?.discardPreparedDrop() }
             self?.fileStatus(text, progress: progress, busy: busy)
         }
@@ -2001,7 +2001,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             var isFinder = false
             let folder = finderFolder(at: point, isFinder: &isFinder)
             if isFinder {
-                let directory = folder.flatMap { ReceiveDirectory.finderDrop(at: $0, named: name) }
+                let directory = folder.map { url in
+                    DropAccess<ReceiveDirectory> { [remembered = approvedDropDirectory] in
+                        let pinned = ReceiveDirectory.finderDrop(at: url, named: name) ?? remembered
+                        guard let pinned, pinned.matches(url) else { return nil }
+                        return pinned
+                    }
+                }
                 fileDestination = (id, name, folder, directory, Date())
                 discardPreparedDrop()
                 return false
@@ -2202,7 +2208,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             idleGate = IdleUpdateGate(now: ProcessInfo.processInfo.systemUptime)
             idlePeerCount = peers.count
         }
-        if inputChanged { lastFileDropID = nil; discardPreparedDrop(); preparingImageID = nil; dragImages.disconnected(); appDrop = nil; fileDestination = nil; approvedDropDirectory = nil }
+        if inputChanged {
+            if pendingFolderAccess != nil, let id = files.activeID { files.decline(id: id) }
+            pendingFolderAccess = nil
+            lastFileDropID = nil; discardPreparedDrop(); preparingImageID = nil
+            dragImages.disconnected(); appDrop = nil; fileDestination = nil; approvedDropDirectory = nil
+        }
         if parentChanged {
             let current = files.activeID
             let keepOutgoing = current.flatMap { outgoingReceipts.ids.contains($0) ? $0 : nil }
@@ -2654,13 +2665,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             fileLabel.stringValue = ui("Drop over a file attachment field or a Finder folder.")
             return
         }
-        let folder = finder?.folder
-        if let folder, let name = offer.name, let approved = finder?.directory ?? approvedDropDirectory, approved.matches(folder) {
-            directDrop = true
-            folderDropID = offer.id
-            files.accept(id: offer.id, destination: folder.appendingPathComponent(name), directory: approved, keepBoth: true, allowResume: canResume)
+        if let folder = finder?.folder, let name = offer.name, let check = finder?.directory,
+           let connection = featurePeer?.connection {
+            // Retain the access check until it completes. Never look up the
+            // window under the pointer again after the button was released.
+            pendingFolderAccess = check
+            check.whenReady { [weak self, weak check] approved in
+                guard let self, let check, self.pendingFolderAccess === check else { return }
+                self.pendingFolderAccess = nil
+                guard self.files.activeID == offer.id else { return }
+                guard self.enabled, self.featurePeer?.connection == connection,
+                      self.lastFileDropID == offer.id, self.window.attachedSheet == nil else {
+                    self.files.decline(id: offer.id)
+                    return
+                }
+                guard let approved else {
+                    self.dropLog.notice("file_drop_needs_folder_choice")
+                    self.chooseFileDestination(offer, folder: folder, canResume: canResume)
+                    return
+                }
+                self.directDrop = true
+                self.folderDropID = offer.id
+                self.files.accept(id: offer.id, destination: folder.appendingPathComponent(name, isDirectory: false),
+                                  directory: approved, keepBoth: true, allowResume: canResume)
+            }
             return
         }
+        chooseFileDestination(offer, folder: nil, canResume: canResume)
+    }
+
+    private func chooseFileDestination(_ offer: FilePacket, folder: URL?, canResume: Bool) {
         let connection = featurePeer?.connection
         mouse.setFileApprovalPending(true)
         let panel = NSSavePanel(); panel.title = ui("Receive File"); panel.nameFieldStringValue = offer.name ?? ui("File")

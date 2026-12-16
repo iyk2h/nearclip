@@ -3,11 +3,45 @@ import OSLog
 import ImageIO
 import UniformTypeIdentifiers
 
+// Finder can trigger a Files & Folders prompt even for metadata. Never wait for
+// that prompt inside AppKit drag tracking or the shared mouse event tap.
+final class DropAccess<Value> {
+    private(set) var value: Value?
+    private var finished = false
+    private var completion: ((Value?) -> Void)?
+
+    init(_ check: @escaping () -> Value?) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = check()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.value = result
+                self.finished = true
+                self.completion?(result)
+                self.completion = nil
+            }
+        }
+    }
+
+    // One consumer, on main. The offer can arrive before or after access resolves.
+    func whenReady(_ block: @escaping (Value?) -> Void) {
+        if finished { block(value) }
+        else { completion = block }
+    }
+}
+
 // A source app may advertise image bytes without a file URL. Keep that copy
 // alive until the transfer worker opens it, including after Finder ends the drag.
 final class DragSourceFile {
     let url: URL
     private let temporary: Bool
+    // Periodic draggingUpdated callbacks poll this one request. An expired drag
+    // never starts a handoff when a late permission response arrives.
+    private(set) lazy var sizeCheck: DropAccess<Int> = DropAccess { [url] in
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false else { return nil }
+        return values.fileSize
+    }
     init?(from board: NSPasteboard) {
         guard board.pasteboardItems?.count == 1 else { return nil }
         if let file = FinderFileDrop.fileURL(from: board) { url = file; temporary = false; return }
@@ -157,7 +191,8 @@ func finderFolder(at point: CGPoint, isFinder: inout Bool) -> URL? {
     }
     func directory(_ value: CFTypeRef?) -> URL? {
         let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
-        guard let url, url.isFileURL, (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else { return nil }
+        // Validate the captured URL with O_DIRECTORY on the access worker.
+        guard let url, url.isFileURL else { return nil }
         return url
     }
     AXUIElementSetMessagingTimeout(element, 0.15)
