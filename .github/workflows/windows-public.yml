@@ -12,7 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         test: [installer, updater, released-upgrade]
-    runs-on: windows-latest
+    # Keep installer tests on a fixed image. Exercise portable upgrades on latest.
+    runs-on: ${{ matrix.test == 'installer' && 'windows-2022' || 'windows-latest' }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +65,7 @@ jobs:
           }
           foreach ($i in 1..2) {
             Write-Host "Installer run $i"
-            $setup = Start-Process dist\NearClip-Setup.exe -ArgumentList "/VERYSILENT /NORESTART /SUPPRESSMSGBOXES /LOG=setup-$i.log" -PassThru
+            $setup = Start-Process dist\NearClip-Setup.exe -ArgumentList "/VERYSILENT /NORESTART /NOCLOSEAPPLICATIONS /SUPPRESSMSGBOXES /LOG=setup-$i.log" -PassThru
             Wait-Installer $setup "setup-$i.log"
             if ($setup.ExitCode -ne 0 -or !(Test-Path $lnk)) { throw "Install failed" }
             if ((Get-FileHash $exe).Hash -ne (Get-FileHash $env:TEST_EXE).Hash) { throw "Installed EXE mismatch" }
