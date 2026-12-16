@@ -348,7 +348,7 @@ final class PeerLink {
         case .posix(let code): lastNetworkError = Int(code.rawValue)
         case .dns(let code): lastNetworkError = Int(code)
         case .tls(let code): lastNetworkError = Int(code)
-        @unknown default: lastNetworkError = nil
+        default: lastNetworkError = nil
         }
         logger.notice("connection_network_error input_only=\(self.inputOnly, privacy: .public) stage=\(self.handshakeStage.rawValue, privacy: .public) code=\(self.lastNetworkError ?? 0, privacy: .public)")
     }
@@ -861,6 +861,8 @@ final class LocalTransport {
     private var connectionIssue: NetworkNotice?
     private let logger = Logger(subsystem: "dev.nearclip.mac", category: "transport")
     private var preferredPort: UInt16
+    private var preferredPortRetries = 0
+    private var listenerRetryWork: DispatchWorkItem?
     private var directPeer: DirectPeer?
     private var directAttempts = 0
     // A live discovery result is stronger than a possibly obsolete saved
@@ -948,6 +950,7 @@ final class LocalTransport {
         recoveryWork?.cancel(); recoveryWork = nil
         routeRaceWork?.cancel(); routeRaceWork = nil
         retryWork?.cancel(); retryWork = nil; retryCount = 0
+        listenerRetryWork?.cancel(); listenerRetryWork = nil; preferredPortRetries = 0
         directFallbackWork?.cancel(); directFallbackWork = nil
         pathMonitor?.pathUpdateHandler = nil; pathMonitor?.cancel(); pathMonitor = nil
         pathAvailable = nil; listenerIssue = nil; browserIssue = nil; connectionIssue = nil
@@ -1040,11 +1043,24 @@ final class LocalTransport {
                 guard let self, let listener, self.listener === listener, self.running else { return }
                 switch state {
                 case .ready:
+                    self.preferredPortRetries = 0
                     self.listenerIssue = nil; self.publishStatus()
                     if let port = listener.port { self.preferredPort = port.rawValue; self.onListening?(port) }
                 case .waiting(let error):
                     self.listenerIssue = NetworkNotice.classify(error); self.publishStatus()
                 case .failed(let error):
+                    if case .posix(.EADDRINUSE) = error, self.preferredPort != 0, self.preferredPortRetries < 2 {
+                        self.preferredPortRetries += 1
+                        listener.stateUpdateHandler = nil; listener.cancel(); self.listener = nil
+                        self.listenerRetryWork?.cancel()
+                        let work = DispatchWorkItem { [weak self] in
+                            guard let self, self.running else { return }
+                            self.listenerRetryWork = nil; self.startListener()
+                        }
+                        self.listenerRetryWork = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+                        return
+                    }
                     if case .posix(.EADDRINUSE) = error { self.preferredPort = 0 }
                     self.listenerIssue = NetworkNotice.classify(error); self.publishStatus()
                     listener.cancel(); self.listener = nil
