@@ -443,6 +443,24 @@ func startupDialElectionTests() throws {
 }
 
 func inputBurstNetworkTests() throws {
+    let sample = MousePacket(kind: .input, token: UUID(), action: .move, dx: 0.5, motionSentAt: 1)
+    let motionKey = SymmetricKey(size: .bits256)
+    let codec = MotionCodec(session: motionKey, sender: "a")
+    let sealed = try codec.seal(FeaturePacket(mouse: sample).encoded(), sequence: 1)
+    try Check.that(codec.open(sealed)?.1.mouse?.dx == 0.5, "authenticated UDP preserves fractional motion")
+    var modified = sealed; modified[20] ^= 1
+    try Check.that(codec.open(modified) == nil && MotionCodec(session: motionKey, sender: "b").open(sealed) == nil,
+                   "reject tampered and reflected datagrams")
+    let click = MousePacket(kind: .input, token: UUID(), action: .down)
+    let invalid = try codec.seal(FeaturePacket(mouse: click).encoded(), sequence: 1)
+    try Check.that(codec.open(invalid) == nil, "datagrams cannot deliver clicks")
+    var order = MotionOrder()
+    try Check.that(!order.preview(2) && order.preview(1) && !order.preview(1), "UDP never skips or replays an input")
+    try Check.that(!order.nextReliable() && order.nextReliable() && !order.preview(2), "TCP repairs loss and ignores early duplicates")
+    try Check.that(PointerPacing.wait(elapsed: 1, period: 1/60) == 0 &&
+                   PointerPacing.wait(elapsed: 0.006, period: 1/120) == 0 &&
+                   PointerPacing.wait(elapsed: 0.006, period: 1/60) == 0.008, "pacing adapts to refresh and never delays a leading move")
+
     let code = try PairCode.create(), secret = try PairCode.key(code)
     let local = UUID().uuidString, remote = UUID().uuidString, token = UUID()
     let server = try LocalTransport(code: code, device: local, name: "Burst receiver", discovery: false)
@@ -495,6 +513,18 @@ func inputBurstNetworkTests() throws {
     if let input = client?.inputLink {
         print("METRIC: input_receive frames=\(input.inputFramesReceived) callbacks=\(input.inputReadCallbacks); old exact-read path requires two callbacks per frame")
     }
+    waitFor { client?.inputLink?.hasMotionUDP == true }
+    try Check.that(client?.inputLink?.hasMotionUDP == true, "loopback peers negotiate an authenticated motion path")
+    let baseline = echoed.count
+    for i in 1...10 {
+        var move = sample; move.dx = Double(i)
+        client?.sendFeature(FeaturePacket(mouse: move)) { _ in }
+    }
+    waitFor { echoed.count >= baseline + 10 }
+    waitFor { (client?.inputLink?.udpReceived ?? 0) > 0 }
+    try Check.that((client?.inputLink?.udpReceived ?? 0) > 0, "authenticated UDP echo arrives over the loopback socket")
+    let deltas = try echoed.dropFirst(baseline).map { try FeaturePacket.decode($0).mouse?.dx }
+    try Check.that(deltas == (1...10).map { Optional(Double($0)) }, "dual transport delivers movement exactly once and in order")
     // Close while sends are pending: each accepted or rejected submission gets one callback.
     var closeCallbacks = [Int](repeating: 0, count: 40), rejected = 0
     for index in 0..<40 {

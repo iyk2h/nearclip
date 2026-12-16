@@ -123,3 +123,7 @@ The `dev.nearclip.updates` keychain account holds the Ed25519 release key. Gener
 Unsigned/ad-hoc CI builds can run synthetic diagnostics but intentionally cannot launch the real updater. Production validation includes `--update-component-check` on the main executable and `--configuration-check` on its updater executable.
 
 Release publishing checks package versions, SHA-256 sums, both CPU architectures, and updater component validation before upload. It rejects stale packages.
+
+## Pointer benchmark
+
+Run `bash test.sh build --pointer-benchmark` for the same optimized replay used in macOS CI. It creates native events without posting them. The seven-run median measures local processing of 8,192 decoded moves. Compare like-sized batches on the same runner. The test asserts final position and event count. CI warns if batches of eight take over 120% of the single-event baseline. Measure network latency separately on paired devices.

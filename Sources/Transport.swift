@@ -75,6 +75,12 @@ final class PeerLink {
     private(set) var closed = false
     private var cipher: SessionCipher?
     private var inputFrames = InputFrameBuffer()
+    private var motionUDP: MotionDatagram?
+    private var motionSequence: UInt64 = 0
+    private var motionOrder = MotionOrder()
+    private(set) var udpReceived = 0
+    private(set) var earlyMoves = 0
+    var hasMotionUDP: Bool { motionUDP?.connected == true }
     private(set) var inputReadCallbacks = 0
     private(set) var inputFramesReceived = 0
     private let inputOnly: Bool
@@ -272,8 +278,12 @@ final class PeerLink {
         guard let remote, inputLink == nil, !closed else { connection.cancel(); return }
         do {
             let key = try Self.inputKey(secret: secret, local: local, remote: remote)
+            var inputFeatures = [SharingFeature.mouse, SharingFeature.keyboard]
+            for feature in [SharingFeature.gestures, SharingFeature.inputMetrics, SharingFeature.motionUDP] where features.contains(feature) {
+                inputFeatures.append(feature)
+            }
             let child = PeerLink(connection: connection, secret: key, device: local.device, name: local.name,
-                expectedDevice: remote.device, advertisedFeatures: [SharingFeature.mouse, SharingFeature.keyboard] + (features.contains(SharingFeature.gestures) ? [SharingFeature.gestures] : []) + (features.contains(SharingFeature.inputMetrics) ? [SharingFeature.inputMetrics] : []), inputOnly: true)
+                expectedDevice: remote.device, advertisedFeatures: inputFeatures, inputOnly: true)
             inputLink = child
             child.inputHandshakeTimeout = inputHandshakeTimeout
             child.onReady = { [weak self] _ in
@@ -387,7 +397,7 @@ final class PeerLink {
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastMetricsLog >= 10 {
             lastMetricsLog = now
-            logger.notice("input_latency samples=\(health.samples, privacy: .public) rtt_ms=\(Int(health.rttMS), privacy: .public) p95_ms=\(Int(health.p95MS), privacy: .public) jitter_ms=\(Int(health.jitterMS), privacy: .public) queue_max_ms=\(Int(health.queueMaxMS), privacy: .public)")
+            logger.notice("input_latency udp_received=\(self.udpReceived, privacy: .public) udp_first=\(self.earlyMoves, privacy: .public) samples=\(health.samples, privacy: .public) rtt_ms=\(Int(health.rttMS), privacy: .public) p95_ms=\(Int(health.p95MS), privacy: .public) jitter_ms=\(Int(health.jitterMS), privacy: .public) queue_max_ms=\(Int(health.queueMaxMS), privacy: .public)")
         }
     }
     func close(_ reason: CloseReason = .stopped) {
@@ -397,6 +407,7 @@ final class PeerLink {
         maxProbeLoopDelayMS = max(maxProbeLoopDelayMS, min(86_400_000, loopDelay))
         logger.notice("connection_close reason=\(reason.rawValue, privacy: .public) authenticated=\(self.authenticated, privacy: .public) peak_queue=\(self.peakQueueDepth, privacy: .public) max_queue_wait_ms=\(Int(self.maxQueueWaitMS), privacy: .public) input_only=\(self.inputOnly, privacy: .public) local_loop_delay_ms=\(loopDelay, privacy: .public) stage=\(self.handshakeStage.rawValue, privacy: .public)")
         lastCloseReason = reason
+        motionUDP = nil
         closed = true; authenticated = false; ready = false; pendingClip = nil
         decodingQueue.async { [bulkReceiver] in bulkReceiver.discard() }
         handshakeDeadline?.cancel(); handshakeDeadline = nil
@@ -564,6 +575,19 @@ final class PeerLink {
                 pendingInputConnection?.cancel(); pendingInputConnection = nil
                 inputListener?.cancel(); inputListener = nil
                 ready = true; startMetrics(); onReady?(self)
+                if inputOnly, !closed, features.contains(SharingFeature.motionUDP), let remote,
+                   let key = try? Self.inputKey(secret: secret, local: local, remote: remote),
+                   let udp = MotionDatagram(path: connection.currentPath, session: key, local: local.device, remote: remote.device) {
+                    motionUDP = udp
+                    udp.receive = { [weak self] sequence, packet in
+                        guard let self, self.ready, !self.closed, self.features.contains(SharingFeature.mouse) else { return }
+                        self.udpReceived += 1
+                        guard self.motionOrder.preview(sequence) else { return }
+                        self.earlyMoves += 1
+                        self.onFeature?(self, packet)
+                    }
+                    enqueue(kind: "motion-port", data: Data(String(udp.port).utf8)) { _ in }
+                }
             }
             logger.notice("connection_ready input_only=\(self.inputOnly, privacy: .public) elapsed_ms=\(Int((ProcessInfo.processInfo.systemUptime - self.createdAt) * 1000), privacy: .public)")
             return
@@ -587,7 +611,13 @@ final class PeerLink {
             onClip?(self, clip)
         case "feature":
             guard let data = message.data else { throw ClipError.invalid(ui("Missing shared data.")) }
-            try deliverFeature(FeaturePacket.decode(data))
+            let packet = try FeaturePacket.decode(data)
+            if !inputOnly || motionOrder.nextReliable() { try deliverFeature(packet) }
+        case "motion-port":
+            guard inputOnly, features.contains(SharingFeature.motionUDP), let data = message.data,
+                  data.count <= 5, let port = UInt16(String(decoding: data, as: UTF8.self)) else { return }
+            motionUDP?.connect(port: port)
+            logger.notice("motion_udp connected=\(self.hasMotionUDP, privacy: .public)")
         case "clip-cancel":
             guard supportsBulk else { throw ClipError.invalid(ui("Unsupported sharing feature.")) }
             incomingClipAt = nil
@@ -638,7 +668,7 @@ final class PeerLink {
             inputLink.sendFeature(packet, completion: completion); return
         }
         if featureQueue.count >= 32 { logger.error("send_queue_full depth=32") }
-        guard ready, !closed, features.contains(packet.feature), featureQueue.count < 32,
+        guard ready, !closed, features.contains(packet.feature), featureQueue.count + inputFramesInFlight + bulkInFlight < 32,
               !packet.requiresBulk || supportsBulk else { completion(false); return }
         do {
             if let file = packet.file ?? packet.dragImage, file.kind == .chunk, file.bulk == true,
@@ -647,7 +677,14 @@ final class PeerLink {
                 let block = BulkBlock(header: .file(id: file.id, offset: offset, dragImage: packet.dragImage != nil), bytes: bytes)
                 enqueue(kind: "bulk", data: Data(), block: block, completion: completion)
             } else {
-                enqueue(kind: "feature", data: try packet.encoded(), completion: completion)
+                let encoded = try packet.encoded()
+                if inputOnly {
+                    motionSequence += 1
+                    if let mouse = packet.mouse, mouse.kind == .input, mouse.action == .move, mouse.flags == 0, mouse.motionSentAt != nil {
+                        motionUDP?.send(encoded, sequence: motionSequence)
+                    }
+                }
+                enqueue(kind: "feature", data: encoded, completion: completion)
             }
         } catch { completion(false) }
     }
