@@ -421,6 +421,28 @@ final class AppFileDrop: NSObject, NSDraggingSource {
         let base = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         return try stage(name, in: base.appendingPathComponent("dev.nearclip.mac/Drops", isDirectory: true))
     }
+    static func pruneExpiredDropCache(olderThan age: TimeInterval = 24 * 3600, keeping activeIDs: Set<UUID> = []) {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            guard let base = try? fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false) else { return }
+            let root = base.appendingPathComponent("dev.nearclip.mac/Drops", isDirectory: true)
+            guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey], options: [.skipsHiddenFiles]) else { return }
+            let cutoff = Date().addingTimeInterval(-age)
+            for item in items {
+                if let id = UUID(uuidString: item.lastPathComponent), activeIDs.contains(id) { continue }
+                let modified = (try? item.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                if modified < cutoff { try? fm.removeItem(at: item) }
+            }
+        }
+    }
+    static func clearAllDropCache() {
+        DispatchQueue.global(qos: .utility).async {
+            let fm = FileManager.default
+            guard let base = try? fm.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false) else { return }
+            let root = base.appendingPathComponent("dev.nearclip.mac/Drops", isDirectory: true)
+            try? fm.removeItem(at: root)
+        }
+    }
     func stage() throws -> URL {
         let url = try Self.cacheURL(for: name)
         destination = url
@@ -592,13 +614,13 @@ final class AppFileDrop: NSObject, NSDraggingSource {
             guard self.session === session else { return }
             // Apps may replace the hovered element with a drop zone on draggingEntered.
             if stillOverTarget() {
-                MouseSharing.makeEvent(MousePacket(kind: .input, token: id, action: .up, button: 0), at: point, pressed: [])?.post(tap: .cghidEventTap)
+                postUp(at: point)
             } else {
                 logger.notice("file_drop_target_changed_during_drag")
                 for action in [KeyboardPacket.Action.down, .up] {
                     MouseSharing.makeKeyboardEvent(KeyboardPacket(token: id, action: action, keyCode: 53))?.post(tap: .cghidEventTap)
                 }
-                MouseSharing.makeEvent(MousePacket(kind: .input, token: id, action: .up, button: 0), at: point, pressed: [])?.post(tap: .cghidEventTap)
+                postUp(at: point)
             }
         }
     }
@@ -680,10 +702,17 @@ final class PreparedDragFile {
               png.count <= FilePacket.maxPreviewBytes else { return nil }
         return png
     }
+    static func thumbnail(url: URL) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return thumbnail(from: source, isPreview: false)
+    }
     static func thumbnail(_ data: Data, isPreview: Bool = false) -> CGImage? {
         if isPreview, data.count > FilePacket.maxPreviewBytes || !ClipboardCodec.completePNG(data) { return nil }
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return thumbnail(from: source, isPreview: isPreview)
+    }
+    private static func thumbnail(from source: CGImageSource, isPreview: Bool) -> CGImage? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
               let w = props[kCGImagePropertyPixelWidth as String] as? Int,
               let h = props[kCGImagePropertyPixelHeight as String] as? Int,
               (1...16000).contains(w), (1...16000).contains(h), w * h <= 40_000_000,

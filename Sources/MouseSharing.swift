@@ -279,7 +279,13 @@ final class MouseSharing {
     var showSourceCursor: (CGDirectDisplayID) -> Void = { _ in }
     private var hiddenOn: CGDirectDisplayID?
     private var lastPermissionCheck = Date.distantPast
-    static let marker: Int64 = 0x4E434C4950
+    static let marker: Int64 = {
+        var value: Int64 = 0
+        if SecRandomCopyBytes(kSecRandomDefault, MemoryLayout<Int64>.size, &value) == errSecSuccess, value != 0 {
+            return value
+        }
+        return Int64(bitPattern: UInt64(getpid()) ^ 0x4E434C49505F4D4B)
+    }()
     private var screenObserver: NSObjectProtocol?
     private static func readDisplayBounds() -> [CGRect] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 32); var count: UInt32 = 0
@@ -316,6 +322,7 @@ final class MouseSharing {
         let browser = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(browser, 0.05)
         let desktop = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(desktop, 0.05)
         guard var field = element(attribute(browser, kAXFocusedUIElementAttribute)),
               let focused = element(attribute(desktop, kAXFocusedUIElementAttribute)), CFEqual(field, focused),
               attribute(field, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole else { return false }
@@ -475,6 +482,7 @@ final class MouseSharing {
         }
     }
     func setEnabled(_ value: Bool, reason: InputOffReason = .userOff) throws {
+        if value { reconcileSuspensions() }
         if value, !suspensions.isEmpty { throw ClipError.invalid(ui("Input sharing resumes after wake or unlock.")) }
         if !value { requestedPeer = nil }
         try applyEnabled(value, reason: reason)
@@ -519,6 +527,24 @@ final class MouseSharing {
         suspensions.remove(reason); restoreIfReady(); onChange?()
         if native { logger.notice("input_resume reason=\(String(describing: reason), privacy: .public) ready=\(self.enabled, privacy: .public)") }
     }
+    func reconcileSuspensions() {
+        guard native, !suspensions.isEmpty else { return }
+        var removed = false
+        if let session = CGSessionCopyCurrentDictionary() as? [String: Any] {
+            let locked = (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+            let activeConsole = (session[kCGSessionOnConsoleKey as String] as? Bool) ?? true
+            if !locked, suspensions.remove(.screenLock) != nil { removed = true }
+            if activeConsole, suspensions.remove(.inactiveSession) != nil { removed = true }
+        }
+        if CGDisplayIsAsleep(CGMainDisplayID()) == 0 {
+            if suspensions.remove(.displaySleep) != nil { removed = true }
+            if suspensions.remove(.sleep) != nil { removed = true }
+        }
+        if removed {
+            if native { logger.notice("suspensions_reconciled remaining=\(self.suspensions.count, privacy: .public)") }
+            restoreIfReady(); onChange?()
+        }
+    }
     private func restoreIfReady() {
         defer { updateTimer() }
         guard !enabled, suspensions.isEmpty, let peer, peer == requestedPeer else { return }
@@ -553,6 +579,7 @@ final class MouseSharing {
         guard timer?.timeInterval != interval else { return }
         timer?.invalidate(); lastTick = nil
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.tick() }
+        if interval >= 0.1 { timer.tolerance = min(0.2, interval * 0.2) }
         self.timer = timer; RunLoop.main.add(timer, forMode: .common)
     }
     private func beganControl() {
@@ -565,6 +592,8 @@ final class MouseSharing {
     }
     func stop() { try? setEnabled(false) }
     deinit {
+        removeTap()
+        timer?.invalidate(); timer = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let inputActivity { ProcessInfo.processInfo.endActivity(inputActivity) }
     }
@@ -852,6 +881,7 @@ final class MouseSharing {
             if (!requestedAtPointer && abs(point.x - edge) > allowedDistance) || (buttonsDown && draggedFileName == nil) { endSession(reason: .handoffCancelled) }
             return false
         }
+        pruneStaleLocalHeldKeys()
         guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || willPauseOnEntry, flags == 0, now >= cooldown,
               let rect = ScreenGeometry.exit(at: point, deltaX: dx, side: side, displays: displays()), acceptsEdge(point, rect) else {
             if edgePush.active { onEdgeProgress?(nil, side, 0) }
@@ -878,6 +908,7 @@ final class MouseSharing {
             emit(MousePacket(kind: .returnFile, token: token, fraction: ScreenGeometry.fraction(point.y, in: crossing?.band ?? rect), draggedFileName: name))
             return returningFile
         }
+        pruneStaleLocalHeldKeys()
         guard supportsFileDrag, enabled, remoteEnabled, mode == .local, now >= cooldown, !observeSecureInput(),
               !remoteSecureInputBlocked, localHeldKeys.isEmpty, FilePacket.safeName(name),
               let rect = ScreenGeometry.fileExit(at: point, side: side, displays: displays()), acceptsEdge(point, rect) else { return false }
@@ -1167,8 +1198,13 @@ final class MouseSharing {
         onKeyboardInput?(packet)
         if native { postKeyboard(packet) }
     }
+    private func pruneStaleLocalHeldKeys() {
+        guard native, !localHeldKeys.isEmpty else { return }
+        localHeldKeys = localHeldKeys.filter { CGEventSource.keyState(.combinedSessionState, key: CGKeyCode($0)) }
+    }
     func tick(now: Date = Date()) {
         guard enabled else { restoreIfReady(); return }
+        if !active { pruneStaleLocalHeldKeys() }
         if active {
             let uptime = ProcessInfo.processInfo.systemUptime
             if let lastTick { maxTimerDelayMS = max(maxTimerDelayMS, max(0, uptime - lastTick - (maintenanceInterval ?? 0)) * 1000) }
@@ -1286,6 +1322,7 @@ final class MouseSharing {
             }
         case .scroll: break
         }
+        if packet.flags != 0 { receivedKeyFlags |= (packet.flags & KeyboardPacket.allowedFlags) }
         // Always project each delta first, including off-screen movement.
         // Only plain cursor motion may skip intermediate WindowServer posts.
         if action == .move, pressed.isEmpty, draggedFileName == nil, packet.flags == 0,
@@ -1349,8 +1386,14 @@ final class MouseSharing {
         if !pressedKeys.isEmpty || receivedKeyFlags != 0 {
             onKeysReleased?(pressedKeys)
             if native, let oldToken {
+                var released = Set<Int>()
                 for key in pressedKeys.sorted() {
+                    released.insert(key)
                     postKeyboard(KeyboardPacket(token: oldToken, action: KeyboardPacket.modifierMasks[key] == nil ? .up : .modifiers, keyCode: key))
+                }
+                for (key, mask) in KeyboardPacket.modifierMasks.sorted(by: { $0.key < $1.key })
+                where (receivedKeyFlags & mask) != 0 && !released.contains(key) {
+                    postKeyboard(KeyboardPacket(token: oldToken, action: .modifiers, keyCode: key))
                 }
                 // Clear flags even when only Caps Lock was carried by an event.
                 postKeyboard(KeyboardPacket(token: oldToken, action: .modifiers, keyCode: 55))
@@ -1484,16 +1527,16 @@ final class MouseSharing {
                 let axis = event.getIntegerValueField(CGEventField(rawValue: 123)!)
                 logger.notice("gesture_observed type=\(nativeType, privacy: .public) hid=\(hid, privacy: .public) phase=\(phase, privacy: .public) axis=\(axis, privacy: .public) role=\(self.mode.rawValue, privacy: .public) supported=\(self.gesturesSupported, privacy: .public)")
             }
-        }
-        if DockSwipeAdapter.nativeType(event) == 29, mode == .controlling, sentGesture != nil { return nil }
-        if DockSwipeAdapter.nativeType(event) == 30, let packet = DockSwipeAdapter.read(event, token: token ?? UUID()) {
-            if localGesture(packet) {
-                if let terminal = DockSwipeAdapter.localTermination(event, packet: packet) {
-                    return Unmanaged.passUnretained(terminal)
+            if DockSwipeAdapter.nativeType(event) == 29, mode == .controlling, sentGesture != nil { return nil }
+            if DockSwipeAdapter.nativeType(event) == 30, let packet = DockSwipeAdapter.read(event, token: token ?? UUID()) {
+                if localGesture(packet) {
+                    if let terminal = DockSwipeAdapter.localTermination(event, packet: packet) {
+                        return Unmanaged.passUnretained(terminal)
+                    }
+                    return nil
                 }
-                return nil
+                return Unmanaged.passUnretained(event)
             }
-            return Unmanaged.passUnretained(event)
         }
         let flags = event.flags.rawValue & 0x1E0000 & ~sourceShortcutModifiers
         switch type {

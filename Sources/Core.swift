@@ -66,10 +66,12 @@ enum KeyStore {
         process.executableURL = url; process.arguments = [operation]
         process.environment = [:]
         process.standardInput = stdin; process.standardOutput = stdout; process.standardError = stderr
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         try process.run()
         if let input { try stdin.fileHandleForWriting.write(contentsOf: input) }
         try stdin.fileHandleForWriting.close()
-        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        let output = try stdout.fileHandleForReading.readToEnd() ?? Data()
+        _ = try? stderr.fileHandleForReading.readToEnd()
         process.waitUntilExit()
         return (process.terminationStatus, output)
     }
@@ -127,13 +129,23 @@ struct Hello: Codable {
     let name: String
     let nonce: Data
     var syncPort: UInt16? = nil
-    static func make(device: String, name: String, syncPort: UInt16? = nil) -> Hello {
+    var ephemeralKey: Data? = nil
+    static func make(device: String, name: String, syncPort: UInt16? = nil, ephemeralKey: Data? = nil) -> Hello {
         let nonce = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        return Hello(version: 1, device: device, name: String(name.prefix(80)), nonce: nonce, syncPort: syncPort)
+        return Hello(version: 1, device: device, name: String(name.prefix(80)), nonce: nonce, syncPort: syncPort, ephemeralKey: ephemeralKey)
+    }
+    static func makeWithEphemeral(device: String, name: String, syncPort: UInt16? = nil) -> (Hello, Curve25519.KeyAgreement.PrivateKey) {
+        let ephemeral = Curve25519.KeyAgreement.PrivateKey()
+        return (make(device: device, name: name, syncPort: syncPort, ephemeralKey: ephemeral.publicKey.rawRepresentation), ephemeral)
     }
     func validate() throws {
         guard version == 1, UUID(uuidString: device) != nil, !name.isEmpty, name.utf8.count <= 320, nonce.count == 32 else {
             throw ClipError.invalid(ui("Invalid connection format."))
+        }
+        if let ephemeralKey {
+            guard ephemeralKey.count == 32, (try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: ephemeralKey)) != nil else {
+                throw ClipError.invalid(ui("Invalid connection format."))
+            }
         }
     }
 }
@@ -149,25 +161,76 @@ struct Envelope: Codable {
     var data: Data? = nil
 }
 
-// Fresh nonces bind every connection to a new key. Directional keys and monotonic
-// encrypted sequence numbers prevent reflection and replay, including across reconnects.
+// Fresh nonces and optional ephemeral X25519 keys bind every connection to a
+// unique session key. Directional keys, deterministic counter nonces, and monotonic
+// encrypted sequence numbers prevent reflection, replay, and retroactive decryption.
 final class SessionCipher {
+    static let maxSessionFrames: UInt64 = 1 << 30
     private let outgoing: SymmetricKey
     private let incoming: SymmetricKey
+    private let outgoingNoncePrefix: Data?
+    private let incomingNoncePrefix: Data?
+    let hasForwardSecrecy: Bool
+    let derivedSecret: SymmetricKey
     private var sendSequence: UInt64 = 0
     private var receiveSequence: UInt64 = 0
-    init(secret: SymmetricKey, local: Hello, remote: Hello) throws {
+    private let outboundEncoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        return encoder
+    }()
+    private let inboundDecoder = JSONDecoder()
+
+    init(secret: SymmetricKey, local: Hello, remote: Hello, ephemeralPrivate: Curve25519.KeyAgreement.PrivateKey? = nil) throws {
         try local.validate(); try remote.validate()
         guard local.device != remote.device else { throw ClipError.invalid(ui("Choose a different device to connect.")) }
-        let pair = [local, remote].sorted { $0.device < $1.device }
-        var transcript = Data("NearClip session v1".utf8)
-        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        for h in pair { transcript.append(try encoder.encode(h)) }
-        let salt = Data(SHA256.hash(data: transcript))
-        outgoing = HKDF<SHA256>.deriveKey(inputKeyMaterial: secret, salt: salt,
-            info: Data(("NearClip sender:" + local.device).utf8), outputByteCount: 32)
-        incoming = HKDF<SHA256>.deriveKey(inputKeyMaterial: secret, salt: salt,
-            info: Data(("NearClip sender:" + remote.device).utf8), outputByteCount: 32)
+        let transcriptEncoder = JSONEncoder(); transcriptEncoder.outputFormatting = [.sortedKeys]
+        if let ephemeralPrivate, let localKey = local.ephemeralKey, let remoteKey = remote.ephemeralKey,
+           localKey == ephemeralPrivate.publicKey.rawRepresentation {
+            let peerPublic = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: remoteKey)
+            let shared = try ephemeralPrivate.sharedSecretFromKeyAgreement(with: peerPublic)
+            var ikmData = secret.withUnsafeBytes { Data($0) }
+            ikmData.append(shared.withUnsafeBytes { Data($0) })
+            let ikm = SymmetricKey(data: ikmData)
+            let pair = [local, remote].sorted { $0.device < $1.device }
+            var transcript = Data("NearClip session v2".utf8)
+            for h in pair { transcript.append(try transcriptEncoder.encode(h)) }
+            let salt = Data(SHA256.hash(data: transcript))
+            outgoing = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: salt,
+                info: Data(("NearClip sender:" + local.device).utf8), outputByteCount: 32)
+            incoming = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: salt,
+                info: Data(("NearClip sender:" + remote.device).utf8), outputByteCount: 32)
+            outgoingNoncePrefix = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: salt,
+                info: Data(("NearClip nonce:" + local.device).utf8), outputByteCount: 4).withUnsafeBytes { Data($0) }
+            incomingNoncePrefix = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: salt,
+                info: Data(("NearClip nonce:" + remote.device).utf8), outputByteCount: 4).withUnsafeBytes { Data($0) }
+            derivedSecret = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: salt,
+                info: Data("NearClip input-base".utf8), outputByteCount: 32)
+            hasForwardSecrecy = true
+        } else {
+            // Legacy Build 79-92 / Windows fallback: strip ephemeralKey so both peers hash identical v1 transcripts.
+            var legacyLocal = local; legacyLocal.ephemeralKey = nil
+            var legacyRemote = remote; legacyRemote.ephemeralKey = nil
+            let pair = [legacyLocal, legacyRemote].sorted { $0.device < $1.device }
+            var transcript = Data("NearClip session v1".utf8)
+            for h in pair { transcript.append(try transcriptEncoder.encode(h)) }
+            let salt = Data(SHA256.hash(data: transcript))
+            outgoing = HKDF<SHA256>.deriveKey(inputKeyMaterial: secret, salt: salt,
+                info: Data(("NearClip sender:" + local.device).utf8), outputByteCount: 32)
+            incoming = HKDF<SHA256>.deriveKey(inputKeyMaterial: secret, salt: salt,
+                info: Data(("NearClip sender:" + remote.device).utf8), outputByteCount: 32)
+            outgoingNoncePrefix = nil
+            incomingNoncePrefix = nil
+            derivedSecret = secret
+            hasForwardSecrecy = false
+        }
+    }
+    private static func counterNonce(prefix: Data, sequence: UInt64) throws -> AES.GCM.Nonce {
+        var bytes = Data(capacity: 12)
+        bytes.append(prefix)
+        var be = sequence.bigEndian
+        withUnsafeBytes(of: &be) { bytes.append(contentsOf: $0) }
+        return try AES.GCM.Nonce(data: bytes)
     }
     func seal(kind: String, clip: ClipMessage? = nil, clock: UInt64? = nil, features: [String]? = nil, data: Data? = nil, app: AppVersion? = nil) throws -> Data {
         let envelope = Envelope(sequence: sendSequence + 1, kind: kind, clip: clip, clock: clock, features: features, osMajor: kind == "ready" ? DockSwipeAdapter.systemMajor : nil, app: app, data: data)
@@ -185,23 +248,36 @@ final class SessionCipher {
     }
     func commitClipboard() { sendSequence += 1 }
     private func encrypt(_ envelope: Envelope) throws -> Data {
-        var plain: Data
+        guard envelope.sequence <= Self.maxSessionFrames else { throw ClipError.invalid(ui("Session limit reached. Reconnecting.")) }
+        let plain: Data
         if envelope.kind == "bulk", let body = envelope.data {
             // NUL distinguishes this format from JSON inside the authenticated ciphertext.
-            plain = Data(capacity: 9 + body.count)
-            plain.append(0)
-            withUnsafeBytes(of: envelope.sequence.bigEndian) { plain.append(contentsOf: $0) }
-            plain.append(body)
+            var buf = Data(capacity: 9 + body.count)
+            buf.append(0)
+            withUnsafeBytes(of: envelope.sequence.bigEndian) { buf.append(contentsOf: $0) }
+            buf.append(body)
+            plain = buf
         } else {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.withoutEscapingSlashes]
-            plain = try encoder.encode(envelope)
+            plain = try outboundEncoder.encode(envelope)
         }
-        guard let sealed = try AES.GCM.seal(plain, using: outgoing).combined else { throw ClipError.invalid(ui("Encryption failed.")) }
-        return sealed
+        let sealed: AES.GCM.SealedBox
+        if let prefix = outgoingNoncePrefix {
+            sealed = try AES.GCM.seal(plain, using: outgoing, nonce: Self.counterNonce(prefix: prefix, sequence: envelope.sequence))
+        } else {
+            sealed = try AES.GCM.seal(plain, using: outgoing)
+        }
+        guard let combined = sealed.combined else { throw ClipError.invalid(ui("Encryption failed.")) }
+        return combined
     }
     func open(_ data: Data, allowBulk: Bool = false) throws -> Envelope {
-        let plain = try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: incoming)
+        let expectedSequence = receiveSequence + 1
+        guard expectedSequence <= Self.maxSessionFrames else { throw ClipError.invalid(ui("Session limit reached. Reconnecting.")) }
+        let box = try AES.GCM.SealedBox(combined: data)
+        if let prefix = incomingNoncePrefix {
+            let expectedNonce = try Self.counterNonce(prefix: prefix, sequence: expectedSequence)
+            guard Data(box.nonce) == Data(expectedNonce) else { throw ClipError.invalid(ui("Duplicate or out-of-order message.")) }
+        }
+        let plain = try AES.GCM.open(box, using: incoming)
         let envelope: Envelope
         if plain.first == 0 {
             guard allowBulk, plain.count > 9, plain.count <= 9 + BulkBlock.maxEncodedSize else {
@@ -210,10 +286,10 @@ final class SessionCipher {
             let sequence = plain.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 1, as: UInt64.self).bigEndian }
             envelope = Envelope(sequence: sequence, kind: "bulk", clip: nil, clock: nil, data: plain.dropFirst(9))
         } else {
-            envelope = try JSONDecoder().decode(Envelope.self, from: plain)
+            envelope = try inboundDecoder.decode(Envelope.self, from: plain)
             guard envelope.kind != "bulk" else { throw ClipError.invalid(ui("Invalid sharing message.")) }
         }
-        guard envelope.sequence == receiveSequence + 1 else { throw ClipError.invalid(ui("Duplicate or out-of-order message.")) }
+        guard envelope.sequence == expectedSequence else { throw ClipError.invalid(ui("Duplicate or out-of-order message.")) }
         receiveSequence = envelope.sequence
         return envelope
     }
@@ -224,7 +300,8 @@ enum Framing {
     static func encode(_ body: Data) throws -> Data {
         guard !body.isEmpty, body.count <= maxFrame else { throw ClipError.invalid(ui("Transfer exceeds the size limit.")) }
         var length = UInt32(body.count).bigEndian
-        var frame = withUnsafeBytes(of: &length) { Data($0) }
+        var frame = Data(capacity: 4 + body.count)
+        withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
         frame.append(body)
         return frame
     }
@@ -254,7 +331,8 @@ struct InputFrameBuffer {
             frames.append(bytes.subdata(in: (offset + 4)..<(offset + 4 + size)))
             offset += 4 + size
         }
-        if offset > 0 { bytes = Data(bytes.dropFirst(offset)) }
+        if offset == bytes.count { bytes.removeAll(keepingCapacity: true) }
+        else if offset > 0 { bytes = Data(bytes.dropFirst(offset)) }
         return frames
     }
 }

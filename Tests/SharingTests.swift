@@ -255,6 +255,7 @@ func fileTransferTests() throws {
     abandoned?.whenReady { _ in delivered = true }
     abandoned = nil
     let releasedWhilePending = released == nil
+    released = nil
     blocked.signal()
     // The serial worker enqueues the result on main before this marker.
     let drained = DispatchSemaphore(value: 0)
@@ -1305,4 +1306,23 @@ func mouseAdapterTests() throws {
     let scroll = MouseSharing.makeEvent(MousePacket(kind: .input, token: token, action: .scroll, dy: 30), at: point, pressed: [])
     try Check.that(scroll?.type == .scrollWheel, "native scroll adapter creates a scroll event without posting it")
     try Check.that(MouseSharing.makeEvent(MousePacket(kind: .heartbeat, token: token), at: point, pressed: []) == nil, "control messages cannot become native input events")
+    try Check.that(MouseSharing.marker != 0, "echo-suppression marker is non-zero")
+}
+
+func fileTransferOverloadRecoveryTests() throws {
+    let transfer = FileTransfer()
+    defer { transfer.stop() }
+    let peer = UUID().uuidString
+    // Burst >= 8 invalid/unknown packets while worker is idle; previously deadlocked overloaded=true forever.
+    for _ in 0..<12 {
+        transfer.receive(FilePacket(kind: .ack, id: UUID(), offset: 0), from: peer)
+    }
+    waitFor({ !transfer.busy }, seconds: 2)
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    var offered = false
+    transfer.onOffer = { _, _ in offered = true }
+    transfer.receive(FilePacket(kind: .offer, id: UUID(), name: "recovered.txt", size: 5), from: peer)
+    waitFor({ offered }, seconds: 2)
+    try Check.that(offered, "idle FileTransfer recovers after packet burst without permanent overloaded deadlock")
+    transfer.decline(id: transfer.activeID ?? UUID())
 }

@@ -237,4 +237,46 @@ func asynchronousClipboardConvergenceTests() throws {
     let before = forwards
     for _ in 0..<5 { a.poll(); b.poll(); try waitForClipboardIdle([a, b]) }
     try Check.that(forwards == before && forwards <= 3, "asynchronous remote writes do not create an echo loop")
+
+    // Disconnected or paused ClipboardSync must not spam pasteboard IPC on poll ticks.
+    var idleReads = 0
+    let countingSync = ClipboardSync(board: boardA, device: "A", backgroundIO: true, backgroundAccess: {
+        CountingClipboardAccess { idleReads += 1 }
+    })
+    countingSync.connected = false
+    countingSync.start()
+    try waitForClipboardIdle([countingSync])
+    let baselineReads = idleReads
+    for _ in 0..<5 { countingSync.poll() }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+    try Check.that(idleReads == baselineReads, "disconnected clipboard sync avoids idle pasteboard polling")
+    countingSync.stop()
+
+    // Confidential pasteboard marker is skipped across item types.
+    boardA.clearContents()
+    boardA.setString("secret", forType: .string)
+    boardA.setData(Data(), forType: .init("org.nspasteboard.ConfidentialType"))
+    try Check.that(try ClipboardCodec.read(boardA) == nil, "confidential pasteboard marker is excluded")
+
+    // Small PNGs still include TIFF for native editors; large PNGs (>4 MP) skip uncompressed TIFF.
+    let smallPNG = makeSolidPNG(width: 16, height: 16)
+    let smallPrepared = try ClipboardCodec.prepare(ClipPayload(type: "public.png", data: smallPNG))
+    try Check.that(smallPrepared.tiff != nil, "small PNG preserves TIFF compatibility")
+    let largePNG = makeSolidPNG(width: 2500, height: 2000)
+    let largePrepared = try ClipboardCodec.prepare(ClipPayload(type: "public.png", data: largePNG))
+    try Check.that(largePrepared.tiff == nil, "large PNG (>4 MP) skips uncompressed TIFF to avoid memory spike")
+}
+
+private struct CountingClipboardAccess: ClipboardAccess {
+    let onCount: () -> Void
+    var changeCount: Int { onCount(); return 1 }
+    func read(allowRemote: Bool) throws -> ClipPayload? { nil }
+    func commit(_ prepared: ClipboardCodec.Prepared, id: UUID, preventAppleRelay: Bool) throws {}
+}
+
+private func makeSolidPNG(width: Int, height: Int) -> Data {
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                               samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                               bytesPerRow: 0, bitsPerPixel: 0)!
+    return rep.representation(using: .png, properties: [:])!
 }
