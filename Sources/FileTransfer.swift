@@ -137,11 +137,17 @@ struct ReceiptWindow {
     // Keep bulk data from filling the LAN queue when interactive RTT climbs.
     private(set) var inputLimit = FilePacket.bulkWindow
     private var consecutiveHigh = 0
+    private var inputFloor: Double?
     mutating func observeInput(_ ms: Double) {
         guard ms.isFinite, ms >= 0 else { return }
-        consecutiveHigh = ms >= 120 ? min(2, consecutiveHigh + 1) : 0
+        // React to queue growth even on a fast link, while tolerating a
+        // stable, slower route and individual Wi-Fi spikes.
+        let floor = min(inputFloor ?? ms, ms)
+        inputFloor = floor
+        let high = min(120, max(45, floor + 35))
+        consecutiveHigh = ms >= high ? min(2, consecutiveHigh + 1) : 0
         if ms >= 250 || consecutiveHigh >= 2 { inputLimit = max(4, inputLimit / 2) }
-        else if ms < 80 { inputLimit = min(FilePacket.bulkWindow, inputLimit + 1) }
+        else if ms < min(80, high - 10) { inputLimit = min(FilePacket.bulkWindow, inputLimit + 1) }
     }
     private var baseline: TimeInterval?
     private var slow = 0, fast = 0

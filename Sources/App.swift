@@ -979,6 +979,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 guard let self, self.featurePeer?.device == peer else { return }
                 self.inputHealth = health; self.files.observeInput(health.rttMS); self.updateHealthUI()
             }
+            transport.onInputBatch = { [weak self] active in self?.mouse.setInputBatch(active) }
             transport.onFeature = { [weak self] peer, packet in
                 guard let self, peer == self.featurePeer?.device else { return }
                 if let receipt = packet.dropReceipt {

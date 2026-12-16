@@ -10,6 +10,13 @@ func transferRecoveryTests() throws {
     try Check.that(window.limit == 8, "sustained file receipt slowdown bounds in-flight bytes")
     for _ in 0..<128 { window.observe(0.02) }
     try Check.that(window.limit == 16, "receipt window recovers without exceeding negotiated ceiling")
+    var fastLink = ReceiptWindow()
+    for ms in [8.0, 70, 9, 65] { fastLink.observeInput(ms) }
+    try Check.that(fastLink.inputLimit == 16, "isolated latency spikes do not throttle file transfer")
+    fastLink.observeInput(69)
+    try Check.that(fastLink.inputLimit == 8, "react to sustained extra latency on a fast network before 120 ms")
+    fastLink.observeInput(12)
+    try Check.that(fastLink.inputLimit == 9, "ease file traffic back up when input recovers")
     window.observeInput(130)
     try Check.that(window.inputLimit == 16, "one moderate input spike keeps the file window")
     window.observeInput(145)

@@ -714,6 +714,37 @@ func mouseSharingTests() throws {
 }
 
 func mousePacingTests() throws {
+    let rx = MouseSharing(local: "receiver", native: false)
+    defer { rx.stop() }
+    rx.displays = { [CGRect(x: 0, y: 0, width: 1400, height: 800)] }
+    rx.send = { _, _, done in done(true) }
+    rx.setPeer("sender"); rx.setSide(.left); try rx.setEnabled(true)
+    let session = UUID(), start = Date().addingTimeInterval(5)
+    rx.receive(MousePacket(kind: .availability, enabled: true), from: "sender", now: start)
+    rx.receive(MousePacket(kind: .enter, token: session, side: .left, fraction: 0.5), from: "sender", now: start)
+    var posts = [(MousePacket, CGPoint)]()
+    rx.onInput = { posts.append(($0, $1)) }
+    func input(_ action: MousePacket.Action, _ dx: Double = 0, flags: UInt64 = 0) {
+        rx.receive(MousePacket(kind: .input, token: session, action: action, dx: dx, flags: flags), from: "sender", now: start)
+    }
+    input(.move, 0.25)
+    try Check.that(posts.last?.1.x == 4.25, "first fractional move presents immediately")
+    rx.setInputBatch(true)
+    for _ in 0..<8 { input(.move, 0.25) }
+    rx.setInputBatch(false)
+    try Check.that(posts.count == 2 && posts.last?.0.dx == 2 && posts.last?.1.x == 6.25, "eight buffered moves produce one exact cursor position")
+    rx.setInputBatch(true)
+    input(.move, 1); input(.move, 2); input(.down); input(.move, 1); input(.move, -1); input(.up)
+    rx.setInputBatch(false)
+    try Check.that(posts.suffix(5).map { $0.0.action } == [.move, .down, .move, .move, .up] && posts.last?.1.x == 9.25,
+                   "flush motion before a click and preserve every drag sample")
+    rx.setInputBatch(true)
+    input(.move, 1); input(.move, 1, flags: 0x20000)
+    try Check.that(posts.suffix(2).map { $0.0.flags } == [0, 0x20000], "modified move cannot overtake buffered motion")
+    let postCount = posts.count
+    input(.move, 1); rx.endSession(); rx.setInputBatch(false)
+    try Check.that(posts.count == postCount, "no delayed cursor movement after local takeover")
+
     var reads = 0
     let screen = CGRect(x: -800, y: 0, width: 800, height: 600)
     var topology = [screen]
@@ -1270,6 +1301,7 @@ func mouseAdapterTests() throws {
     let drag = MouseSharing.makeEvent(MousePacket(kind: .input, token: token, action: .move, dx: 5, flags: CGEventFlags.maskShift.rawValue), at: point, pressed: [0])
     try Check.that(drag?.type == .leftMouseDragged && drag?.flags.contains(.maskShift) == true, "native movement adapter preserves dragging and allowed modifiers")
     try Check.that(drag?.getIntegerValueField(.eventSourceUserData) != 0, "native generated input carries an echo-suppression marker")
+    try Check.that(drag?.getDoubleValueField(.mouseEventDeltaX) == 5, "native delta reader preserves integer hardware motion")
     let scroll = MouseSharing.makeEvent(MousePacket(kind: .input, token: token, action: .scroll, dy: 30), at: point, pressed: [])
     try Check.that(scroll?.type == .scrollWheel, "native scroll adapter creates a scroll event without posting it")
     try Check.that(MouseSharing.makeEvent(MousePacket(kind: .heartbeat, token: token), at: point, pressed: []) == nil, "control messages cannot become native input events")
