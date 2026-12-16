@@ -4,6 +4,7 @@
 "Check your network connection and try again." = "네트워크 연결을 확인한 뒤 다시 시도하세요.";
 "Retry" = "다시 시도";
 "Close" = "닫기";
+"OK" = "확인";
 "Couldn’t verify the updater." = "업데이트 구성요소를 확인할 수 없어요.";
 "Reinstall NearClip from its official release." = "공식 NearClip 앱을 다시 설치해 주세요. 기존 앱은 변경하지 않았어요.";
 "Choose an update from the official release feed." = "공식 배포 주소가 아닌 업데이트는 설치할 수 없어요.";

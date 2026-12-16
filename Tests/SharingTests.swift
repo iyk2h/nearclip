@@ -1307,6 +1307,18 @@ func mouseAdapterTests() throws {
     try Check.that(scroll?.type == .scrollWheel, "native scroll adapter creates a scroll event without posting it")
     try Check.that(MouseSharing.makeEvent(MousePacket(kind: .heartbeat, token: token), at: point, pressed: []) == nil, "control messages cannot become native input events")
     try Check.that(MouseSharing.marker != 0, "echo-suppression marker is non-zero")
+
+    // Corner deadzone prevents accidental edge switches near top/bottom 28pt hot corners,
+    // while allowing mid-edge pointer crossing and file drags anywhere along the edge.
+    let screenRects = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+    try Check.that(ScreenGeometry.exit(at: CGPoint(x: 1439, y: 10), deltaX: 5, side: .right, displays: screenRects) == nil,
+                   "top 28pt corner deadzone ignores normal pointer edge exit")
+    try Check.that(ScreenGeometry.exit(at: CGPoint(x: 1439, y: 890), deltaX: 5, side: .right, displays: screenRects) == nil,
+                   "bottom 28pt corner deadzone ignores normal pointer edge exit")
+    try Check.that(ScreenGeometry.exit(at: CGPoint(x: 1439, y: 450), deltaX: 5, side: .right, displays: screenRects) != nil,
+                   "mid-edge pointer exit remains active")
+    try Check.that(ScreenGeometry.fileExit(at: CGPoint(x: 1439, y: 10), side: .right, displays: screenRects) != nil,
+                   "file drag exit stays active along the full edge")
 }
 
 func fileTransferOverloadRecoveryTests() throws {

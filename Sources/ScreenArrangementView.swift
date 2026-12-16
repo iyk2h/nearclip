@@ -34,17 +34,20 @@ final class ScreenArrangementView: NSView {
         setAccessibilityElement(true); setAccessibilityRole(.group)
         setAccessibilityLabel(ui("Screen layout"))
         setAccessibilityHelp(ui("Use Swap Screens to switch the left and right Macs."))
-        toolTip = ui("Drag a screen to rearrange it, or select it and use the arrow keys.")
+        toolTip = ui("Drag a screen to rearrange it, or use the left and right arrow keys.")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, localFrames: [CGRect] = [], peerFrames: [CGRect] = [], layout: ScreenLayout? = nil, alignedEdges: Bool = false, switchHint: String = "") {
-        if self.layout != layout || self.alignedEdges != alignedEdges || self.peerID != peerID || peerSide != side || !editable || self.localFrames != localFrames || self.peerFrames != peerFrames { cancelDrag() }
+        let valueChanged = self.peerID != peerID || peerSide != side
+        if valueChanged || self.layout != layout || self.alignedEdges != alignedEdges || !editable || self.localFrames != localFrames || self.peerFrames != peerFrames { cancelDrag() }
         self.alignedEdges = alignedEdges
         self.localFrames = localFrames; self.peerFrames = peerFrames; self.layout = layout
         self.peerID = peerID; self.localName = localName; self.peerName = peerName
         peerSide = side; self.editable = editable; self.switchHint = switchHint
-        setAccessibilityValue(peerID == nil ? ui("Waiting for the other Mac") : (side == .right ? ui("1: this Mac on the left, 2: %1$@ on the right", "\(peerName)") : ui("1: %1$@ on the left, 2: this Mac on the right", "\(peerName)")))
+        let value = peerID == nil ? ui("Waiting for the other Mac") : (side == .right ? ui("1: this Mac on the left, 2: %1$@ on the right", "\(peerName)") : ui("1: %1$@ on the left, 2: this Mac on the right", "\(peerName)"))
+        setAccessibilityValue(value)
+        if valueChanged { NSAccessibility.post(element: self, notification: .valueChanged) }
         window?.invalidateCursorRects(for: self); needsDisplay = true
     }
     private var cardSize: NSSize { NSSize(width: min(188, max(100, (bounds.width - 64) / 2)), height: 112) }
@@ -117,32 +120,49 @@ final class ScreenArrangementView: NSView {
         }
         super.keyDown(with: event)
     }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
     override func resignFirstResponder() -> Bool { cancelDrag(); return true }
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        guard editable, peerID != nil else { return nil }
+        return [NSAccessibilityCustomAction(name: ui("Swap Screens")) { [weak self] in
+            guard let self, self.editable, self.peerID != nil else { return false }
+            self.onCommit?(self.peerSide.opposite)
+            return true
+        }]
+    }
     private func cancelDrag() {
         previewOffset = nil; verticalDrag = false
         draggingLocal = nil; moved = false; proposedSide = peerSide
         window?.invalidateCursorRects(for: self); needsDisplay = true
     }
     override func draw(_ dirtyRect: NSRect) {
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
         let background = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
-        NSColor.windowBackgroundColor.withAlphaComponent(0.55).setFill(); background.fill()
+        NSColor.windowBackgroundColor.withAlphaComponent(highContrast ? 0.85 : 0.55).setFill(); background.fill()
         let side = draggingLocal == nil ? peerSide : proposedSide
         if let local = draggingLocal, moved, !verticalDrag {
             let target = NSBezierPath(roundedRect: frame(local: local, side: side).insetBy(dx: -4, dy: -4), xRadius: 10, yRadius: 10)
             NSColor.controlAccentColor.withAlphaComponent(0.08).setFill(); target.fill()
-            NSColor.controlAccentColor.withAlphaComponent(0.45).setStroke(); target.setLineDash([4, 4], count: 2, phase: 0); target.stroke()
+            NSColor.controlAccentColor.withAlphaComponent(0.55).setStroke(); target.setLineDash([4, 4], count: 2, phase: 0); target.stroke()
             drawCard(local: !local, rect: frame(local: !local, side: side), lifted: false)
             drawCard(local: local, rect: dragFrame(), lifted: true)
         } else {
             drawCard(local: true, rect: frame(local: true, side: side), lifted: false)
             drawCard(local: false, rect: frame(local: false, side: side), lifted: false)
-            if peerID != nil { drawText("↔", rect: NSRect(x: bounds.midX - 12, y: (diagram?.markerY ?? 73) - 12, width: 24, height: 24), size: 16, color: .secondaryLabelColor) }
+            if peerID != nil, let arrows = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))?
+                .withSymbolConfiguration(.init(paletteColors: [editable ? .secondaryLabelColor : .tertiaryLabelColor])) {
+                let size = arrows.size
+                let markerCenterY = diagram?.markerY ?? 67
+                arrows.draw(in: NSRect(x: bounds.midX - size.width / 2, y: markerCenterY - size.height / 2, width: size.width, height: size.height))
+            }
         }
         let sides = switchHint.isEmpty ? ui("Left screen  ·  Right screen") : switchHint
         let caption = peerID == nil ? ui("Connect a Mac to arrange screens") : draggingLocal == nil ? sides : ui("Release to apply on both Macs")
-        drawText(caption, rect: NSRect(x: 12, y: 142, width: bounds.width - 24, height: 16), size: 10, color: .secondaryLabelColor)
+        drawText(caption, rect: NSRect(x: 12, y: 141, width: bounds.width - 24, height: 17), size: 11, color: .secondaryLabelColor)
         if window?.firstResponder === self, editable {
-            NSColor.keyboardFocusIndicatorColor.setStroke(); background.lineWidth = 2; background.stroke()
+            let focusPath = NSBezierPath(roundedRect: bounds.insetBy(dx: 1.5, dy: 1.5), xRadius: 9, yRadius: 9)
+            NSColor.keyboardFocusIndicatorColor.setStroke(); focusPath.lineWidth = 2; focusPath.stroke()
         }
     }
     // Project both Macs into one coordinate space. The same overlap drives
@@ -189,6 +209,8 @@ final class ScreenArrangementView: NSView {
         }
     }
     private func drawCard(local: Bool, rect: NSRect, lifted: Bool) {
+        let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let dimmed: CGFloat = (!editable && peerID != nil && !lifted) ? 0.72 : 1.0
         let tiles = tiles(local, in: rect)
         if !tiles.isEmpty {
             let side = draggingLocal == nil ? peerSide : proposedSide
@@ -199,21 +221,22 @@ final class ScreenArrangementView: NSView {
                 let active = display == crossing?.screen
                 let tint: NSColor = active ? .systemTeal : .secondaryLabelColor
                 let body = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
-                tint.withAlphaComponent(lifted ? 0.3 : 0.14).setFill(); body.fill()
-                tint.withAlphaComponent(0.6).setStroke(); body.stroke()
+                tint.withAlphaComponent((lifted ? 0.3 : (highContrast ? 0.18 : 0.14)) * dimmed).setFill(); body.fill()
+                tint.withAlphaComponent((highContrast ? 0.85 : 0.6) * dimmed).setStroke()
+                body.lineWidth = lifted ? 2 : (highContrast ? 1.5 : 1); body.stroke()
                 if display.origin == .zero && box.width > 14 && box.height > 10 {
-                    NSColor.labelColor.withAlphaComponent(0.6).setFill()
+                    NSColor.labelColor.withAlphaComponent(0.6 * dimmed).setFill()
                     NSBezierPath(roundedRect: CGRect(x: box.minX + 4, y: box.minY + 4, width: box.width - 8, height: 2), xRadius: 1, yRadius: 1).fill()
                 }
                 if active, let band = crossing?.band {
                     let scale = box.height / display.height
-                    tint.setFill()
+                    tint.withAlphaComponent(dimmed).setFill()
                     NSBezierPath(roundedRect: CGRect(x: (slot == .left ? box.maxX : box.minX) - 2,
                         y: box.minY + (band.minY - display.minY) * scale, width: 4, height: band.height * scale),
                         xRadius: 2, yRadius: 2).fill()
                 }
                 if box.width >= 66 && box.height >= 32 {
-                    drawText("\(Int(display.width)) × \(Int(display.height))", rect: CGRect(x: box.minX, y: box.midY - 6, width: box.width, height: 14), size: box.width < 76 ? 9 : 10, color: .labelColor)
+                    drawText("\(Int(display.width)) × \(Int(display.height))", rect: CGRect(x: box.minX, y: box.midY - 6, width: box.width, height: 14), size: box.width < 76 ? 9 : 10, color: NSColor.labelColor.withAlphaComponent(dimmed))
                 }
             }
             let center = tiles.reduce(CGRect.null) { $0.union($1.box) }.midX
@@ -221,7 +244,7 @@ final class ScreenArrangementView: NSView {
             let width = min(rect.width, max(2 * min(center - rect.minX, rect.maxX - center),
                 ceil((label as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]).width) + 4))
             let x = min(rect.maxX - width, max(rect.minX, center - width / 2))
-            drawText(label, rect: CGRect(x: x, y: rect.maxY - 18, width: width, height: 18), size: 12, weight: .medium, color: .labelColor)
+            drawText(label, rect: CGRect(x: x, y: rect.maxY - 18, width: width, height: 18), size: 12, weight: .medium, color: NSColor.labelColor.withAlphaComponent(dimmed))
             return
         }
         let screen = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - 22)
@@ -229,20 +252,26 @@ final class ScreenArrangementView: NSView {
         let body = NSBezierPath(roundedRect: screen, xRadius: 7, yRadius: 7)
         NSGraphicsContext.saveGraphicsState()
         if lifted { let shadow = NSShadow(); shadow.shadowBlurRadius = 8; shadow.shadowOffset = NSSize(width: 0, height: -3); shadow.shadowColor = NSColor.black.withAlphaComponent(0.22); shadow.set() }
-        (connected ? (local ? NSColor.controlBackgroundColor : NSColor.systemTeal.withAlphaComponent(0.10)) : NSColor.quaternaryLabelColor.withAlphaComponent(0.12)).setFill(); body.fill()
+        let accent: NSColor = .controlAccentColor
+        let fill: NSColor = connected
+            ? (local ? .controlBackgroundColor : accent.withAlphaComponent((highContrast ? 0.16 : 0.10) * dimmed))
+            : NSColor.quaternaryLabelColor.withAlphaComponent(0.12)
+        fill.setFill(); body.fill()
         NSGraphicsContext.restoreGraphicsState()
-        (connected && !local ? NSColor.systemTeal.withAlphaComponent(lifted ? 0.9 : 0.55) : NSColor.separatorColor).setStroke()
-        body.lineWidth = lifted ? 2 : 1; body.stroke()
+        let border = (connected && !local ? accent.withAlphaComponent((lifted ? 0.95 : (highContrast ? 0.85 : 0.60)) * dimmed) : NSColor.separatorColor)
+        border.setStroke()
+        body.lineWidth = lifted ? 2 : (highContrast ? 1.5 : 1); body.stroke()
         if local {
-            NSColor.labelColor.withAlphaComponent(0.55).setFill()
+            NSColor.labelColor.withAlphaComponent(0.55 * dimmed).setFill()
             NSBezierPath(roundedRect: NSRect(x: screen.minX + 8, y: screen.minY + 7, width: screen.width - 16, height: 4), xRadius: 2, yRadius: 2).fill()
         }
         let side = draggingLocal == nil ? peerSide : proposedSide
         let number = (local ? side.opposite : side).slot
         let name = local ? ui("this Mac") : peerName
-        drawText(peerID == nil ? name : "\(number) · \(name)", rect: NSRect(x: screen.minX + 10, y: screen.minY + 31, width: screen.width - 20, height: 20), size: 13, weight: .semibold, color: connected ? .labelColor : .secondaryLabelColor)
-        drawText(local ? localName : (peerID == nil ? ui("Waiting for connection") : ui("Connected Mac")), rect: NSRect(x: screen.minX + 10, y: screen.minY + 54, width: screen.width - 20, height: 16), size: 10, color: .secondaryLabelColor)
-        NSColor.tertiaryLabelColor.setFill()
+        let titleColor = (connected ? NSColor.labelColor : NSColor.secondaryLabelColor).withAlphaComponent(dimmed)
+        drawText(peerID == nil ? name : "\(number) · \(name)", rect: NSRect(x: screen.minX + 10, y: screen.minY + 30, width: screen.width - 20, height: 20), size: 13, weight: .semibold, color: titleColor)
+        drawText(local ? localName : (peerID == nil ? ui("Waiting for connection") : ui("Connected Mac")), rect: NSRect(x: screen.minX + 10, y: screen.minY + 53, width: screen.width - 20, height: 17), size: 11, color: NSColor.secondaryLabelColor.withAlphaComponent(dimmed))
+        NSColor.tertiaryLabelColor.withAlphaComponent(dimmed).setFill()
         NSBezierPath(roundedRect: NSRect(x: rect.midX - 2, y: screen.maxY + 1, width: 4, height: 8), xRadius: 1, yRadius: 1).fill()
         NSBezierPath(roundedRect: NSRect(x: rect.midX - 19, y: screen.maxY + 8, width: 38, height: 3), xRadius: 1.5, yRadius: 1.5).fill()
     }

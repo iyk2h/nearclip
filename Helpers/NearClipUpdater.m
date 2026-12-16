@@ -132,8 +132,11 @@ done:
         [info[@"SUSignedFeedFailureExpirationInterval"] isEqual:@0];
     if (!configured || !validHost(url)) {
         if (!diagnostic) {
-            NSAlert *alert = [NSAlert new]; alert.messageText = NSLocalizedString(@"Couldn’t verify the updater.", nil);
+            NSAlert *alert = [NSAlert new];
+            alert.alertStyle = NSAlertStyleCritical;
+            alert.messageText = NSLocalizedString(@"Couldn’t verify the updater.", nil);
             alert.informativeText = NSLocalizedString(@"Reinstall NearClip from its official release.", nil);
+            [alert addButtonWithTitle:NSLocalizedString(@"OK", nil)];
             [alert runModal];
         }
         fprintf(stderr, "FAIL: update configuration or host signature invalid.\n"); exit(2);

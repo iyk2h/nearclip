@@ -224,6 +224,7 @@ func finderFolder(at point: CGPoint, isFinder: inout Bool) -> URL? {
 
 final class DraggedFileBadge: NSPanel {
     private let label = NSTextField(labelWithString: "")
+    private let pill = NSVisualEffectView()
     private let thumbnail = NSImageView()
     private(set) var preview: NSImage?
     private var pointer: CGPoint?
@@ -248,17 +249,22 @@ final class DraggedFileBadge: NSPanel {
         preview = nil; thumbnail.image = nil; label.stringValue = ""
     }
     private func layoutBadge() {
-        label.isHidden = thumbnail.image != nil
+        let isImage = thumbnail.image != nil
+        label.isHidden = isImage
+        pill.isHidden = isImage
         if let image = thumbnail.image {
             backgroundColor = .clear
+            hasShadow = true
             let size = Self.previewSize(image)
             setContentSize(size)
             thumbnail.frame = NSRect(origin: .zero, size: size)
         } else {
-            backgroundColor = .windowBackgroundColor
-            let width = min(240, max(64, label.intrinsicContentSize.width + 16))
+            backgroundColor = .clear
+            hasShadow = true
+            let width = min(240, max(64, label.intrinsicContentSize.width + 18))
             setContentSize(NSSize(width: width, height: 24))
-            label.frame = NSRect(x: 8, y: 3, width: width - 16, height: 18)
+            pill.frame = NSRect(x: 0, y: 0, width: width, height: 24)
+            label.frame = NSRect(x: 9, y: 3, width: width - 18, height: 18)
         }
     }
     static func previewSize(_ image: NSImage) -> NSSize {
@@ -272,8 +278,13 @@ final class DraggedFileBadge: NSPanel {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 150, height: 24), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         ignoresMouseEvents = true; hidesOnDeactivate = false; level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        isOpaque = false; hasShadow = false; thumbnail.imageScaling = .scaleProportionallyUpOrDown
+        isOpaque = false; hasShadow = true; thumbnail.imageScaling = .scaleProportionallyUpOrDown
+        thumbnail.wantsLayer = true; thumbnail.layer?.cornerRadius = 6; thumbnail.layer?.masksToBounds = true
+        pill.material = .hudWindow; pill.blendingMode = .behindWindow; pill.state = .active
+        pill.wantsLayer = true; pill.layer?.cornerRadius = 7; pill.layer?.masksToBounds = true
+        pill.layer?.borderWidth = 1; pill.layer?.borderColor = NSColor.separatorColor.cgColor
         label.lineBreakMode = .byTruncatingMiddle; label.maximumNumberOfLines = 1
+        contentView?.addSubview(pill)
         contentView?.addSubview(thumbnail); contentView?.addSubview(label)
     }
     func show(_ name: String, at point: CGPoint) {
@@ -295,7 +306,17 @@ final class DraggedFileBadge: NSPanel {
         }
         if fallback != nil { return }
         if !isVisible || changed { layoutBadge() }
-        setFrameOrigin(NSPoint(x: point.x + 12, y: primary.frame.maxY - point.y - frame.height - 8))
+        let appKitY = primary.frame.maxY - point.y
+        let targetScreen = NSScreen.screens.first(where: { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return false }
+            return CGDisplayBounds(id).insetBy(dx: -1, dy: -1).contains(point)
+        }) ?? primary
+        let bounds = targetScreen.visibleFrame
+        let rawX = point.x + 12
+        let rawY = appKitY - frame.height - 8
+        let clampedX = max(bounds.minX + 8, min(rawX, bounds.maxX - frame.width - 8))
+        let clampedY = max(bounds.minY + 8, min(rawY, bounds.maxY - frame.height - 8))
+        setFrameOrigin(NSPoint(x: clampedX, y: clampedY))
         if !isVisible { orderFrontRegardless() }
     }
 }

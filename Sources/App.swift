@@ -56,8 +56,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var revealButton: NSButton!
     private var mouseToggle: NSSwitch!
     private let inputTitle = NSTextField(labelWithString: ui("Mouse & Keyboard"))
+    private let inputStatusDot = NSView()
     private let inputStatusLabel = NSTextField(labelWithString: ui("Off"))
     private var permissionActions: NSView!
+    private var inlinePermissionActions: NSView!
+    private var inlineNetworkSettings: NSButton!
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
     private let arrangement = ScreenArrangementView(frame: .zero)
     private var swapScreens: NSButton!
@@ -136,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         button.setAccessibilityLabel(tooltip)
         guard percent != progressPercent else { return }
         progressPercent = percent
-        guard let percent else { button.image = idleIcon; return }
+        guard let percent else { updateStatusBarIcon(); return }
         let ring = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
             let track = NSBezierPath(ovalIn: NSRect(x: 1.5, y: 1.5, width: 13, height: 13))
             track.lineWidth = 2
@@ -153,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         ring.isTemplate = true
         button.image = ring
+        button.appearsDisabled = false
     }
     private let fileProgress = NSProgressIndicator()
     private var receivePanel: NSSavePanel?
@@ -412,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             center.addObserver(self, selector: #selector(displayWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
             center.addObserver(self, selector: #selector(sessionDeactivated), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
             center.addObserver(self, selector: #selector(sessionActivated), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+            center.addObserver(self, selector: #selector(accessibilityDisplayChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenLocked), name: NSNotification.Name("com.apple.screenIsLocked"), object: nil)
             DistributedNotificationCenter.default().addObserver(self, selector: #selector(screenUnlocked), name: NSNotification.Name("com.apple.screenIsUnlocked"), object: nil)
             configureUpdates()
@@ -440,18 +445,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
 
     private func makeMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let menuIcon = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "NearClip")?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
-        if let menuIcon {
-            // Symbol point size is not its image bounds. Keep the actual glyph
-            // compact beside other menu extras without changing the hit target.
-            let scale = 14 / max(menuIcon.size.width, menuIcon.size.height)
-            menuIcon.size = NSSize(width: menuIcon.size.width * scale, height: menuIcon.size.height * scale)
-            menuIcon.isTemplate = true
-        }
-        idleIcon = menuIcon
-        statusItem.button?.image = menuIcon
         statusItem.button?.imagePosition = .imageOnly
+        updateStatusBarIcon()
         let menu = NSMenu()
         menuStatus = NSMenuItem(title: ui("Waiting for a connection"), action: nil, keyEquivalent: ""); menu.addItem(menuStatus)
         menuStatus.isEnabled = false
@@ -484,11 +479,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menu.addItem(.separator())
         item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
         item(ui("Find Mac Again"), #selector(retry), menu: menu)
-        item(ui("Preferences…"), #selector(showSettings), menu: menu, key: ",")
+        item(ui("Settings…"), #selector(showSettings), menu: menu, key: ",")
         crashMenu = item(ui("Review Crash Report…"), #selector(reviewCrash), menu: menu)
         crashMenu.isHidden = true
         updateMenus = [item(ui("Check for Updates…"), #selector(checkUpdates), menu: menu)]
         item(ui("Help"), #selector(help), menu: menu)
+        menu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: menu, key: "q")
         menu.autoenablesItems = false
         statusItem.menu = menu
@@ -497,16 +493,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         item(ui("About NearClip"), #selector(about), menu: appMenu)
         appMenu.autoenablesItems = false
         updateMenus.append(item(ui("Check for Updates…"), #selector(checkUpdates), menu: appMenu))
-        item(ui("Preferences…"), #selector(showSettings), menu: appMenu, key: ",")
+        item(ui("Settings…"), #selector(showSettings), menu: appMenu, key: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: ui("Hide NearClip"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: ui("Hide Others"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: appMenu, key: "q")
         let edit = NSMenu(title: ui("Edit")); let editItem = NSMenuItem(title: ui("Edit"), action: nil, keyEquivalent: ""); editItem.submenu = edit; main.addItem(editItem)
+        edit.addItem(withTitle: ui("Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: ui("Redo"), action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
         for (title, action, key) in [(ui("Cut"), "cut:", "x"), (ui("Copy"), "copy:", "c"), (ui("Paste"), "paste:", "v"), (ui("Select All"), "selectAll:", "a")] {
             edit.addItem(withTitle: title, action: Selector(action), keyEquivalent: key)
         }
         let win = NSMenu(title: ui("Window")); let winItem = NSMenuItem(title: ui("Window"), action: nil, keyEquivalent: ""); winItem.submenu = win; main.addItem(winItem)
+        win.addItem(withTitle: ui("Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         item(ui("Close Window"), #selector(closeWindow), menu: win, key: "w")
         NSApp.mainMenu = main
+    }
+    private func updateStatusBarIcon() {
+        guard let button = statusItem?.button else { return }
+        let symbolName: String
+        let dimmed: Bool
+        if !enabled {
+            symbolName = "pause.circle"
+            dimmed = true
+        } else if !peers.isEmpty && mouse?.active == true {
+            symbolName = "cursorarrow.motionlines"
+            dimmed = false
+        } else if !peers.isEmpty {
+            symbolName = "doc.on.clipboard.fill"
+            dimmed = false
+        } else {
+            symbolName = "doc.on.clipboard"
+            dimmed = true
+        }
+        let image = (NSImage(systemSymbolName: symbolName, accessibilityDescription: "NearClip")
+            ?? NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: "NearClip"))?
+            .withSymbolConfiguration(.init(pointSize: 15, weight: .regular, scale: .medium))
+        image?.isTemplate = true
+        idleIcon = image
+        if progressPercent == nil {
+            button.image = image
+            button.appearsDisabled = dimmed
+        } else {
+            button.appearsDisabled = false
+        }
     }
     @discardableResult private func item(_ title: String, _ action: Selector, menu: NSMenu, key: String = "") -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = self; menu.addItem(item); return item
@@ -566,7 +600,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         window.title = "NearClip"; window.isReleasedWhenClosed = false; window.isRestorable = false
         window.delegate = self; window.center()
         let root = WindowBackground(); window.contentView = root
-        let settingsButton = button(ui("Preferences"), action: #selector(showSettings))
+        let settingsButton = button(ui("Settings"), action: #selector(showSettings))
         settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settingsButton.imagePosition = .imageLeading
         statusLabel.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -579,6 +613,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         sharingActions = pauseButton
         connectionHint.font = .systemFont(ofSize: 11); connectionHint.textColor = .secondaryLabelColor
         connectionHint.maximumNumberOfLines = 3
+        inlineNetworkSettings = button(ui("Network Settings"), action: #selector(networkSettings))
+        inlineNetworkSettings.controlSize = .small
+        inlineNetworkSettings.isHidden = true
         statusSummary = row([statusIcon, flexible(statusLabel), pauseButton])
         let heading = row([flexible(statusSummary), settingsButton])
 
@@ -640,7 +677,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouseToggle.setAccessibilityLabel(ui("Share Mouse & Keyboard"))
         mouseToggle.setContentHuggingPriority(.required, for: .horizontal)
         inputTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        inputTitle.lineBreakMode = .byTruncatingTail
+        inputStatusDot.wantsLayer = true
+        inputStatusDot.layer?.cornerRadius = 4
+        inputStatusDot.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            inputStatusDot.widthAnchor.constraint(equalToConstant: 8),
+            inputStatusDot.heightAnchor.constraint(equalToConstant: 8)
+        ])
         inputStatusLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        inputStatusLabel.textColor = .secondaryLabelColor
         inputStatusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         mouseHint.font = .systemFont(ofSize: 11); mouseHint.textColor = .secondaryLabelColor
         fileButton = button(ui("Send File…"), action: #selector(sendFile))
@@ -676,10 +722,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             symbol("doc.on.clipboard", size: 20),
             flexible(column([label(ui("Clipboard"), size: 13, weight: .semibold), activityLabel], spacing: 5)), sendButton
         ])
-        inputShortcuts = label(ui("%1$@ return · %2$@ turn off sharing", mouse.bindings.bringBack.label, mouse.bindings.stop.label), size: 10, color: .secondaryLabelColor)
+        let inputStatusRow = row([inputStatusDot, inputStatusLabel, flexible(NSView())])
+        inputStatusRow.alignment = .centerY
+        inputStatusRow.spacing = 6
+        inlinePermissionActions = row([button(ui("Accessibility"), action: #selector(accessibilitySettings)), button(ui("Input Monitoring"), action: #selector(inputSettings)), button(ui("Check Again"), action: #selector(recheckPermissions)), flexible(NSView())])
+        inlinePermissionActions.isHidden = true
+        inputShortcuts = label(ui("%1$@ return · %2$@ turn off sharing", mouse.bindings.bringBack.label, mouse.bindings.stop.label), size: 11, color: .secondaryLabelColor)
         let inputRow = column([
-            row([symbol("keyboard", size: 20), flexible(inputTitle), inputStatusLabel, mouseDisclosure, mouseToggle]),
-            mouseHint, inputShortcuts, mouseDetails
+            row([symbol("keyboard", size: 20), flexible(column([inputTitle, inputStatusRow], spacing: 3)), mouseDisclosure, mouseToggle]),
+            mouseHint, inlinePermissionActions, inputShortcuts, mouseDetails
         ], spacing: 8)
         fileActions = row([fileCancel, revealButton, flexible(NSView())]); fileActions.isHidden = true
         let fileRow = column([
@@ -704,8 +755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         updateLabel.font = .systemFont(ofSize: 11); updateLabel.textColor = .secondaryLabelColor; updateLabel.maximumNumberOfLines = 3
         let language = NSPopUpButton()
         language.addItems(withTitles: ["English", "한국어"])
-        let selected = UserDefaults.standard.string(forKey: AppLanguage.preferenceKey)
-        language.selectItem(at: selected == "ko" ? 1 : 0)
+        language.selectItem(at: AppLanguage.current == "ko" ? 1 : 0)
         language.setAccessibilityLabel(ui("Language"))
         language.target = self
         language.action = #selector(changeLanguage(_:))
@@ -745,19 +795,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         crashStatus.textColor = .secondaryLabelColor
         crashStatus.isHidden = true
         let reports = column([
-            label(ui("Crash reports"), size: 14, weight: .semibold), crashReminder,
+            label(ui("Crash Reports"), size: 14, weight: .semibold), crashReminder,
             label(ui("Review the summary on this Mac before sharing it on GitHub."), size: 11, color: .secondaryLabelColor),
             row([crashReview, button(ui("Privacy Details…"), action: #selector(crashPrivacyDetails)), flexible(NSView())]), crashStatus
         ], spacing: 8)
         let permissionsPane = column([
-            label(ui("Input permissions"), size: 14, weight: .semibold), preferencesPermissions,
-            row([button(ui("Accessibility"), action: #selector(accessibilitySettings)), button(ui("Input Monitoring"), action: #selector(inputSettings)), flexible(NSView())])
+            label(ui("Input Permissions"), size: 14, weight: .semibold), preferencesPermissions,
+            row([button(ui("Accessibility"), action: #selector(accessibilitySettings)), button(ui("Input Monitoring"), action: #selector(inputSettings)), button(ui("Check Again"), action: #selector(recheckPermissions)), flexible(NSView())])
         ], spacing: 8)
         preferencesWindow = PreferencesWindow(pages: [
-            (ui("General"), column([general, separator(), updates])),
+            (ui("General"), panel(column([general, separator(), updates]))),
             (ui("Shortcuts"), shortcutSettings()),
-            (ui("Privacy"), column([clipboard, separator(), reports])),
-            (ui("Connection"), column([diagnostics, separator(), permissionsPane]))
+            (ui("Privacy"), panel(column([clipboard, separator(), reports]))),
+            (ui("Connection"), panel(column([diagnostics, separator(), permissionsPane])))
         ])
         preferencesWindow.delegate = self
         bodyContent = column([column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
@@ -772,9 +822,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         ])
         bodyHeight = bodyScroll.heightAnchor.constraint(equalToConstant: 260); bodyHeight.isActive = true
         let helpButton = button(ui("Help"), action: #selector(help)); helpButton.controlSize = .small
-        let quitButton = button(ui("Quit ⌘Q"), action: #selector(quit)); quitButton.controlSize = .small
-        let footer = row([label("v" + version + " · " + buildNumber + " beta", size: 10, color: .secondaryLabelColor), flexible(NSView()), helpButton, quitButton])
-        let stack = column([heading, connectionHint, bodyScroll, footer], spacing: 14)
+        let quitButton = button(ui("Quit"), action: #selector(quit)); quitButton.controlSize = .small
+        let footer = row([label("v" + version + " · " + buildNumber + " beta", size: 11, color: .secondaryLabelColor), flexible(NSView()), helpButton, quitButton])
+        let connectionNoticeRow = row([flexible(connectionHint), inlineNetworkSettings])
+        connectionNoticeRow.alignment = .centerY
+        let stack = column([heading, connectionNoticeRow, bodyScroll, footer], spacing: 14)
         mainStack = stack
         stack.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(stack)
         NSLayoutConstraint.activate([
@@ -791,7 +843,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         restoreShortcutsButton.controlSize = .small
         restoreShortcutsButton.setAccessibilityLabel(ui("Restore default shortcuts"))
         restoreShortcutsButton.isHidden = mouse.bindings == InputBindings()
-        let heading = row([flexible(label(ui("Keyboard shortcuts"), size: 14, weight: .semibold)), restoreShortcutsButton])
+        let heading = row([flexible(label(ui("Keyboard Shortcuts"), size: 14, weight: .semibold)), restoreShortcutsButton])
 
         var rows: [NSView] = []
         var buttons: [NSButton] = []
@@ -803,7 +855,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             edit.setContentHuggingPriority(.defaultHigh, for: .horizontal)
             buttons.append(edit)
             edit.setAccessibilityLabel(action.title)
-            edit.setAccessibilityValue(edit.title)
+            edit.setAccessibilityValue(mouse.bindings[action]?.spokenLabel ?? ui("Off"))
             edit.toolTip = ui("Click to change this shortcut.")
             bindingButtons[action] = edit
             if action == .bringBack { rows.append(separator()) }
@@ -826,7 +878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         for (action, button) in bindingButtons {
             button.title = bindings[action]?.label ?? ui("Off")
-            button.setAccessibilityValue(button.title)
+            button.setAccessibilityValue(bindings[action]?.spokenLabel ?? ui("Off"))
         }
         restoreShortcutsButton.isHidden = bindings == InputBindings()
         refresh()
@@ -847,16 +899,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard let self, NSApp.modalWindow === dialog.window, event.window === dialog.window else { return event }
             guard !event.isARepeat else { return nil }
             let flags = event.modifierFlags
-            if event.keyCode == 53 && flags.intersection([.control, .option, .shift, .command]).isEmpty {
+            let modifiers = flags.intersection([.control, .option, .shift, .command])
+            // Let unmodified navigation/activation keys pass through so keyboard and VoiceOver
+            // users can reach and activate "Turn off this shortcut" and "Cancel".
+            if modifiers.isEmpty && [36, 48, 49, 76].contains(Int(event.keyCode)) {
+                return event
+            }
+            if event.keyCode == 53 && modifiers.isEmpty {
                 NSApp.stopModal(withCode: .cancel)
                 return nil
             }
             guard let chord = InputChord.fromEvent(code: Int(event.keyCode), flags: UInt64(flags.rawValue)) else {
-                dialog.informativeText = ui("Use a letter, number, arrow, or function key with Control, Option, or Command. Esc can also be combined with a modifier.")
+                let message = ui("Use a letter, number, arrow, or function key with Control, Option, or Command. Esc can also be combined with a modifier.")
+                dialog.informativeText = message
+                NSAccessibility.post(element: dialog.window, notification: .announcementRequested,
+                                     userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
                 return nil
             }
             guard let value = self.mouse.bindings.replacing(action, with: chord) else {
-                dialog.informativeText = ui("Another NearClip action uses this shortcut. Press a different combination.")
+                let message = ui("Another NearClip action uses this shortcut. Press a different combination.")
+                dialog.informativeText = message
+                NSAccessibility.post(element: dialog.window, notification: .announcementRequested,
+                                     userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
                 return nil
             }
             updated = value
@@ -1143,13 +1207,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         statusLabel.stringValue = text
         statusLabel.textColor = .labelColor
         statusIcon?.image = NSImage(systemSymbolName: busy ? "number.circle" : (!enabled ? "pause.circle" : (peers.isEmpty ? "circle.dotted" : "checkmark.circle.fill")), accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 16, weight: .regular))
-        statusIcon?.contentTintColor = !peers.isEmpty && enabled ? .systemTeal : .secondaryLabelColor
+        statusIcon?.contentTintColor = !peers.isEmpty && enabled ? .controlAccentColor : .secondaryLabelColor
         if !enabled { activityLabel.stringValue = ui("Sharing is paused. After you resume, copy something new to share it.") }
         else if busy { activityLabel.stringValue = ui("Confirm the connection to start sharing.") }
         else if !peers.isEmpty { activityLabel.stringValue = lastActivity }
         else { activityLabel.stringValue = ui("Text and images sync after you connect.") }
         connectionHint.isHidden = (!peers.isEmpty && !busy) || (!access.isOpen && !access.hasTrustedPeer)
         connectionHint.stringValue = networkNote ?? (busy ? ui("Compare the six digits on both Macs.") : ui("Open NearClip on the other Mac and join the same network."))
+        inlineNetworkSettings?.isHidden = connectionHint.isHidden || networkNote != NetworkNotice.localNetworkDenied.message
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
         sharingContent?.isHidden = (!access.hasTrustedPeer && peers.isEmpty)
         pairingHint.stringValue = access.hasTrustedPeer ? ui("Pairing is open for two minutes. Confirm on both Macs to replace the saved pairing.") : ui("Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar.")
@@ -1167,6 +1232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             (view as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = !busy }
         }
         updateSharingUI()
+        updateStatusBarIcon()
         updateWindowSize()
         let menuText: String
         if busy { menuText = text }
@@ -1210,8 +1276,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         for candidate in candidates {
             let name = label(candidate.name, size: 13, weight: .medium)
             name.maximumNumberOfLines = 1; name.lineBreakMode = .byTruncatingTail
-            let identity = label("Mac · " + candidate.device.prefix(4), size: 10, color: .secondaryLabelColor)
-            identity.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+            let identity = label("Mac · " + candidate.device.prefix(4), size: 11, color: .secondaryLabelColor)
+            identity.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
             let connect = button(ui("Connect"), action: #selector(connectNearby(_:)))
             connect.identifier = NSUserInterfaceItemIdentifier(candidate.device)
             connect.setAccessibilityLabel(ui("Connect to %1$@", candidate.name))
@@ -1224,17 +1290,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         guard let bodyContent, let window, force || window.isVisible else { return }
         window.contentView?.layoutSubtreeIfNeeded()
         let naturalHeight = ceil(bodyContent.fittingSize.height)
-        let fixedHeight = mainStack.fittingSize.height - bodyHeight.constant + 44
+        let fixedHeight = mainStack.fittingSize.height - bodyHeight.constant + 34
         let available = min(820, (window.screen ?? NSScreen.main)?.visibleFrame.height ?? 850)
         bodyHeight.constant = min(naturalHeight, max(180, available - fixedHeight - 42))
         window.contentView?.layoutSubtreeIfNeeded()
-        let contentHeight = ceil(mainStack.fittingSize.height + 44)
+        let contentHeight = ceil(mainStack.fittingSize.height + 34)
         if abs((window.contentView?.bounds.height ?? 0) - contentHeight) > 1 {
             var frame = window.frame
             let newHeight = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 560, height: contentHeight)).height
             frame.origin.y += frame.height - newHeight; frame.size.height = newHeight
             if !headlessDiagnostics, let screen = window.screen ?? NSScreen.main { frame.origin.y = max(screen.visibleFrame.minY, min(frame.origin.y, screen.visibleFrame.maxY - newHeight)) }
-            window.setFrame(frame, display: true)
+            let shouldAnimate = window.isVisible && !headlessDiagnostics && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            window.setFrame(frame, display: true, animate: shouldAnimate)
         }
     }
     @objc private func toggleAdvanced() { advanced.toggle(); refresh() }
@@ -1271,6 +1338,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
         field.placeholderString = ui("host:port"); dialog.accessoryView = field
         dialog.addButton(withTitle: ui("Request Connection")); dialog.addButton(withTitle: ui("Cancel"))
+        dialog.layout()
+        dialog.window.initialFirstResponder = field
         dialog.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             do {
@@ -1346,6 +1415,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func sessionActivated() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.inactiveSession) }
     @objc private func screenLocked() { mouse?.suspend(.screenLock) }
     @objc private func screenUnlocked() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.screenLock) }
+    @objc private func accessibilityDisplayChanged() {
+        updateSharingUI()
+        arrangement.needsDisplay = true
+    }
     @objc private func copyAddress() {
         guard !preview, hasLocalAddress else { return }
         NSPasteboard.general.clearContents()
@@ -1635,7 +1708,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             require(!crashStatus.isHidden && crashStatus.stringValue == ui("No readable NearClip crash report found on this Mac."), "manual review without reports shows a local empty state")
             presentCrashSummary(CrashReport(summary: "NearClip test fixture"))
             require(preferencesWindow.attachedSheet != nil && window.attachedSheet == nil, "crash preview belongs to preferences")
-            if let sheet = preferencesWindow.attachedSheet { preferencesWindow.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+            if let sheet = preferencesWindow.attachedSheet { preferencesWindow.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
             preferencesWindow.close()
             access = PairingAccess(hasTrustedPeer: true); refresh()
             require(!access.isOpen && discoveryView.isHidden, "trusted peer hides new pairing controls")
@@ -1759,10 +1832,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
               verificationAlert == nil, NSApp.modalWindow == nil else { return }
         let originalCode = code
         let dialog = NSAlert()
+        dialog.alertStyle = .warning
         dialog.messageText = ui("Forget %1$@?", peers.first ?? pairedName ?? ui("Saved Mac"))
         dialog.informativeText = ui("Sharing will stop. To reconnect, compare the codes on both Macs again.")
         dialog.addButton(withTitle: ui("Cancel"))
-        dialog.addButton(withTitle: ui("Forget Mac"))
+        let forgetButton = dialog.addButton(withTitle: ui("Forget Mac"))
+        forgetButton.hasDestructiveAction = true
+        forgetButton.keyEquivalent = ""
         confirmingForget = true
         refresh()
         let finish: (NSApplication.ModalResponse) -> Void = { [weak self] result in
@@ -1790,14 +1866,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             return true
         }
         guard !closingPrompt else { return false }; closingPrompt = true
-        let dialog = NSAlert(); dialog.messageText = ui("Quit NearClip?")
+        let dialog = NSAlert(); dialog.alertStyle = .warning; dialog.messageText = ui("Quit NearClip?")
         dialog.informativeText = ui("Quitting stops sharing. Keep NearClip in the menu bar to continue.")
-        dialog.addButton(withTitle: ui("Quit")); dialog.addButton(withTitle: ui("Keep in Menu Bar")); dialog.addButton(withTitle: ui("Cancel"))
+        dialog.addButton(withTitle: ui("Keep in Menu Bar"))
+        let quitBtn = dialog.addButton(withTitle: ui("Quit"))
+        quitBtn.hasDestructiveAction = true
+        quitBtn.keyEquivalent = ""
+        dialog.addButton(withTitle: ui("Cancel"))
         dialog.showsSuppressionButton = true; dialog.suppressionButton?.title = ui("Remember my choice")
         dialog.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }; self.closingPrompt = false
             if response == .alertThirdButtonReturn { return }
-            let choice: CloseBehavior = response == .alertFirstButtonReturn ? .quit : .keepRunning
+            let choice: CloseBehavior = response == .alertSecondButtonReturn ? .quit : .keepRunning
             if dialog.suppressionButton?.state == .on { self.closeBehavior = choice; self.closePicker.selectItem(at: choice.rawValue) }
             if choice == .quit { self.quit() }
             else { self.window.orderOut(nil); if !self.preferencesWindow.isVisible { NSApp.setActivationPolicy(.accessory) } }
@@ -1815,7 +1895,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         dialog.addButton(withTitle: ui("OK")); dialog.runModal()
     }
     private func alert(_ message: String) {
-        let dialog = NSAlert(); dialog.messageText = "NearClip"; dialog.informativeText = message
+        let dialog = NSAlert(); dialog.alertStyle = .warning; dialog.messageText = "NearClip"; dialog.informativeText = message
         dialog.addButton(withTitle: ui("OK")); NSApp.activate(ignoringOtherApps: true); dialog.runModal()
     }
     private func configureSharing() {
@@ -2521,7 +2601,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard let self else { return }
             self.openingUpdater = false
             self.refreshUpdateAction()
-            self.setUpdateMessage(error?.localizedDescription ?? ui("Installing the update disconnects sharing and restarts NearClip."))
+            self.setUpdateMessage(error?.localizedDescription ?? "")
             if let error { self.alert(error.localizedDescription) }
         }
     }
@@ -2561,9 +2641,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText
         preferencesPermissions.stringValue = permissionLabel.stringValue
         permissionActions?.isHidden = permissions.granted
+        inlinePermissionActions?.isHidden = permissions.granted || !mouse.sharingRequested || mouseDetailsExpanded
         peerVersionLabel.isHidden = featurePeer == nil
         peerVersionLabel.stringValue = AppVersion.current.peerNotice(featurePeer?.appVersion)
-        peerVersionLabel.textColor = featurePeer?.appVersion == AppVersion.current ? .secondaryLabelColor : .systemOrange
+        peerVersionLabel.textColor = featurePeer?.appVersion == AppVersion.current ? .secondaryLabelColor : .labelColor
         updateHealthUI()
         let supportsFiles = featurePeer?.features.contains(SharingFeature.files) == true
         let supportsMouse = featurePeer?.features.contains(SharingFeature.mouse) == true
@@ -2591,7 +2672,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             inputReady: featurePeer?.inputReady == true, permissions: permissions.granted,
             captureEnabled: mouse.enabled, peerEnabled: mouse.remoteEnabled, paused: mouse.inputPauseMessage != nil)
         inputStatusLabel.stringValue = (mouse.keyboardPausedForSecureInput || (mouse.protectedPointerAvailable && mouse.enabled && mouse.remoteEnabled && mouse.inputPauseMessage != nil)) ? mouse.protectedInputLabel : ui(inputStatus.rawValue)
-        inputStatusLabel.textColor = inputStatus == .ready ? .systemGreen : inputStatus == .off ? .secondaryLabelColor : .systemOrange
+        let dotColor: NSColor = inputStatus == .ready ? .systemGreen : inputStatus == .off ? .tertiaryLabelColor : .systemOrange
+        inputStatusDot.layer?.backgroundColor = dotColor.cgColor
+        inputStatusLabel.textColor = inputStatus == .ready ? .labelColor : .secondaryLabelColor
         arrangement.update(peerID: supportsMouse ? featurePeer?.connection.uuidString : nil,
                            localName: preview ? "My MacBook" : deviceName,
                            peerName: featurePeer?.name ?? ui("other Mac"), side: mouse.side,
@@ -2633,7 +2716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         menuMouseToggle?.state = mouse.sharingRequested ? .on : .off
         menuMouseToggle?.isEnabled = mouse.sharingRequested || mouseToggle.isEnabled
-        menuMouseToggle?.title = inputTitle.stringValue + ui(" sharing")
+        menuMouseToggle?.title = (featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse) ? ui("Share Mouse & Keyboard") : ui("Share Mouse")
         menuSwapScreens?.isEnabled = swapScreens.isEnabled
         menuScreenOrder?.title = supportsMouse ? (mouse.side == .left ? ui("Other Mac ← This Mac") : ui("This Mac → Other Mac")) : ui("Screen Layout · Waiting for a Mac")
         menuScreenOrder?.isEnabled = false
@@ -2911,10 +2994,10 @@ private extension AppDelegate {
         summary.preferredMaxLayoutWidth = 380
         summary.frame.size = NSSize(width: 380, height: ceil(summary.fittingSize.height))
         dialog.accessoryView = summary
-        dialog.addButton(withTitle: ui("Close"))
         dialog.addButton(withTitle: ui("Open GitHub Draft…"))
+        dialog.addButton(withTitle: ui("Close"))
         dialog.beginSheetModal(for: preferencesWindow) { [weak self] response in
-            guard response == .alertSecondButtonReturn, self?.preview == false else { return }
+            guard response == .alertFirstButtonReturn, self?.preview == false else { return }
             if !NSWorkspace.shared.open(report.issueDraft) {
                 self?.crashStatus.stringValue = ui("Couldn’t open GitHub in your browser.")
                 self?.crashStatus.isHidden = false
