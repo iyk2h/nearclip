@@ -17,6 +17,9 @@ enum ScreenGeometry {
     }
     static func exit(at p: CGPoint, deltaX: Double, side: ScreenSide, displays: [CGRect], distance: CGFloat = 2) -> CGRect? {
         guard (side == .left ? deltaX < 0 : deltaX > 0), let rect = displays.first(where: { $0.insetBy(dx: -1, dy: -1).contains(p) }) else { return nil }
+        if distance <= 2 && rect.height >= 200 {
+            guard p.y >= rect.minY + 28 && p.y <= rect.maxY - 28 else { return nil }
+        }
         let edge = side == .left ? rect.minX : rect.maxX
         guard abs(p.x - edge) <= distance else { return nil }
         let beyond = CGPoint(x: edge + (side == .left ? -3 : 3), y: p.y)

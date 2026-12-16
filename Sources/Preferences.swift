@@ -82,6 +82,10 @@ struct InputChord: Codable, Equatable {
                                   123:"←", 124:"→", 125:"↓", 126:"↑",
                                   122:"F1", 120:"F2", 99:"F3", 118:"F4", 96:"F5", 97:"F6",
                                   98:"F7", 100:"F8", 101:"F9", 109:"F10", 103:"F11", 111:"F12"]
+    private static let spokenSpecial = [36:"Return", 48:"Tab", 49:"Space", 51:"Delete", 53:"Escape",
+                                        123:"Left Arrow", 124:"Right Arrow", 125:"Down Arrow", 126:"Up Arrow",
+                                        122:"F1", 120:"F2", 99:"F3", 118:"F4", 96:"F5", 97:"F6",
+                                        98:"F7", 100:"F8", 101:"F9", 109:"F10", 103:"F11", 111:"F12"]
     private static let printable: Set<Int> = Set(0...50).subtracting([10, 36, 48, 49])
     var valid: Bool {
         let modifiers = CGEventFlags(rawValue: flags)
@@ -102,6 +106,12 @@ struct InputChord: Codable, Equatable {
         let prefix = [(CGEventFlags.maskControl, "⌃"), (.maskAlternate, "⌥"), (.maskShift, "⇧"), (.maskCommand, "⌘")]
             .filter { mods.contains($0.0) }.map { $0.1 }.joined()
         return prefix + (Self.special[code] ?? printableLabel)
+    }
+    var spokenLabel: String {
+        let mods = CGEventFlags(rawValue: flags)
+        let modNames = [(CGEventFlags.maskControl, "Control"), (.maskAlternate, "Option"), (.maskShift, "Shift"), (.maskCommand, "Command")]
+            .filter { mods.contains($0.0) }.map { $0.1 }
+        return (modNames + [Self.spokenSpecial[code] ?? printableLabel]).joined(separator: " ")
     }
     private var printableLabel: String {
         guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
