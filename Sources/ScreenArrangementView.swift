@@ -1,6 +1,6 @@
 import AppKit
 
-// Each card represents one paired Mac. Only a completed horizontal drop commits.
+// Each Mac retains its Quartz display positions when the groups swap.
 final class ScreenArrangementView: NSView {
     private(set) var peerSide: ScreenSide = .right
     private var peerID: String?
@@ -14,6 +14,10 @@ final class ScreenArrangementView: NSView {
     private var dragCenter: CGFloat = 0
     private var proposedSide: ScreenSide = .right
     private var moved = false
+    var onSelect: ((CGRect, ScreenSide) -> Void)?
+    private var localFrames = [CGRect]()
+    private var peerFrames = [CGRect]()
+    private var layout: ScreenLayout?
     var onCommit: ((ScreenSide) -> Void)?
 
     override var isFlipped: Bool { true }
@@ -28,8 +32,9 @@ final class ScreenArrangementView: NSView {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, switchHint: String = "") {
-        if self.peerID != peerID || peerSide != side || !editable { cancelDrag() }
+    func update(peerID: String?, localName: String, peerName: String, side: ScreenSide, editable: Bool, localFrames: [CGRect] = [], peerFrames: [CGRect] = [], layout: ScreenLayout? = nil, switchHint: String = "") {
+        if self.peerID != peerID || peerSide != side || !editable || self.localFrames != localFrames || self.peerFrames != peerFrames { cancelDrag() }
+        self.localFrames = localFrames; self.peerFrames = peerFrames; self.layout = layout
         self.peerID = peerID; self.localName = localName; self.peerName = peerName
         peerSide = side; self.editable = editable; self.switchHint = switchHint
         setAccessibilityValue(peerID == nil ? ui("Waiting for the other Mac") : (side == .right ? ui("1: this Mac on the left, 2: %1$@ on the right", "\(peerName)") : ui("1: %1$@ on the left, 2: this Mac on the right", "\(peerName)")))
@@ -68,10 +73,14 @@ final class ScreenArrangementView: NSView {
         needsDisplay = true
     }
     override func mouseUp(with event: NSEvent) {
-        guard draggingLocal != nil else { return }
+        guard let local = draggingLocal else { return }
         let point = convert(event.locationInWindow, from: nil)
         let commit = editable && moved && bounds.contains(point) && proposedSide != peerSide
+        let slot = local ? peerSide.opposite : peerSide
+        let hit = editable && !moved && hypot(point.x - dragStart.x, point.y - dragStart.y) < 4
+            ? tiles(local, in: frame(local: local, side: peerSide)).first { $0.box.contains(point) } : nil
         let result = proposedSide; cancelDrag()
+        if let hit { onSelect?(hit.display, slot) }
         if commit { onCommit?(result) }
     }
     override func keyDown(with event: NSEvent) {
@@ -111,7 +120,48 @@ final class ScreenArrangementView: NSView {
             NSColor.keyboardFocusIndicatorColor.setStroke(); background.lineWidth = 2; background.stroke()
         }
     }
+    private func tiles(_ local: Bool, in rect: CGRect) -> [(display: CGRect, box: CGRect)] {
+        let frames = local ? localFrames : peerFrames
+        guard !frames.isEmpty else { return [] }
+        let union = frames.reduce(CGRect.null) { $0.union($1) }
+        let scale = min((rect.width - 8) / union.width, (rect.height - 26) / union.height)
+        return frames.map { r in
+            (r, CGRect(x: rect.midX + (r.minX - union.midX) * scale,
+                       y: rect.midY - 12 + (r.minY - union.midY) * scale,
+                       width: r.width * scale, height: r.height * scale))
+        }
+    }
     private func drawCard(local: Bool, rect: NSRect, lifted: Bool) {
+        let tiles = tiles(local, in: rect)
+        if !tiles.isEmpty {
+            let side = draggingLocal == nil ? peerSide : proposedSide
+            let slot = local ? side.opposite : side
+            let selected = side == peerSide ? layout?.selected(slot) : nil
+            let crossing = ScreenGeometry.crossing(local ? localFrames : peerFrames, toward: slot.opposite, preferred: selected)
+            for (display, box) in tiles {
+                let active = display == crossing?.screen
+                let tint: NSColor = active ? .systemTeal : .secondaryLabelColor
+                let body = NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4)
+                tint.withAlphaComponent(lifted ? 0.3 : 0.14).setFill(); body.fill()
+                tint.withAlphaComponent(0.6).setStroke(); body.stroke()
+                if display.origin == .zero && box.width > 14 && box.height > 10 {
+                    NSColor.labelColor.withAlphaComponent(0.6).setFill()
+                    NSBezierPath(roundedRect: CGRect(x: box.minX + 4, y: box.minY + 4, width: box.width - 8, height: 2), xRadius: 1, yRadius: 1).fill()
+                }
+                if active, let band = crossing?.band {
+                    let scale = box.height / display.height
+                    tint.setFill()
+                    NSBezierPath(roundedRect: CGRect(x: (slot == .left ? box.maxX : box.minX) - 2,
+                        y: box.minY + (band.minY - display.minY) * scale, width: 4, height: band.height * scale),
+                        xRadius: 2, yRadius: 2).fill()
+                }
+                if box.width >= 76 && box.height >= 32 {
+                    drawText("\(Int(display.width)) × \(Int(display.height))", rect: CGRect(x: box.minX, y: box.midY - 6, width: box.width, height: 14), size: 10, color: .labelColor)
+                }
+            }
+            drawText("\(slot.slot) · \(local ? localName : peerName)", rect: CGRect(x: rect.minX, y: rect.maxY - 18, width: rect.width, height: 18), size: 12, weight: .medium, color: .labelColor)
+            return
+        }
         let screen = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - 22)
         let connected = local || peerID != nil
         let body = NSBezierPath(roundedRect: screen, xRadius: 7, yRadius: 7)

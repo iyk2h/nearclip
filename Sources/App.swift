@@ -593,6 +593,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         ]))
         unpairedView = row([button(ui("Pair a Mac…"), action: #selector(pairMac)), flexible(NSView())])
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
+        arrangement.onSelect = { [weak self] rect, slot in
+            self?.mouse.selectDisplay(rect, slot: slot)
+        }
         arrangement.onCommit = { [weak self] side in
             guard let self, self.featurePeer?.features.contains(SharingFeature.mouse) == true, !self.mouse.active else { return }
             self.mouse.setSide(side)
@@ -2495,8 +2498,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                            localName: preview ? "My MacBook" : deviceName,
                            peerName: featurePeer?.name ?? ui("other Mac"), side: mouse.side,
                            editable: supportsMouse && !mouse.active,
+                           localFrames: mouse.hasDisplayMap ? mouse.displays() : [],
+                           peerFrames: mouse.hasDisplayMap ? mouse.peerDisplays : [], layout: mouse.layout,
                            switchHint: mouse.peerSupportsNumberedSwitch ? bindings.switchHint : "")
         arrangementHint.stringValue = mouse.active ? ui("Press %1$@ on the controlling Mac to return the pointer before arranging screens.", bindings.bringBack.label) : ui("Drag the screens to match your desk. Both Macs use this layout.")
+        if !mouse.active && mouse.hasDisplayMap && (mouse.displays().count > 1 || mouse.peerDisplays.count > 1) {
+            arrangementHint.stringValue = ui("Click a display with a free edge to switch there. Drag to swap Macs.")
+        }
         if featurePeer != nil && featurePeer?.inputReady == false {
             mouseHint.stringValue = mouse.sharingRequested
                 ? ui("Input sharing starts when input reconnects. Clipboard and files are still available.")

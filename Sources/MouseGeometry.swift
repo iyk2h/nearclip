@@ -68,3 +68,53 @@ struct EdgePush {
         return min(1, max(elapsed / 0.100, quick))
     }
 }
+
+// Quartz coordinates have their origin at the top left of the main display.
+extension ScreenGeometry {
+    static func validDisplay(_ r: CGRect) -> Bool {
+        (16...65536).contains(r.size.width) && (16...65536).contains(r.size.height)
+            && abs(r.origin.x) <= 524288 && abs(r.origin.y) <= 524288
+    }
+
+    static func validMap(_ frames: [CGRect]) -> Bool {
+        (1...16).contains(frames.count) && frames.enumerated().allSatisfy { i, frame in
+            validDisplay(frame) && !frames.prefix(i).contains(frame)
+        }
+    }
+
+    struct Crossing {
+        let screen: CGRect
+        let band: CGRect
+        func accepts(_ point: CGPoint, on rect: CGRect) -> Bool {
+            rect == screen && point.y >= band.minY && point.y < band.maxY
+        }
+    }
+
+    // Never take a seam that macOS uses to reach another local display.
+    // For a partially covered edge, mark and use its longest free span.
+    static func crossing(_ frames: [CGRect], toward side: ScreenSide, preferred: CGRect?) -> Crossing? {
+        let ordered = frames.sorted { a, b in
+            let x = side == .left ? a.minX : -a.maxX
+            let y = side == .left ? b.minX : -b.maxX
+            return x == y ? a.minY < b.minY : x < y
+        }
+        for r in (preferred.flatMap { frames.contains($0) ? [$0] : nil } ?? []) + ordered {
+            let x = side == .left ? r.minX - 3 : r.maxX + 3
+            var spans = [r.minY..<r.maxY]
+            for other in frames where x >= other.minX && x < other.maxX {
+                var free = [Range<CGFloat>]()
+                for span in spans {
+                    if !span.overlaps(other.minY..<other.maxY) { free.append(span); continue }
+                    if span.lowerBound < other.minY { free.append(span.lowerBound..<other.minY) }
+                    if span.upperBound > other.maxY { free.append(other.maxY..<span.upperBound) }
+                }
+                spans = free
+            }
+            if let best = spans.max(by: { $0.upperBound - $0.lowerBound < $1.upperBound - $1.lowerBound }),
+               best.upperBound - best.lowerBound >= 16 {
+                return Crossing(screen: r, band: CGRect(x: r.minX, y: best.lowerBound, width: r.width, height: best.upperBound - best.lowerBound))
+            }
+        }
+        return nil
+    }
+}
