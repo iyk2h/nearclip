@@ -246,7 +246,7 @@ static class MdnsBrowser
             {
                 if (nic.OperationalStatus != OperationalStatus.Up ||
                     nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel ||
-                    !nic.Supports(NetworkInterfaceCapability.Multicast) || !nic.SupportsMulticast)
+                    !nic.Supports(NetworkInterfaceComponent.IPv4) || !nic.SupportsMulticast)
                     continue;
                 foreach (var ua in nic.GetIPProperties().UnicastAddresses)
                 {
