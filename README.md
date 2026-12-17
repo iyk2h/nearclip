@@ -8,7 +8,7 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 | Computer | Download | Requirements |
 | --- | --- | --- |
-| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build93/NearClip-0.4.4-build93-macOS.dmg) · [Build 93 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build93) | macOS 13 or later · Apple silicon or Intel |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build94/NearClip-0.4.4-build94-macOS.dmg) · [Build 94 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build94) | macOS 13 or later · Apple silicon or Intel |
 | Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
 
 **Mac:** Open the DMG, drag NearClip to **Applications**, then open it there. The beta is self-signed. See the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch) if macOS blocks it.
@@ -22,7 +22,7 @@ Connect both computers to the same trusted local network. Wi-Fi and Ethernet can
 ### Mac + Windows
 
 1. On the Mac, open the NearClip menu and choose **Pair a Mac…** or **Pair Another Mac…**.
-2. On Windows, click **Search Again** and select the Mac. If it does not appear, click **Can’t see your Mac?** on the Mac. Enter the Mac’s local IPv4 address and the displayed port on Windows, then click **Pair**. The invitation expires after two minutes.
+2. Keep the Windows pairing screen open. When the PC appears on the Mac, select the Mac on Windows. If it does not appear, click **Can’t see your Mac?** on the Mac. Enter the Mac’s local IPv4 address and the displayed port on Windows, then click **Pair**. The invitation expires after two minutes.
 3. Check that the six digits match and confirm on both screens. Enable **Clipboard** on Windows and try copying text in either direction.
 4. For pointer control, turn on **Mouse & Keyboard** on both computers. Move through the shared edge from the Mac. From Windows, click **Control Mac** and keep the control window in focus. Press **Esc** to return to Windows.
 
