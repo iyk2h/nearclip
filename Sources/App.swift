@@ -618,6 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var menuToggle: NSMenuItem!
     private var menuPair: NSMenuItem!
     private var menuForget: NSMenuItem!
+    private var menuFind: NSMenuItem?
     private var menuSendFile: NSMenuItem!
     private var menuRetryFiles: NSMenuItem!
     private var menuFileNotice: NSMenuItem!
@@ -810,6 +811,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuStatus.isEnabled = false
         menuConnectionIssue = item("", #selector(showWindow), menu: menu)
         menuConnectionIssue.isHidden = true
+        item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
         menu.addItem(.separator())
         computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
@@ -853,7 +855,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         relayMenu = item("", #selector(toggleRelay(_:)), menu: menu)
         refreshRelay()
         menuPair = item(ui("Pair a Device…"), #selector(pairMac), menu: menu)
-        menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: menu)
         menu.addItem(.separator())
         menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
         menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
@@ -864,6 +865,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuFileNotice = item("", #selector(showWindow), menu: menu)
         menuFileNotice.isHidden = true
         menuSend = item(ui("Send Current Clipboard"), #selector(sendNow), menu: menu)
+        menuSend.isHidden = true
         let input = NSMenu(title: ui("Mouse & Keyboard"))
         input.autoenablesItems = false
         let inputItem = NSMenuItem(title: input.title, action: nil, keyEquivalent: "")
@@ -876,13 +878,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         item(ui("Screen Layout…"), #selector(showSharing), menu: input)
         menuMouseStop = item(ui("Stop Input Sharing  %1$@", mouse.bindings.stop.label), #selector(stopInput), menu: input)
         menu.addItem(.separator())
-        item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
-        item(ui("Find Mac Again"), #selector(retry), menu: menu)
+        menuFind = item(ui("Find Mac Again"), #selector(retry), menu: menu)
         item(ui("Settings…"), #selector(showSettings), menu: menu, key: ",")
         crashMenu = item(ui("Review Crash Report…"), #selector(reviewCrash), menu: menu)
         crashMenu.isHidden = true
         updateMenus = [item(ui("Check for Updates…"), #selector(checkUpdates), menu: menu)]
-        item(ui("Help"), #selector(help), menu: menu)
+        menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: menu)
         menu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: menu, key: "q")
         menu.autoenablesItems = false
@@ -966,7 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return stack
     }
     private func panel(_ content: NSView) -> NSView {
-        let box = NSBox(); box.boxType = .custom; box.cornerRadius = 10
+        let box = NSBox(); box.boxType = .custom; box.cornerRadius = 12
         box.fillColor = .controlBackgroundColor; box.borderColor = .separatorColor; box.borderWidth = 0.5
         let body = NSView(); box.contentView = body
         content.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(content)
@@ -994,12 +995,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return view
     }
     private func makeWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 540),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 500),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "NearClip"; window.isReleasedWhenClosed = false; window.isRestorable = false
         window.delegate = self; window.center()
         let root = WindowBackground(); window.contentView = root
         let settingsButton = button(ui("Settings"), action: #selector(showSettings))
+        settingsButton.controlSize = .small
         settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settingsButton.imagePosition = .imageLeading
         statusLabel.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -1007,7 +1009,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         activityLabel.maximumNumberOfLines = 2
         statusIcon = symbol("circle.dotted", size: 16)
         pauseButton = button(ui("Pause"), action: #selector(toggleSharing))
+        pauseButton.controlSize = .small
         sendButton = button(ui("Send Now"), action: #selector(sendNow))
+        sendButton.controlSize = .small
         sendButton.toolTip = ui("Send the text or image currently on the clipboard.")
         sharingActions = pauseButton
         connectionHint.font = .systemFont(ofSize: 11); connectionHint.textColor = .secondaryLabelColor
@@ -1104,6 +1108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inputStatusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         mouseHint.font = .systemFont(ofSize: 11); mouseHint.textColor = .secondaryLabelColor
         fileButton = button(ui("Send File…"), action: #selector(sendFile))
+        fileButton.controlSize = .small
         fileCancel = button(ui("Cancel Transfer"), action: #selector(cancelFile)); fileCancel.isHidden = true
         revealButton = button(ui("Show in Finder"), action: #selector(revealFile)); revealButton.isHidden = true
         retryFile.isEditable = false; retryFile.backgroundColor = .clear
@@ -1736,6 +1741,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         copyAddressButton?.isEnabled = hasLocalAddress && access.isOpen
         peerLabel.stringValue = peers.first ?? pairedName ?? ui("Saved Mac")
         peerDetail.stringValue = peers.isEmpty ? ui("Waiting to reconnect") : ui("Reconnects automatically")
+        peerDetail.isHidden = !peers.isEmpty
+        menuFind?.isHidden = !peers.isEmpty || !access.hasTrustedPeer
         for view in deviceList?.arrangedSubviews ?? [] {
             (view as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = !busy }
         }
@@ -1812,7 +1819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let contentHeight = ceil(mainStack.fittingSize.height + 34)
         if abs((window.contentView?.bounds.height ?? 0) - contentHeight) > 1 {
             var frame = window.frame
-            let newHeight = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 560, height: contentHeight)).height
+            let newHeight = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 480, height: contentHeight)).height
             frame.origin.y += frame.height - newHeight; frame.size.height = newHeight
             if !headlessDiagnostics, let screen = window.screen ?? NSScreen.main { frame.origin.y = max(screen.visibleFrame.minY, min(frame.origin.y, screen.visibleFrame.maxY - newHeight)) }
             let shouldAnimate = window.isVisible && !headlessDiagnostics && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -2216,6 +2223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         require(mouseHint.stringValue == ui("Move the pointer through the left edge to the other Mac."), "ready hint shows the left edge from the screen layout")
         mouse.setSide(.right); updateSharingUI()
         require(mouseHint.stringValue == ui("Move the pointer through the right edge to the other Mac."), "ready hint follows a layout change to the right")
+        if mouseDetailsExpanded { toggleMouseDetails() }
         require(!inputShortcuts.isHidden, "input shortcuts are visible while sharing is on")
         mouse.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true, switchAtPointer: true), from: "gesture-peer")
         updateSharingUI()
@@ -2973,6 +2981,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuProgress(value, status: value == nil ? text : nil)
         let layoutChanged = fileCancel.isHidden || fileProgress.isHidden != (value == nil)
         fileLabel.stringValue = text
+        fileLabel.isHidden = false
         fileProgress.doubleValue = value ?? 0; fileProgress.isHidden = value == nil
         fileCancel.isHidden = false; fileActions.isHidden = false
         if layoutChanged { updateWindowSize() }
@@ -2999,6 +3008,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func finishAppDrop(accepted: Bool, url: URL) {
         fileLabel.stringValue = accepted ? Self.fileHint : ui("Drag the file below into your app.")
+        fileLabel.isHidden = accepted
         showReceivedFile(accepted ? nil : url, forRetry: !accepted)
         fileNotice(accepted ? nil : ui("Drag the received file again…"))
         if !accepted { showTransferHint(ui("Drag the received file again…")) }
@@ -3275,6 +3285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouseDetails?.isHidden = !mouseDetailsExpanded
         mouseDisclosure?.title = mouseDetailsExpanded ? ui("Screen Layout ▾") : ui("Screen Layout ▸")
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText
+        permissionLabel.isHidden = permissions.granted
         preferencesPermissions.stringValue = permissionLabel.stringValue
         permissionActions?.isHidden = permissions.granted
         inlinePermissionActions?.isHidden = permissions.granted || !mouse.sharingRequested || mouseDetailsExpanded
@@ -3291,6 +3302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             gestureHint.stringValue = ui("Gestures unavailable · ") + platform + ui("Update the other Mac to check features and macOS compatibility.")
         }
         else { gestureHint.stringValue = ui("For Spaces and Mission Control, swipe with the finger count set on the controlling Mac. Gestures are in beta.") }
+        gestureHint.isHidden = true
         fileButton.isEnabled = enabled && supportsFiles && !files.busy && sendPanel == nil
         menuSendFile?.isEnabled = fileButton.isEnabled
         menuRetryFiles?.isEnabled = fileButton.isEnabled && unsent?.peer == featurePeer?.device
@@ -3299,7 +3311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse) || offlineInputDevice != nil
         inputTitle.stringValue = featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse ? ui("Mouse & Keyboard") : ui("Mouse")
         mouseToggle.state = mouse.sharingRequested ? .on : .off
-        inputShortcuts.isHidden = !mouse.sharingRequested
+        inputShortcuts.isHidden = !mouse.sharingRequested || mouseDetailsExpanded
         let bindings = mouse.bindings
         let switchHint = mouse.peerSupportsNumberedSwitch && mouse.enabled && mouse.remoteEnabled ? bindings.switchHint : ""
         let returnHint = ui("%1$@ return · %2$@ turn off sharing", bindings.bringBack.label, bindings.stop.label)
@@ -3331,6 +3343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         } else if !mouse.active && mouse.hasDisplayMap && (mouse.displays().count > 1 || mouse.peerDisplays.count > 1) {
             arrangementHint.stringValue = ui("Click a display with a free edge to switch there. Drag to swap Macs.")
         }
+        arrangementHint.isHidden = !mouse.active
+        arrangement.toolTip = arrangementHint.stringValue
         if featurePeer != nil && featurePeer?.inputReady == false {
             mouseHint.stringValue = mouse.sharingRequested
                 ? ui("Input sharing starts when input reconnects. Clipboard and files are still available.")
@@ -3357,6 +3371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else {
             mouseHint.stringValue = mouse.side == .left ? ui("Move the pointer through the left edge to the other Mac.") : ui("Move the pointer through the right edge to the other Mac.")
         }
+        mouseHint.isHidden = (inputStatus == .ready && mouse.inputPauseMessage == nil && !controllingPhone)
+        fileLabel.isHidden = (fileLabel.stringValue == Self.fileHint && fileProgress.isHidden && fileActions.isHidden)
         menuMouseToggle?.state = mouse.sharingRequested ? .on : .off
         menuMouseToggle?.isEnabled = mouse.sharingRequested || mouseToggle.isEnabled
         menuMouseToggle?.title = (featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse) ? ui("Share Mouse & Keyboard") : ui("Share Mouse")

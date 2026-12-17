@@ -487,6 +487,7 @@
 "Disconnect Android" = "Android 연결 해제";
 "Move here to control Android" = "여기로 이동해 Android 제어";
 "Android · Esc to return" = "Android · Esc로 복귀";
+"Android · Esc · ⌘1 Home · ⌘2 Apps" = "Android · Esc 복귀 · ⌘1 홈 · ⌘2 앱 전환";
 "Scan with NearClip on your phone. This code expires in two minutes." = "휴대폰의 NearClip으로 스캔하세요. 코드는 2분 동안 유효해요.";
 "Return control and resume sharing first." = "먼저 제어를 종료하고 공유를 재개해 주세요.";
 "Connect this Mac to a local network first." = "먼저 이 Mac을 로컬 네트워크에 연결해 주세요.";

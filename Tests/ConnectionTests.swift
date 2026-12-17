@@ -71,14 +71,14 @@ func updateReleaseTests() throws {
     try Check.that(!gate.receive(IdleUpdateQuery(id: finalQuery.id, idle: false), peer: peer, now: 406) && !gate.peerAllowsRestart(peer, count: 1, now: 406), "activity just before application termination cancels the earlier grant")
     try Check.that(!gate.locallyReady(now: 406, idleSeconds: 0, busy: false), "new local input also vetoes an approved restart")
     func release(_ tag: String, draft: Bool = false, beta: Bool = false, host: String = "github.com") -> [String: Any] {
-        ["tag_name": tag, "html_url": "https://\(host)/iyk2h/nearclip/releases/tag/\(tag)", "draft": draft, "prerelease": beta,
-         "assets": [["name": "NearClip-0.4.4-macOS.dmg", "browser_download_url": "https://github.com/iyk2h/nearclip/releases/download/\(tag)/NearClip-0.4.4-macOS.dmg"]]]
+        ["tag_name": tag, "html_url": "https://\(host)/iyk2h/nearclip-releases/releases/tag/\(tag)", "draft": draft, "prerelease": beta,
+         "assets": [["name": "NearClip-0.4.4-macOS.dmg", "browser_download_url": "https://github.com/iyk2h/nearclip-releases/releases/download/\(tag)/NearClip-0.4.4-macOS.dmg"]]]
     }
     let data = try JSONSerialization.data(withJSONObject: [release("v0.4.4", beta: true), release("v0.4.3"), release("v9.0.0", draft: true), release("v8.0.0", host: "evil.example")])
     try Check.that(try PublicRelease.newest(data, includeBeta: true)?.tag_name == "v0.4.4", "update selection excludes drafts and untrusted release links")
     try Check.that(try PublicRelease.newest(data, includeBeta: false)?.tag_name == "v0.4.3", "stable channel excludes prereleases")
     try Check.that(try PublicRelease.newest(Data("[]".utf8), includeBeta: true) == nil, "empty release feed is not an available update")
-    for raw in ["http://github.com/iyk2h/nearclip/releases/download/v1/x.dmg", "https://github.com.evil.example/iyk2h/nearclip/releases/download/v1/x.dmg", "https://user@github.com/iyk2h/nearclip/releases/download/v1/x.dmg", "https://github.com/other/nearclip/releases/download/v1/x.dmg", "https://github.com/iyk2h/nearclip/releases/download/v1/x.dmg?redirect=bad"] {
+    for raw in ["http://github.com/iyk2h/nearclip-releases/releases/download/v1/x.dmg", "https://github.com.evil.example/iyk2h/nearclip-releases/releases/download/v1/x.dmg", "https://user@github.com/iyk2h/nearclip-releases/releases/download/v1/x.dmg", "https://github.com/other/nearclip-releases/releases/download/v1/x.dmg", "https://github.com/iyk2h/nearclip-releases/releases/download/v1/x.dmg?redirect=bad"] {
         try Check.that(!PublicRelease.trustedURL(URL(string: raw)!, download: true), "download links must remain in the official HTTPS repository")
     }
     let latest = try PublicRelease.newest(try JSONSerialization.data(withJSONObject: [release("v0.4.2", beta: true)]), includeBeta: true)!

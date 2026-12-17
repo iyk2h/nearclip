@@ -12,7 +12,7 @@ struct PublicRelease: Decodable {
         guard url.scheme == "https", url.host == "github.com", url.user == nil, url.password == nil,
               url.port == nil, url.query == nil, url.fragment == nil else { return false }
         let parts = url.pathComponents
-        return parts.count >= (download ? 7 : 6) && Array(parts.prefix(5)) == ["/", "iyk2h", "nearclip", "releases", download ? "download" : "tag"] && !parts.contains("..")
+        return parts.count >= (download ? 7 : 6) && Array(parts.prefix(5)) == ["/", "iyk2h", "nearclip-releases", "releases", download ? "download" : "tag"] && !parts.contains("..")
     }
     var downloadURL: URL? {
         assets.first { $0.name.hasPrefix("NearClip-") && $0.name.hasSuffix("-macOS.dmg") && Self.trustedURL($0.browser_download_url, download: true) }?.browser_download_url
@@ -26,7 +26,7 @@ struct PublicRelease: Decodable {
 }
 
 final class UpdateChecker: NSObject, URLSessionTaskDelegate {
-    static let releasesURL = URL(string: "https://github.com/iyk2h/nearclip/releases")!
+    static let releasesURL = URL(string: "https://github.com/iyk2h/nearclip-releases/releases")!
     private(set) var checking = false
     private var session: URLSession?
     private var task: URLSessionDataTask?
@@ -37,7 +37,7 @@ final class UpdateChecker: NSObject, URLSessionTaskDelegate {
         config.timeoutIntervalForRequest = 12; config.timeoutIntervalForResource = 15
         config.httpCookieStorage = nil; config.urlCredentialStorage = nil; config.urlCache = nil
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil); self.session = session
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/iyk2h/nearclip/releases?per_page=100")!)
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/iyk2h/nearclip-releases/releases?per_page=100")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("NearClip-Update-Check", forHTTPHeaderField: "User-Agent")
         task = session.dataTask(with: request) { [weak self] data, response, error in

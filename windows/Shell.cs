@@ -48,7 +48,7 @@ sealed partial class Home
         };
         ui.Done.Click+=(_,_)=>RefreshUI();
         ui.Help.Click+=(_,_)=>{
-            try{Process.Start(new ProcessStartInfo("https://github.com/iyk2h/nearclip/blob/main/windows/README.md"){UseShellExecute=true});}
+            try{Process.Start(new ProcessStartInfo("https://github.com/iyk2h/nearclip-releases#readme"){UseShellExecute=true});}
             catch{Log("Could not open the help page.");}
         };
         ui.Quit.Click+=(_,_)=>ExitApp();
