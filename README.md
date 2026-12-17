@@ -97,4 +97,8 @@ To report a crash, open **Preferences → Privacy → Review Crash Report**. Rev
 
 ## Help and feedback
 
-[Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a problem in English or Korean](https://github.com/iyk2h/nearclip-releases/issues/new?template=beta-feedback.yml) · [Security](SECURITY.md) · [Test results](docs/VALIDATION.md) · [Build from source](docs/DEVELOPMENT.md) · [MIT license](LICENSE)
+[Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a problem in English or Korean](https://github.com/iyk2h/nearclip-releases/issues/new?template=beta-feedback.yml) · [Security](SECURITY.md) · [Test results](docs/VALIDATION.md) · [Build from source](docs/DEVELOPMENT.md)
+
+## License
+
+You can use NearClip for free at home and at work. You need permission to redistribute or resell it. See the [license](LICENSE) for copying and backup rights. Earlier MIT releases keep their original terms. [Third-party notices](THIRD_PARTY_NOTICES.md)

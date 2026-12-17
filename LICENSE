@@ -1,21 +1,53 @@
-MIT License
+NearClip Proprietary License 1.0
+Effective December 17, 2026
 
-Copyright (c) 2026 NearClip contributors
+Copyright (c) 2026 NearClip contributors. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+Scope
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+This license covers the original NearClip code, documentation and media
+distributed with these terms and official NearClip builds released under
+these terms. "We" means the NearClip copyright holders. "You" means the
+individual or organization using NearClip.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+Free use
+
+We grant you a nonexclusive, nontransferable license to download, install
+and run official NearClip builds free of charge for personal use and
+internal business use on devices you own or manage. You may make the
+copies reasonably necessary to install, run, update and back up the app.
+You may read the documentation, view the media and share links to the
+official downloads.
+
+Restrictions
+
+Except as permitted above, by applicable law or by separate written
+permission from the relevant copyright holders, you may not:
+
+- Copy, modify, publish, mirror or redistribute NearClip or any part of it,
+  including the source code, installers, documentation and media.
+- Sell, resell, rent, sublicense or bundle NearClip with another offering.
+- Incorporate NearClip code or assets into another product or service.
+- Remove copyright or license notices.
+
+Earlier versions and third-party materials
+
+These terms do not change any rights previously granted under the MIT
+License or any other license. Copies already released under MIT remain
+available under those terms. Third-party components remain governed by
+their respective licenses. See the accompanying third-party notices.
+Nothing here limits rights granted under the hosting platform's terms
+for viewing or forking a public repository on that platform.
+
+Future versions
+
+We may offer future versions under different terms or charge for them.
+This does not introduce a fee for versions licensed under these terms.
+
+Warranty and liability
+
+To the extent permitted by law, NearClip is provided as is, without
+warranties of any kind, including merchantability, fitness for a particular
+purpose and noninfringement. To the extent permitted by law, the copyright
+holders are not liable for damages arising from use of NearClip. Nothing
+in these terms excludes mandatory consumer rights.

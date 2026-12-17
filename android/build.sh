@@ -19,7 +19,9 @@ temp=$(mktemp -d "$out/compile.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
 mkdir -p "$temp/classes" "$temp/gen"
 "$tools/aapt2" compile --dir android/res -o "$temp/res.zip"
-"$tools/aapt2" link -A android/assets -I "$sdk" --manifest android/AndroidManifest.xml --java "$temp/gen" -o "$temp/base.apk" "$temp/res.zip"
+cp -R android/assets "$temp/assets"
+cp LICENSE "$temp/assets/NearClip-LICENSE.txt"
+"$tools/aapt2" link -A "$temp/assets" -I "$sdk" --manifest android/AndroidManifest.xml --java "$temp/gen" -o "$temp/base.apk" "$temp/res.zip"
 javac --release 17 -classpath "$sdk:$out/zxing.jar" -d "$temp/classes" "$temp/gen/dev/nearclip/phone/R.java" android/src/dev/nearclip/phone/*.java
 jar cf "$temp/classes.jar" -C "$temp/classes" .
 "$tools/d8" --min-api 33 --lib "$sdk" --output "$temp" "$temp/classes.jar" "$out/zxing.jar"

@@ -38,6 +38,7 @@ xcrun dsymutil "$out/NearClip.app/Contents/MacOS/NearClip" -o "$out/NearClip.app
 rm -rf "$out/NearClip-arm64" "$out/NearClip-x86_64" "$out/obj-arm64" "$out/obj-x86_64"
 ditto Resources "$out/NearClip.app/Contents/Resources"
 cp Info.plist "$out/NearClip.app/Contents/Info.plist"
+cp LICENSE "$out/NearClip.app/Contents/Resources/NearClip-LICENSE.txt"
 cp THIRD_PARTY_NOTICES.md "$out/NearClip.app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 xcrun swift -module-cache-path "$out/module-cache" scripts/make-icon.swift "$out/AppIcon.iconset"
 xcrun iconutil -c icns "$out/AppIcon.iconset" -o "$out/NearClip.app/Contents/Resources/AppIcon.icns"

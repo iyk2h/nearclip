@@ -55,8 +55,9 @@ sealed partial class Home
         ui.Find.Click+=async(_,_)=>await Discover(true);
         ui.Licenses.Click+=(_,_)=>{
             using var reader=new StreamReader(typeof(Home).Assembly.GetManifestResourceStream("licenses")!);
-            using var dialog=new Form{Text="Third-party licenses",Size=new(700,480)};
-            dialog.Controls.Add(new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,Text=reader.ReadToEnd()});
+            using var terms=new StreamReader(typeof(Home).Assembly.GetManifestResourceStream("nearclip-license")!);
+            using var dialog=new Form{Text="NearClip and third-party licenses",Size=new(700,480)};
+            dialog.Controls.Add(new TextBox{Multiline=true,ReadOnly=true,Dock=DockStyle.Fill,ScrollBars=ScrollBars.Vertical,Text=(terms.ReadToEnd()+"\nThird-party licenses\n\n"+reader.ReadToEnd()).ReplaceLineEndings()});
             dialog.ShowDialog(this);
         };
         ui.Session.Click+=async(_,_)=>await Toggle();
