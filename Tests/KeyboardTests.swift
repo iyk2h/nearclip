@@ -41,7 +41,25 @@ func keyboardSharingTests() throws {
     try Check.that(!a.localKey(action: .down, keyCode: 0) && queue.isEmpty, "disabled input sharing does not capture or transmit keys")
     try a.setEnabled(true); try pump()
     try Check.that(!a.keyboardActive, "keyboard requires both peers to opt in")
-    try b.setEnabled(true); try pump(); try enter()
+    try b.setEnabled(true); try pump()
+    var phoneMoves = 0
+    a.onPhoneEdge = { [unowned a] point,dx,dy,_ in
+        guard let screen = a.displays().first,
+              PhoneEdge.right.push(at:point,dx:dx,dy:dy,screen:screen,screens:[screen]) != nil else { return false }
+        phoneMoves += 1
+        return true
+    }
+    now = now.addingTimeInterval(3)
+    for _ in 0..<3 {
+        _ = a.localMove(point: CGPoint(x:999,y:300),dx:3,dy:0,now:now)
+        now = now.addingTimeInterval(0.15)
+    }
+    try pump()
+    try Check.that(phoneMoves == 3 && a.mode == .local && b.mode == .local,"the phone band wins over a desktop on the same edge")
+    _ = a.localMove(point:CGPoint(x:999,y:300),dx:3,dy:0,buttonsDown:true,now:now)
+    try Check.that(phoneMoves == 3,"a held mouse button cannot enter the phone")
+    a.onPhoneEdge = nil
+    try enter()
     try Check.that(edgeProgress.contains(0) && edgeProgress.contains(1), "edge indicator fills during handoff dwell")
     try Check.that(a.keyboardActive && b.keyboardActive, "keyboard consent is negotiated separately from mouse capability")
     try Check.that(a.localKey(action: .down, keyCode: 0), "controlling Mac consumes forwarded key down")
@@ -398,6 +416,13 @@ private func relayInputTests() throws {
 }
 
 private func deviceTopologyTests() throws {
+    let frame = CGRect(x:-900,y:200,width:900,height:600)
+    for (side,p,x,y) in [(PhoneEdge.left,CGPoint(x:-900,y:500),-2.0,0.0),(.right,CGPoint(x:-1,y:500),2,0),(.top,CGPoint(x:-450,y:200),0,-2),(.bottom,CGPoint(x:-450,y:799),0,2)] {
+        try Check.that(side.push(at:p,dx:x,dy:y,screen:frame,screens:[frame]) == 2, "phone activates at the chosen edge")
+        try Check.that(side.push(at:p,dx:-x,dy:-y,screen:frame,screens:[frame]) == nil, "motion away stays local")
+    }
+    try Check.that(PhoneEdge.right.push(at:CGPoint(x:-1,y:500),dx:2,dy:0,screen:frame,screens:[frame,frame.offsetBy(dx:900,dy:0)]) == nil, "physical monitor seam stays local")
+    try Check.that(PhoneEdge.left.push(at:CGPoint(x:-900,y:210),dx:-2,dy:0,screen:frame,screens:[frame]) == nil, "computer retains the rest of the edge")
     func pc(_ id:String, _ side:DeviceTopology.Edge, _ up:Bool=true, _ allowed:Bool=true)->DeviceTopology.Node {
         .init(id:id,name:"Desk",platform:.windows,edge:side,displays:[],connected:up,allowsInput:allowed)
     }

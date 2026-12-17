@@ -495,3 +495,13 @@
 "Could not start Android pairing. Check your network and try again." = "Android 연결을 시작할 수 없어요. 네트워크를 확인한 뒤 다시 시도하세요.";
 "Control Android" = "Android 제어";
 "Return control to this Mac and finish any pending pairing or transfer, then try again." = "이 Mac으로 돌아와 진행 중인 페어링이나 전송을 마친 뒤 다시 시도하세요.";
+"Android · ⌃⌥3 to switch" = "Android · ⌃⌥3 전환";
+"Android pointer speed" = "Android 포인터 속도";
+"Pointer speed" = "포인터 속도";
+"Top" = "위";
+"Bottom" = "아래";
+"Left" = "왼쪽";
+"Right" = "오른쪽";
+"Display" = "디스플레이";
+"Android edge" = "Android 전환 가장자리";
+"Middle third of edge" = "가장자리 중앙 ⅓";

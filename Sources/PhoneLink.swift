@@ -2,6 +2,7 @@ import AppKit
 import Network
 import CryptoKit
 import CoreImage
+import Carbon
 
 // Short-lived invitation. The QR secret never goes onto the network or into defaults.
 // Android proves possession before this Mac emits anything except the random challenge.
@@ -33,15 +34,118 @@ struct PhoneCipher {
     }
 }
 
+struct PhoneMovement {
+    private var x = 0.0, y = 0.0
+    static func clamp(_ value: Double) -> Double {
+        value.isFinite ? min(3, max(0.25, value)) : 1
+    }
+    mutating func move(_ dx: Double, _ dy: Double, speed: Double) -> String? {
+        let scale = Self.clamp(speed)
+        x += dx * scale; y += dy * scale
+        let ix = Int(x), iy = Int(y)
+        x -= Double(ix); y -= Double(iy)
+        return ix == 0 && iy == 0 ? nil : "move \(ix) \(iy)"
+    }
+}
+
+// AppKit owns the marked range. Only commits cross the wire, never partial jamo.
+final class PhoneEditor: NSTextView {
+    var emit: (String) -> Void = { _ in }
+    var composing: (Bool) -> Void = { _ in }
+    private var clearing = false
+    private func commit(_ value: String) {
+        let normalized = value.precomposedStringWithCanonicalMapping
+        guard !normalized.isEmpty, normalized.utf8.count <= 1500 else { return }
+        emit("text " + Data(normalized.utf8).base64EncodedString())
+    }
+    override func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(value, selectedRange:selectedRange, replacementRange:replacementRange)
+        composing(hasMarkedText())
+    }
+    override func insertText(_ value: Any, replacementRange: NSRange) {
+        guard !clearing else { return }
+        let text = (value as? NSAttributedString)?.string ?? (value as? String ?? "")
+        clearBuffer()
+        commit(text)
+    }
+    private func clearBuffer() {
+        clearing = true
+        super.unmarkText()
+        string = ""
+        setSelectedRange(NSRange(location:0,length:0))
+        composing(false)
+        clearing = false
+    }
+    override func unmarkText() {
+        if !clearing { finish() }
+    }
+    func finish(discard: Bool = false) {
+        guard !clearing, hasMarkedText() || !string.isEmpty else { return }
+        let pending = string
+        clearBuffer()
+        inputContext?.discardMarkedText()
+        if !discard { commit(pending) }
+    }
+    override func doCommand(by selector: Selector) {
+        switch selector {
+        case #selector(deleteBackward(_:)):
+            if hasMarkedText() { super.deleteBackward(nil); composing(hasMarkedText()) }
+            else { emit("delete") }
+        case #selector(insertNewline(_:)): finish(); emit("return")
+        default: break
+        }
+    }
+}
+
+// Register only the specific chord and only for a live phone session.
+final class PhoneShortcut {
+    private var hotKey: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private var held = false
+    var toggle: () -> Void = {}
+    var registered: Bool { hotKey != nil }
+    func enable(_ value: Bool) {
+        guard value != registered else { return }
+        if !value {
+            if let hotKey { UnregisterEventHotKey(hotKey) }
+            if let handler { RemoveEventHandler(handler) }
+            hotKey = nil; handler = nil; held = false
+            return
+        }
+        var events = [kEventHotKeyPressed,kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
+        let target = GetApplicationEventTarget()
+        guard InstallEventHandler(target, { _,event,data in
+            guard let event, let data else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
+                  id.signature == 0x4e435048, id.id == 3 else { return OSStatus(eventNotHandledErr) }
+            let owner = Unmanaged<PhoneShortcut>.fromOpaque(data).takeUnretainedValue()
+            if GetEventKind(event) == UInt32(kEventHotKeyReleased) { owner.held = false }
+            else if !owner.held { owner.held = true; owner.toggle() }
+            return noErr
+        }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { return }
+        if RegisterEventHotKey(20, UInt32(controlKey | optionKey), EventHotKeyID(signature:0x4e435048,id:3),
+                               target, 0, &hotKey) != noErr {
+            if let handler { RemoveEventHandler(handler) }
+            handler = nil; hotKey = nil
+        }
+    }
+    deinit { enable(false) }
+}
+
 private final class PhonePad: NSPanel {
     var send: (String)->Void = { _ in }
     var take: ()->Bool = { false }
     var releaseInput: ()->Void = {}
     private(set) var captured = false
     private var returnPoint: CGPoint?
-    private var dx = 0.0, dy = 0.0
+    var speed = 1.0
+    private var movement = PhoneMovement()
+    private let editor = PhoneEditor(frame:.zero)
     private var previous: NSRunningApplication?
-    private var tracking: NSTrackingArea?
     override var canBecomeKey: Bool { true }
     private let hint = NSTextField(labelWithString: "")
     func arm() {
@@ -51,14 +155,24 @@ private final class PhonePad: NSPanel {
         hint.frame = view.bounds; hint.alignment = .center; hint.font = .systemFont(ofSize: 13, weight: .medium)
         hint.stringValue = ui("Move here to control Android")
         view.addSubview(hint)
-        let area = NSTrackingArea(rect: view.bounds, options:[.mouseEnteredAndExited,.activeAlways],owner:self,userInfo:nil)
-        view.addTrackingArea(area); tracking = area
+        editor.frame = view.bounds
+        editor.isRichText = false; editor.drawsBackground = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.allowsUndo = false
+        editor.insertionPointColor = .clear
+        editor.font = .systemFont(ofSize: 15)
+        editor.alignment = .center
+        editor.emit = { [weak self] event in
+            guard let self, self.captured else { return }
+            self.send(event)
+        }
+        editor.composing = { [weak self] composing in self?.hint.isHidden = composing }
+        view.addSubview(editor)
         level = .floating; hidesOnDeactivate = false; acceptsMouseMovedEvents = true
         collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
-        orderFrontRegardless()
-    }
-    override func mouseEntered(with event: NSEvent) {
-        _ = capture(explicit: false)
     }
     @discardableResult func capture(explicit: Bool) -> Bool {
         if captured { return true }
@@ -66,7 +180,7 @@ private final class PhonePad: NSPanel {
         previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps:true)
         makeKeyAndOrderFront(nil)
-        guard isKeyWindow else { releaseInput(); return false }
+        guard isKeyWindow, makeFirstResponder(editor) else { releaseInput(); return false }
         // Route clicks to this panel even when entered from the device list.
         let original = CGEvent(source:nil)?.location
         let target = CGPoint(x:frame.midX,y:main.frame.maxY-frame.midY)
@@ -76,7 +190,7 @@ private final class PhonePad: NSPanel {
             releaseInput(); return false
         }
         returnPoint = explicit ? original : nil
-        dx = 0; dy = 0
+        movement = PhoneMovement()
         captured = true; NSCursor.hide()
         hint.stringValue = ui("Android · Esc to return")
         send("enter")
@@ -85,6 +199,7 @@ private final class PhonePad: NSPanel {
     override func resignKey() { super.resignKey(); relinquish() }
     func relinquish(restore: Bool = false) {
         guard captured else { return }
+        editor.finish(discard: !restore)
         captured = false
         CGAssociateMouseAndMouseCursorPosition(1); NSCursor.unhide()
         hint.stringValue = ui("Move here to control Android")
@@ -97,27 +212,21 @@ private final class PhonePad: NSPanel {
             previous?.activate(options:[])
         }
         returnPoint = nil; previous = nil
+        orderOut(nil)
     }
     override func sendEvent(_ event: NSEvent) {
         guard captured else { super.sendEvent(event); return }
         switch event.type {
         case .mouseMoved,.leftMouseDragged:
-            dx += event.deltaX; dy += event.deltaY
-            let x = Int(dx), y = Int(dy)
-            dx -= Double(x); dy -= Double(y)
-            if x != 0 || y != 0 { send("move \(x) \(y)") }
-        case .leftMouseDown: send("down")
+            if let motion = movement.move(event.deltaX, event.deltaY, speed:speed) { send(motion) }
+        case .leftMouseDown: editor.finish(); send("down")
         case .leftMouseUp: send("up")
-        case .rightMouseDown: send("back")
+        case .rightMouseDown: editor.finish(); send("back")
         case .scrollWheel: send("scroll \(Int(event.scrollingDeltaY))")
         case .keyDown:
             if event.keyCode == 53 { relinquish(restore:true); return }
             guard event.modifierFlags.intersection([.command,.control,.option]).isEmpty else { return }
-            if event.keyCode == 51 { send("delete") }
-            else if event.keyCode == 36 { send("return") }
-            else if let text = event.characters, !text.isEmpty, !text.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
-                send("text " + Data(text.utf8).base64EncodedString())
-            }
+            editor.interpretKeyEvents([event])
         case .keyUp,.flagsChanged,.rightMouseUp: break
         default: super.sendEvent(event)
         }
@@ -138,6 +247,8 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     private var cipher: PhoneCipher?
     private var timer: Timer?
     private var pending = 0
+    var speed = 1.0 { didSet { pad?.speed = speed } }
+    func returnToMac() { pad?.relinquish(restore:true) }
     func control() -> Bool { connected && pad?.capture(explicit:true) == true }
     var running: Bool { listener != nil || socket != nil }
     var connected: Bool { cipher != nil }
@@ -215,7 +326,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         inlineCode=nil; inline=false
         cipher=session
         let pad = PhonePad(contentRect:.zero,styleMask:[.borderless],backing:.buffered,defer:false)
-        pad.isReleasedWhenClosed=false; pad.take=take; pad.releaseInput=releaseInput
+        pad.speed = speed; pad.isReleasedWhenClosed=false; pad.take=take; pad.releaseInput=releaseInput
         pad.send = { [weak self] in self?.send($0) }
         self.pad=pad; pad.arm(); send("ready")
         client.receive(minimumIncompleteLength:1,maximumLength:1) { [weak self,weak client] _,_,_,_ in
