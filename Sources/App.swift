@@ -64,78 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
     private let phone = PhoneLink()
     private var phoneItem: NSMenuItem?
-    private let phoneScreen = NSPopUpButton()
-    private let phoneSide = NSPopUpButton()
-    private var phoneEdge = PhoneEdge.top
-    private var phoneFrame: CGRect?
-    private var phoneFrames: [CGRect] = []
-    private var phonePush = EdgePush()
-    private var phoneEntryPending = false
-    private var phoneMonitors: [Any] = []
-    @objc private func refreshPhoneDisplays() {
-        phonePush = EdgePush()
-        phoneFrame = nil
-        phoneScreen.removeAllItems()
-        let saved = UserDefaults.standard.string(forKey:"phoneDisplay")
-        let screens = NSScreen.screens
-        guard let main = screens.first else { return }
-        phoneFrames = screens.map { s in
-            CGRect(x:s.frame.minX,y:main.frame.maxY-s.frame.maxY,width:s.frame.width,height:s.frame.height)
-        }
-        for (i,screen) in screens.enumerated() {
-            phoneScreen.addItem(withTitle:"\(i+1) · \(screen.localizedName)")
-            if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
-                phoneScreen.lastItem?.representedObject = number.stringValue
-                if number.stringValue == saved { phoneScreen.selectItem(at:i) }
-            }
-        }
-        if phoneScreen.indexOfSelectedItem < 0 { phoneScreen.selectItem(at:0) }
-        phoneFrame = phoneFrames[phoneScreen.indexOfSelectedItem]
-        phoneScreen.isHidden = screens.count == 1
-    }
-    @objc private func choosePhoneEdge(_ sender:NSPopUpButton) {
-        if sender === phoneScreen {
-            UserDefaults.standard.set(sender.selectedItem?.representedObject,forKey:"phoneDisplay")
-        } else if PhoneEdge.allCases.indices.contains(sender.indexOfSelectedItem) {
-            phoneEdge = PhoneEdge.allCases[sender.indexOfSelectedItem]
-            UserDefaults.standard.set(phoneEdge.rawValue,forKey:"phoneEdge")
-        }
-        refreshPhoneDisplays()
-    }
-    private func pushToPhone(_ point:CGPoint, _ dx:Double, _ dy:Double, _ now:Date) -> Bool {
-        guard phone.connected, !controllingPhone, !mouse.active, enabled, !awaitingWake,
-              let frame = phoneFrame,
-              let amount = phoneEdge.push(at:point,dx:dx,dy:dy,screen:frame,screens:phoneFrames) else {
-            phonePush = EdgePush(); return false
-        }
-        if !phoneEntryPending && phonePush.advance(delta:amount,at:now) >= 1 {
-            phoneEntryPending = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.phoneEntryPending = false; self.phonePush = EdgePush()
-                guard self.phone.connected, !self.mouse.active, NSApp.modalWindow == nil,
-                      let location = CGEvent(source:nil)?.location,
-                      abs(location.x-point.x)<10, abs(location.y-point.y)<10 else { return }
-                _ = self.phone.control()
-            }
-        }
-        return true
-    }
-    private func syncPhoneMonitors() {
-        for monitor in phoneMonitors { NSEvent.removeMonitor(monitor) }
-        phoneMonitors.removeAll()
-        guard phone.connected else { return }
-        refreshPhoneDisplays()
-        // A phone-only session need not have a desktop event tap installed.
-        let observe: (NSEvent) -> Void = { [weak self] e in
-            guard let self, !self.mouse.enabled, !self.controllingPhone, NSEvent.pressedMouseButtons == 0,
-                  e.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
-                  let p = e.cgEvent?.location else { return }
-            _ = self.pushToPhone(p,e.deltaX,e.deltaY,Date())
-        }
-        if let monitor = NSEvent.addGlobalMonitorForEvents(matching:.mouseMoved,handler:observe) { phoneMonitors.append(monitor) }
-        if let monitor = NSEvent.addLocalMonitorForEvents(matching:.mouseMoved,handler:{ e in observe(e); return e }) { phoneMonitors.append(monitor) }
-    }
+    private var mainAndroidButton: NSButton!
+    private var unpairedAndroidButton: NSButton!
     private let phoneShortcut = PhoneShortcut()
     private let phoneHint = NSTextField(labelWithString:"")
     private let phoneSpeedValue = NSTextField(labelWithString:"")
@@ -828,14 +758,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phone.onChange = { [weak self] in
             guard let self else { return }
             self.syncPhoneShortcut()
-            self.syncPhoneMonitors()
             self.phoneControlMenu?.isHidden = !self.phone.connected
             self.phoneControlRow?.isHidden = !self.phone.connected
+            self.mainAndroidButton?.isHidden = self.phone.connected
+            self.unpairedAndroidButton?.isHidden = self.phone.connected
             self.updateStatusBarIcon()
             self.updateWindowSize()
             let action = self.phone.connected ? ui("Disconnect Android") : ui("Cancel Android pairing")
             self.phoneItem?.title = self.phone.running ? action : ui("Connect Android…")
             self.androidButton?.title = self.phone.running ? action : ui("Android QR Code")
+            self.mainAndroidButton?.title = self.phone.running && !self.phone.connected ? action : ui("Connect Android")
+            self.unpairedAndroidButton?.title = self.phone.running && !self.phone.connected ? action : ui("Connect Android")
             if let image = self.phone.inlineCode {
                 if self.previousQRSharing == nil { self.previousQRSharing = self.window.sharingType }
                 self.window.sharingType = .none
@@ -1084,22 +1017,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         androidRow = row([qrFrame, flexible(scanHint)])
         androidRow.alignment = .centerY
         androidRow.isHidden = true
+        let androidSectionHeader = row([
+            symbol("smartphone", size: 16),
+            flexible(label("Android", size: 13, weight: .semibold)),
+            androidButton
+        ])
         discoveryView = panel(column([
             row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, searchAgainButton]),
             scroll,
             row([localAddress, copyAddressButton]),
             pairingHint,
-            row([advancedButton, flexible(NSView()), androidButton]), androidRow, advancedView
+            row([advancedButton, flexible(NSView())]),
+            advancedView,
+            separator(),
+            androidSectionHeader,
+            androidRow
         ], spacing: 10))
         peerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         peerLabel.lineBreakMode = .byTruncatingTail
         peerDetail.font = .systemFont(ofSize: 11); peerDetail.textColor = .secondaryLabelColor
         extraDevices.orientation = .vertical; extraDevices.alignment = .leading; extraDevices.isHidden = true
+        let addDeviceBtn = button(ui("Add Device…"), action: #selector(openDiscovery))
+        addDeviceBtn.controlSize = .small
+        mainAndroidButton = button(ui("Connect Android"), action: #selector(connectPhone))
+        mainAndroidButton.controlSize = .small
+        mainAndroidButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
+        mainAndroidButton.imagePosition = .imageLeading
         trustedView = panel(column([row([
             symbol("laptopcomputer", size: 26), flexible(column([peerLabel, peerDetail], spacing: 4)),
-            button(ui("Add Device…"), action: #selector(openDiscovery))
+            mainAndroidButton, addDeviceBtn
         ]), extraDevices], spacing: 6))
-        unpairedView = row([button(ui("Pair a Device…"), action: #selector(pairMac)), flexible(NSView())])
+        unpairedAndroidButton = button(ui("Connect Android"), action: #selector(connectPhone))
+        unpairedAndroidButton.controlSize = .small
+        unpairedAndroidButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
+        unpairedAndroidButton.imagePosition = .imageLeading
+        unpairedView = row([button(ui("Pair a Device…"), action: #selector(pairMac)), unpairedAndroidButton, flexible(NSView())])
         overview.choose = { [weak self] group in
             if group == "phone" { self?.controlAndroid(); return }
             guard let self, !self.controllingPhone, !self.mouse.active, let entry = self.computerMenu.submenu?.items.first(where: { $0.representedObject as? String == group }), entry.isEnabled else { return }
@@ -1266,20 +1218,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         speed.setAccessibilityLabel(ui("Android pointer speed"))
         phoneSpeedValue.font = .monospacedDigitSystemFont(ofSize:12, weight:.regular)
         phoneSpeedValue.stringValue = String(format:"%.2f×",phone.speed)
-        phoneEdge = PhoneEdge(rawValue:UserDefaults.standard.string(forKey:"phoneEdge") ?? "") ?? .top
-        phoneSide.addItems(withTitles:[ui("Top"),ui("Bottom"),ui("Left"),ui("Right"),ui("Off")])
-        phoneSide.selectItem(at:PhoneEdge.allCases.firstIndex(of:phoneEdge) ?? 0)
-        for picker in [phoneScreen,phoneSide] { picker.target = self; picker.action = #selector(choosePhoneEdge(_:)) }
-        phoneScreen.setAccessibilityLabel(ui("Display"))
-        phoneSide.setAccessibilityLabel(ui("Android edge"))
-        NotificationCenter.default.addObserver(self,selector:#selector(refreshPhoneDisplays),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         let phoneControlBtn = button(ui("Control Android"), action:#selector(controlAndroid))
         phoneControlBtn.controlSize = .small
         phoneControlBtn.bezelColor = .controlAccentColor
         let phoneDisconnectBtn = button(ui("Disconnect"), action:#selector(connectPhone))
         phoneDisconnectBtn.controlSize = .small
-        phoneScreen.controlSize = .small
-        phoneSide.controlSize = .small
         phoneHint.font = .systemFont(ofSize: 11)
         phoneHint.textColor = .secondaryLabelColor
         let phoneShortcutsSummary = label(ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · ⌘[ Back · ⌘V Paste · Esc Return"), size: 11, color: .tertiaryLabelColor)
@@ -1287,7 +1230,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phoneControlRow = panel(column([
             row([symbol("smartphone", size: 20), flexible(column([label("Android", size: 13, weight: .semibold), phoneHint], spacing: 2)),
                  phoneControlBtn, phoneDisconnectBtn]),
-            row([label(ui("Middle third of edge"), size: 12, color: .secondaryLabelColor), flexible(NSView()), phoneScreen, phoneSide]),
             row([label(ui("Pointer speed"), size: 12, color: .secondaryLabelColor), flexible(speed), phoneSpeedValue]),
             phoneShortcutsSummary
         ], spacing: 8))
@@ -2613,7 +2555,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             restoreInputChoice()
         }
         mouse.relayDestination = { [weak self] side in self?.relaySender(side) }
-        mouse.onPhoneEdge = { [weak self] p,dx,dy,now in self?.pushToPhone(p,dx,dy,now) ?? false }
         mouse.onOtherEdge = { [weak self] side in
             guard let self, self.sessions.count > 1 else { return }
             guard let node = self.topology.destination(on: side == .left ? .left : .right),

@@ -8,6 +8,7 @@ import android.content.res.*;
 import android.graphics.*;
 import android.graphics.drawable.*;
 import android.hardware.Camera;
+import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -15,17 +16,25 @@ import android.widget.*;
 import com.google.zxing.*;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import org.json.*;
 
 @SuppressWarnings("deprecation")
 public class Main extends Activity {
     private static final int REQ_CAMERA = 1;
     private static final int REQ_NOTIFY = 2;
+    private static final String RELEASE_API = "https://api.github.com/repos/iyk2h/nearclip-releases/releases/tags/android-preview";
+    private static final String APK_DOWNLOAD_URL = "https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk";
 
     Camera camera;
     FrameLayout previewBox;
     TextureView preview;
-    TextView statusPill, accessTitle, accessBody, connectTitle, connectHint, connectedIpView;
+    TextView statusPill, updateBtn, accessTitle, accessBody, connectTitle, connectHint, connectedIpView;
     Button accessBtn, scanBtn, disconnectBtn;
     LinearLayout accessCard, connectCard, disconnectedPanel, connectedPanel;
     boolean dark, ko;
@@ -208,9 +217,19 @@ public class Main extends Activity {
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.addView(makeText("NearClip", 24, cText, true));
-        TextView sub = makeText(tr("Mac으로 Android 무선 제어", "Control Android from your Mac"), 13, cMuted, false);
+        TextView sub = makeText(tr("Mac으로 Android 무선 제어", "Control Android from your Mac") + " · v" + appVersionName(), 13, cMuted, false);
         titleCol.addView(sub);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        updateBtn = new TextView(this);
+        updateBtn.setText(tr("업데이트", "Update"));
+        updateBtn.setTextSize(12);
+        updateBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        updateBtn.setTextColor(cText);
+        updateBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
+        updateBtn.setBackground(roundedBg(cSurfaceAlt, cBorder, 1, 12));
+        updateBtn.setOnClickListener(v -> checkForUpdate());
+        header.addView(updateBtn, lp(-2, -2, 10, 0, 0, 0));
 
         // Status Pill
         statusPill = new TextView(this);
@@ -340,7 +359,7 @@ public class Main extends Activity {
         connectedPanel.addView(guideBox, lp(-1, -2, 0, 0, 0, 16));
 
         guideBox.addView(makeText(tr("Mac 단축키 & 조작", "Mac Controls & Shortcuts"), 13, cText, true), lp(-1, -2, 0, 0, 0, 8));
-        addShortcutRow(guideBox, "⌃⌥3 · " + tr("화면 가장자리", "Edge push"), tr("Mac ↔ Android 전환", "Switch Mac ↔ Android"));
+        addShortcutRow(guideBox, "⌃⌥3", tr("Mac ↔ Android 전환", "Switch Mac ↔ Android"));
         addShortcutRow(guideBox, "⌘1 · ⌘2 · ⌘3", tr("홈 · 최근 앱 · 알림창", "Home · Recents · Notifications"));
         addShortcutRow(guideBox, "⌘[ · " + tr("우클릭", "Right-click"), tr("뒤로 가기", "Back"));
         addShortcutRow(guideBox, "⌘V · ⌘A/C/X/Z", tr("Mac 클립보드 붙여넣기 · 편집", "Paste from Mac · Edit"));
@@ -425,8 +444,8 @@ public class Main extends Activity {
             connectTitle.setText(tr("무선 제어 연결됨", "Wireless Control Active"));
             String host = svc.host();
             connectedIpView.setText(tr(
-                "Mac(" + (host == null ? "" : host) + ")이 연결되었습니다. 화면 가장자리 또는 단축키로 제어할 수 있습니다.",
-                "Paired with Mac at " + (host == null ? "" : host) + ". Push the screen edge or press the shortcut to begin."
+                "Mac(" + (host == null ? "" : host) + ")이 연결되었습니다. Mac에서 ⌃⌥3 단축키나 'Android 제어' 버튼으로 제어할 수 있습니다.",
+                "Paired with Mac at " + (host == null ? "" : host) + ". Press ⌃⌥3 or click Control Android on your Mac to begin."
             ));
             disconnectedPanel.setVisibility(View.GONE);
             connectedPanel.setVisibility(View.VISIBLE);
@@ -441,6 +460,119 @@ public class Main extends Activity {
             scanBtn.setEnabled(!isConnecting);
             scanBtn.setAlpha(isConnecting ? 0.55f : 1f);
         }
+    }
+
+    private String appVersionName() {
+        try {
+            String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return name != null && !name.isEmpty() ? name : "0.3";
+        } catch (Exception ignored) {
+            return "0.3";
+        }
+    }
+
+    private void openDownloadUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception ignored) {}
+    }
+
+    private void checkForUpdate() {
+        if (updateBtn == null || !updateBtn.isEnabled()) return;
+        updateBtn.setEnabled(false);
+        updateBtn.setAlpha(0.6f);
+        updateBtn.setText(tr("확인 중…", "Checking…"));
+
+        new Thread(() -> {
+            String downloadUrl = APK_DOWNLOAD_URL;
+            String buildTimeText = "";
+            long remoteMillis = -1L;
+            boolean ok = false;
+            try {
+                HttpURLConnection conn = (HttpURLConnection) new URL(RELEASE_API).openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "NearClip-Android");
+                if (conn.getResponseCode() == 200) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    try (InputStream in = conn.getInputStream()) {
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    JSONObject release = new JSONObject(out.toString(StandardCharsets.UTF_8.name()));
+                    String updatedAt = release.optString("published_at", "");
+                    JSONArray assets = release.optJSONArray("assets");
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.optJSONObject(i);
+                            if (a != null && "NearClip-Android.apk".equals(a.optString("name"))) {
+                                String assetUpdated = a.optString("updated_at", "");
+                                if (!assetUpdated.isEmpty()) updatedAt = assetUpdated;
+                                String assetUrl = a.optString("browser_download_url", "");
+                                if (!assetUrl.isEmpty()) downloadUrl = assetUrl;
+                                break;
+                            }
+                        }
+                    }
+                    if (!updatedAt.isEmpty()) {
+                        Instant inst = Instant.parse(updatedAt);
+                        remoteMillis = inst.toEpochMilli();
+                        buildTimeText = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.getDefault())
+                            .withZone(ZoneId.systemDefault()).format(inst);
+                    }
+                    ok = true;
+                }
+            } catch (Exception ignored) {}
+
+            long installedMillis = 0L;
+            try {
+                installedMillis = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+            } catch (Exception ignored) {}
+
+            final boolean fetched = ok;
+            final boolean hasNew = ok && remoteMillis > installedMillis + 60_000L;
+            final String finalUrl = downloadUrl;
+            final String finalTime = buildTimeText;
+
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                updateBtn.setEnabled(true);
+                updateBtn.setAlpha(1f);
+                updateBtn.setText(tr("업데이트", "Update"));
+
+                if (!fetched) {
+                    new AlertDialog.Builder(Main.this)
+                        .setTitle(tr("업데이트 확인 실패", "Couldn’t check updates"))
+                        .setMessage(tr("GitHub 연결에 실패했습니다. 브라우저에서 최신 APK를 직접 받을 수 있습니다.",
+                                       "Could not reach GitHub. You can download the latest APK directly in your browser."))
+                        .setNegativeButton(tr("닫기", "Close"), null)
+                        .setPositiveButton(tr("직접 다운로드", "Download Directly"), (d, i) -> openDownloadUrl(APK_DOWNLOAD_URL))
+                        .show();
+                } else if (hasNew) {
+                    String verInfo = finalTime.isEmpty() ? "" : "\n" + tr("최신 빌드: ", "Latest build: ") + finalTime;
+                    new AlertDialog.Builder(Main.this)
+                        .setTitle(tr("새 업데이트가 있습니다", "Update available"))
+                        .setMessage(tr(
+                            "현재 버전 v" + appVersionName() + "보다 최신 APK가 올라와 있습니다." + verInfo + "\n\n서명이 달라 설치가 막히면 기존 앱 삭제 후 설치하세요.",
+                            "A newer APK is available than installed v" + appVersionName() + "." + verInfo + "\n\nIf Android blocks replacing the app, uninstall this build first."
+                        ))
+                        .setNegativeButton(tr("나중에", "Later"), null)
+                        .setPositiveButton(tr("APK 다운로드", "Download APK"), (d, i) -> openDownloadUrl(finalUrl))
+                        .show();
+                } else {
+                    String verInfo = finalTime.isEmpty() ? "" : "\n" + tr("최신 배포 시각: ", "Latest release: ") + finalTime;
+                    new AlertDialog.Builder(Main.this)
+                        .setTitle(tr("최신 버전입니다", "You’re up to date"))
+                        .setMessage(tr("현재 설치된 버전(v" + appVersionName() + ")이 최신 빌드입니다." + verInfo,
+                                       "Installed build v" + appVersionName() + " is up to date." + verInfo))
+                        .setNeutralButton(tr("다시 다운로드", "Download Again"), (d, i) -> openDownloadUrl(finalUrl))
+                        .setPositiveButton(tr("확인", "OK"), null)
+                        .show();
+                }
+            });
+        }, "NearClip update check").start();
     }
 
     @Override protected void onResume() {

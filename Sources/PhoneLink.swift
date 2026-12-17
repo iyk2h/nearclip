@@ -181,13 +181,20 @@ private final class PhonePad: NSPanel {
     private let editor = PhoneEditor(frame:.zero)
     private var previous: NSRunningApplication?
     override var canBecomeKey: Bool { true }
+    private func positionPanel(on screen: NSScreen) {
+        let rect = screen.visibleFrame
+        setFrame(CGRect(x: rect.midX - 16, y: rect.midY - 16, width: 32, height: 32), display: true)
+        editor.frame = contentView?.bounds ?? .zero
+    }
     func arm() {
         guard let screen = NSScreen.main, let view = contentView else { return }
-        let rect = screen.visibleFrame
-        setFrame(CGRect(x: rect.midX - 2, y: rect.maxY - 4, width: 4, height: 4), display: true)
+        positionPanel(on: screen)
         isOpaque = false
-        backgroundColor = .clear
+        backgroundColor = NSColor(white: 0, alpha: 0.01)
         hasShadow = false
+        ignoresMouseEvents = false
+        view.wantsLayer = true
+        view.layer?.backgroundColor = NSColor(white: 0, alpha: 0.01).cgColor
         editor.frame = view.bounds
         editor.isRichText = false; editor.drawsBackground = false
         editor.isAutomaticSpellingCorrectionEnabled = false
@@ -212,18 +219,34 @@ private final class PhonePad: NSPanel {
         if captured { return true }
         guard NSEvent.pressedMouseButtons == 0, let main = NSScreen.screens.first, take() else { return false }
         editor.finish(discard: true)
+        positionPanel(on: NSScreen.main ?? main)
         previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps:true)
+        orderFrontRegardless()
         makeKeyAndOrderFront(nil)
-        guard isKeyWindow, makeFirstResponder(editor) else { releaseInput(); return false }
+        if !isKeyWindow {
+            let deadline = Date().addingTimeInterval(0.15)
+            while !isKeyWindow && Date() < deadline {
+                RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                makeKeyAndOrderFront(nil)
+            }
+        }
+        guard isKeyWindow, makeFirstResponder(editor) else {
+            NSLog("NearClip PhonePad.capture failed: isKeyWindow=\(isKeyWindow)")
+            orderOut(nil); releaseInput(); return false
+        }
         editor.inputContext?.activate()
         // Route clicks to this panel even when entered from the device list.
         let original = CGEvent(source:nil)?.location
         let target = CGPoint(x:frame.midX,y:main.frame.maxY-frame.midY)
-        if explicit && CGWarpMouseCursorPosition(target) != .success { releaseInput(); return false }
+        if explicit && CGWarpMouseCursorPosition(target) != .success {
+            NSLog("NearClip PhonePad.capture failed: CGWarpMouseCursorPosition failed")
+            orderOut(nil); releaseInput(); return false
+        }
         guard CGAssociateMouseAndMouseCursorPosition(0) == .success else {
+            NSLog("NearClip PhonePad.capture failed: CGAssociateMouseAndMouseCursorPosition failed")
             if explicit, let original { CGWarpMouseCursorPosition(original) }
-            releaseInput(); return false
+            orderOut(nil); releaseInput(); return false
         }
         returnPoint = explicit ? original : nil
         movement = PhoneMovement()
