@@ -61,7 +61,7 @@ public partial class Dashboard : System.Windows.Controls.UserControl
         NameLabel.Text=name;
         Show(Tools,paired);
         Privacy.Text=paired?"Encrypted direct connection · No clipboard history":
-            "Compare the six digits on both screens. Pairing replaces the Mac’s previous connection.";
+            "Pair only if the six digits match on both screens. Mac build 97 or later keeps your other devices.";
     }
     internal void Displays(bool macLeft){
         LeftName.Text=macLeft?NameLabel.Text:"This PC";RightName.Text=macLeft?"This PC":NameLabel.Text;

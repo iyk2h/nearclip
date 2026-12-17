@@ -19,6 +19,8 @@ static class ScreenChecks
         }
         page.SetPair(false,"");
         page.SearchNote.Text="On the Mac, open NearClip and choose Add Device…";
+        if(page.Privacy.Text.Contains("replaces") || !Dashboard.Open(page.PairPanel))
+            throw new InvalidOperationException("Check multi-device pairing instructions.");
         Save("pair");
         page.SetPair(true,"MacBook Pro");
         page.Status.Text="Connected";page.Mark.Text="\uE73E";
@@ -27,7 +29,8 @@ static class ScreenChecks
         page.InputState.SetResourceReference(W.Controls.TextBlock.ForegroundProperty,"Ready");
         page.ClipNote.Text="Received text · 14:37";
         page.InputNote.Text="Press Esc to return from the Mac.";
-        page.Forget.Content="Change Mac…";
+        if(!Dashboard.Open(page.AddMac) || page.Forget.Content?.ToString()!="Forget Mac…")
+            throw new InvalidOperationException("Paired device actions are missing.");
         Save("home");
         page.PaintTheme(true);
         Save("dark");
