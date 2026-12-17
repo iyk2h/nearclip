@@ -27,7 +27,6 @@ import org.json.*;
 @SuppressWarnings("deprecation")
 public class Main extends Activity {
     private static final int REQ_CAMERA = 1;
-    private static final int REQ_NOTIFY = 2;
     private static final String RELEASE_API = "https://api.github.com/repos/iyk2h/nearclip-releases/releases/tags/android-preview";
     private static final String APK_DOWNLOAD_URL = "https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk";
 
@@ -387,9 +386,9 @@ public class Main extends Activity {
         guideBox.addView(makeText(tr("Mac 단축키 & 조작", "Mac Controls & Shortcuts"), 13, cText, true), lp(-1, -2, 0, 0, 0, 8));
         addShortcutRow(guideBox, "⌃⌥3", tr("Mac ↔ Android 전환", "Switch Mac ↔ Android"));
         addShortcutRow(guideBox, "⌘1 · ⌘2 · ⌘3", tr("홈 · 최근 앱 · 알림창", "Home · Recents · Notifications"));
-        addShortcutRow(guideBox, "⌘[ · " + tr("우클릭", "Right-click"), tr("뒤로 가기", "Back"));
+        addShortcutRow(guideBox, "Esc · ⌘[ · " + tr("우클릭", "Right-click"), tr("뒤로 가기", "Back"));
         addShortcutRow(guideBox, "⌘V · ⌘A/C/X/Z", tr("Mac 클립보드 붙여넣기 · 편집", "Paste from Mac · Edit"));
-        addShortcutRow(guideBox, "Esc", tr("Mac으로 복귀", "Return to Mac"));
+        addShortcutRow(guideBox, "⌃⌥3 · ⌥Esc", tr("Mac으로 복귀", "Return to Mac"));
 
         disconnectBtn = makeButton(
             tr("연결 해제", "Disconnect"),
@@ -404,8 +403,8 @@ public class Main extends Activity {
 
         // Footer tip
         TextView foot = makeText(
-            tr("화면이 잠기거나 알림의 '연결 해제'를 누르면 세션이 즉시 종료됩니다.",
-               "Locking your phone or tapping Disconnect in the notification ends the session immediately."),
+            tr("화면이 잠기거나 앱의 '연결 해제'를 누르면 세션이 즉시 종료됩니다.",
+               "Locking your phone or tapping Disconnect ends the session immediately."),
             12, cMuted, false
         );
         foot.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -640,15 +639,6 @@ public class Main extends Activity {
         }
     }
 
-    private void maybeAskNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
-            !getPreferences(MODE_PRIVATE).getBoolean("askedNotify", false)) {
-            getPreferences(MODE_PRIVATE).edit().putBoolean("askedNotify", true).apply();
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
-        }
-    }
-
     private void startCamera() {
         previewBox.setVisibility(View.VISIBLE);
         scanBtn.setText(tr("카메라 닫기", "Close Camera"));
@@ -703,7 +693,6 @@ public class Main extends Activity {
                         ))
                         .setNegativeButton(tr("취소", "Cancel"), null)
                         .setPositiveButton(tr("연결", "Connect"), (d, i) -> {
-                            maybeAskNotificationPermission();
                             if (PhoneControl.instance != null) {
                                 PhoneControl.instance.connect(invite);
                                 refresh();

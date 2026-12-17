@@ -73,7 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func syncPhoneShortcut() {
         let conflict = ShortcutAction.allCases.contains { mouse.bindings[$0] == InputChord(code:20, flags:0xC0000) }
         phoneShortcut.enable(phone.connected && !conflict && !preview)
-        phoneHint.stringValue = phoneShortcut.registered ? ui("Android · ⌃⌥3 to switch") : ui("Android · Esc to return")
+        phoneHint.stringValue = phoneShortcut.registered ? ui("Android · ⌃⌥3 to switch") : ui("Android · ⌥Esc to return")
         phoneControlMenu?.title = ui("Control Android") + (phoneShortcut.registered ? "  ⌃⌥3" : "")
     }
     @objc private func setPhoneSpeed(_ sender: NSSlider) {
@@ -1228,7 +1228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phoneDisconnectBtn.controlSize = .small
         phoneHint.font = .systemFont(ofSize: 11)
         phoneHint.textColor = .secondaryLabelColor
-        let phoneShortcutsSummary = label(ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · ⌘[ Back · ⌘V Paste · Esc Return"), size: 11, color: .tertiaryLabelColor)
+        let phoneShortcutsSummary = label(ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · ⌃⌥3/⌥Esc Return"), size: 11, color: .tertiaryLabelColor)
         phoneShortcutsSummary.maximumNumberOfLines = 2
         phoneControlRow = panel(column([
             row([symbol("smartphone", size: 20), flexible(column([label("Android", size: 13, weight: .semibold), phoneHint], spacing: 2)),
@@ -1300,7 +1300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mappingLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         let mappingRow = row([flexible(mappingLabel), mappingPicker])
         let androidPairs: [(String, String)] = [
-            (ui("Switch / Return"), "⌃⌥3 · Esc"),
+            (ui("Switch / Return"), "⌃⌥3 · ⌥Esc"),
             (ui("Nav & Clipboard"), "⌘1–4 · ⌘[ · ⌘A / ⌘C / ⌘X / ⌘V / ⌘Z"),
             (ui("Word & Line"), "⌥←→ / ⌥⌫ · ⌘←→ / ⌘⌫")
         ]

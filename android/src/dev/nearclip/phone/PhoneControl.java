@@ -17,9 +17,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public final class PhoneControl extends AccessibilityService {
-    static final String ACTION_STOP = "dev.nearclip.phone.STOP";
-    private static final String CHANNEL_ID = "nearclip_session";
-    private static final int NOTIFICATION_ID = 1001;
     private static final String PREFS = "nearclip_pairing";
 
     static PhoneControl instance;
@@ -29,9 +26,12 @@ public final class PhoneControl extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Socket socket;
     private WindowManager wm;
-    private NotificationManager nm;
     private View pointer;
     private boolean connected, connecting, active, held, autoReconnect = true;
+    private boolean scrolling, scrollEnding, strokeInFlight;
+    private float scrollX, scrollY, pendingScrollDx, pendingScrollDy;
+    private GestureDescription.StrokeDescription activeStroke;
+    private Runnable scrollIdleEnd;
     private int reconnectAttempt;
     private Runnable reconnectTask;
     private String connectedHost;
@@ -48,10 +48,6 @@ public final class PhoneControl extends AccessibilityService {
                     reconnectAttempt = 0;
                     scheduleReconnect(400);
                 }
-            } else if (ACTION_STOP.equals(action)) {
-                autoReconnect = false;
-                disconnectSession(false);
-                say(msg("연결 해제됨", "Disconnected"));
             }
         }
     };
@@ -142,14 +138,11 @@ public final class PhoneControl extends AccessibilityService {
     @Override protected void onServiceConnected() {
         instance = this;
         wm = getSystemService(WindowManager.class);
-        nm = getSystemService(NotificationManager.class);
-        ensureChannel();
         status = hasSavedPairing()
             ? msg("Mac(" + savedHost() + ") 재연결 준비됨", "Ready to reconnect to Mac (" + savedHost() + ")")
             : msg("QR 스캔 준비됨", "Ready to scan");
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_USER_PRESENT);
-        filter.addAction(ACTION_STOP);
         registerReceiver(sessionReceiver, filter, RECEIVER_NOT_EXPORTED);
         notifyUI();
         KeyguardManager km = getSystemService(KeyguardManager.class);
@@ -169,55 +162,6 @@ public final class PhoneControl extends AccessibilityService {
         }
         notifyUI();
         super.onDestroy();
-    }
-
-    private void ensureChannel() {
-        if (nm == null) return;
-        NotificationChannel ch = new NotificationChannel(
-            CHANNEL_ID,
-            msg("NearClip 연결 상태", "NearClip connection"),
-            NotificationManager.IMPORTANCE_LOW
-        );
-        ch.setShowBadge(false);
-        ch.setSound(null, null);
-        nm.createNotificationChannel(ch);
-    }
-
-    private void showNotification(String host) {
-        if (nm == null) return;
-        try {
-            ensureChannel();
-            Intent openApp = new Intent(this, Main.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            PendingIntent contentPi = PendingIntent.getActivity(
-                this, 0, openApp, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-            );
-            Intent stopIntent = new Intent(ACTION_STOP).setPackage(getPackageName());
-            PendingIntent stopPi = PendingIntent.getBroadcast(
-                this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-            );
-            String title = msg("NearClip 연결됨", "NearClip connected");
-            String body = host == null || host.isEmpty()
-                ? msg("Mac에서 제어 중", "Controlled by your Mac")
-                : msg("Mac (" + host + ")과 연결됨", "Connected to Mac at " + host);
-            Notification n = new Notification.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_nearclip_notif)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .setContentIntent(contentPi)
-                .addAction(new Notification.Action.Builder(
-                    null, msg("연결 해제", "Disconnect"), stopPi
-                ).build())
-                .build();
-            nm.notify(NOTIFICATION_ID, n);
-        } catch (RuntimeException ignored) {}
-    }
-
-    private void clearNotification() {
-        if (nm == null) return;
-        try { nm.cancel(NOTIFICATION_ID); } catch (RuntimeException ignored) {}
     }
 
     private void say(String text) {
@@ -256,11 +200,11 @@ public final class PhoneControl extends AccessibilityService {
         connectedHost = null;
         active = false;
         held = false;
+        resetScrollState();
         if (pointer != null) {
             try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
             pointer = null;
         }
-        clearNotification();
         if (updateStatus) {
             status = hasSavedPairing()
                 ? msg("Mac(" + savedHost() + ")과 연결 끊김", "Disconnected from Mac (" + savedHost() + ")")
@@ -339,7 +283,6 @@ public final class PhoneControl extends AccessibilityService {
         connecting = false;
         connected = true;
         connectedHost = host;
-        showNotification(host);
         status = msg("Mac과 연결됨 · " + host, "Connected to Mac · " + host);
         notifyUI();
     }
@@ -421,6 +364,108 @@ public final class PhoneControl extends AccessibilityService {
         }
     }
 
+    private void resetScrollState() {
+        if (scrollIdleEnd != null) {
+            main.removeCallbacks(scrollIdleEnd);
+            scrollIdleEnd = null;
+        }
+        scrolling = false;
+        scrollEnding = false;
+        strokeInFlight = false;
+        pendingScrollDx = 0;
+        pendingScrollDy = 0;
+        activeStroke = null;
+    }
+
+    private float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private void pumpScroll(int w, int h) {
+        if (strokeInFlight || (!scrolling && !scrollEnding)) return;
+        if (scrollEnding) {
+            if (activeStroke != null) {
+                float pad = dp(16);
+                float nx = clamp(scrollX + pendingScrollDx, pad, w - pad);
+                float ny = clamp(scrollY + pendingScrollDy, pad, h - pad);
+                pendingScrollDx = 0;
+                pendingScrollDy = 0;
+                Path path = new Path();
+                path.moveTo(scrollX, scrollY);
+                if (Math.abs(nx - scrollX) >= 0.5f || Math.abs(ny - scrollY) >= 0.5f) {
+                    path.lineTo(nx, ny);
+                }
+                GestureDescription.StrokeDescription fin = activeStroke.continueStroke(path, 0, 20, false);
+                activeStroke = null;
+                scrolling = false;
+                scrollEnding = false;
+                strokeInFlight = true;
+                dispatchGesture(new GestureDescription.Builder().addStroke(fin).build(), new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription g) {
+                        strokeInFlight = false;
+                        if (scrolling || scrollEnding) pumpScroll(w, h);
+                    }
+                    @Override public void onCancelled(GestureDescription g) {
+                        strokeInFlight = false;
+                        activeStroke = null;
+                    }
+                }, null);
+            } else {
+                resetScrollState();
+            }
+            return;
+        }
+        if (Math.abs(pendingScrollDx) < 1f && Math.abs(pendingScrollDy) < 1f) return;
+
+        float pad = dp(16);
+        float nx = clamp(scrollX + pendingScrollDx, pad, w - pad);
+        float ny = clamp(scrollY + pendingScrollDy, pad, h - pad);
+        if (Math.abs(nx - scrollX) < 1f && Math.abs(ny - scrollY) < 1f && activeStroke != null) {
+            // Re-anchor smoothly when the synthetic finger hits a screen edge so long scrolls continue.
+            Path endPath = new Path();
+            endPath.moveTo(scrollX, scrollY);
+            GestureDescription.StrokeDescription fin = activeStroke.continueStroke(endPath, 0, 16, false);
+            activeStroke = null;
+            strokeInFlight = true;
+            dispatchGesture(new GestureDescription.Builder().addStroke(fin).build(), new GestureResultCallback() {
+                @Override public void onCompleted(GestureDescription g) {
+                    strokeInFlight = false;
+                    scrollX = clamp(x, w * 0.2f, w * 0.8f);
+                    scrollY = clamp(y, h * 0.25f, h * 0.75f);
+                    if (scrolling || scrollEnding) pumpScroll(w, h);
+                }
+                @Override public void onCancelled(GestureDescription g) {
+                    strokeInFlight = false;
+                    activeStroke = null;
+                }
+            }, null);
+            return;
+        }
+
+        pendingScrollDx = 0;
+        pendingScrollDy = 0;
+        Path path = new Path();
+        path.moveTo(scrollX, scrollY);
+        path.lineTo(nx, ny);
+        scrollX = nx;
+        scrollY = ny;
+        GestureDescription.StrokeDescription next = activeStroke == null
+            ? new GestureDescription.StrokeDescription(path, 0, 26, true)
+            : activeStroke.continueStroke(path, 0, 26, true);
+        activeStroke = next;
+        strokeInFlight = true;
+        dispatchGesture(new GestureDescription.Builder().addStroke(next).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) {
+                strokeInFlight = false;
+                pumpScroll(w, h);
+            }
+            @Override public void onCancelled(GestureDescription g) {
+                strokeInFlight = false;
+                activeStroke = null;
+            }
+        }, null);
+    }
+
     private void handle(String event) {
         if (!connected || getSystemService(KeyguardManager.class).isKeyguardLocked()) { stop(); return; }
         Rect r = wm.getCurrentWindowMetrics().getBounds();
@@ -428,6 +473,7 @@ public final class PhoneControl extends AccessibilityService {
 
         if ("exit".equals(event)) {
             Log.d("NearClip", "cmd=exit");
+            resetScrollState();
             if (pointer != null) {
                 try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
                 pointer = null;
@@ -504,6 +550,48 @@ public final class PhoneControl extends AccessibilityService {
             case "notifications": performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); break;
             case "quicksettings": performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS); break;
             }
+            break;
+        case "scroll_start":
+            if (scrollIdleEnd != null) { main.removeCallbacks(scrollIdleEnd); scrollIdleEnd = null; }
+            scrolling = true;
+            scrollEnding = false;
+            pendingScrollDx = 0;
+            pendingScrollDy = 0;
+            activeStroke = null;
+            scrollX = clamp(x, w * 0.2f, w * 0.8f);
+            scrollY = clamp(y, h * 0.25f, h * 0.75f);
+            break;
+        case "scroll_move": {
+            String[] coords = arg.split(" ");
+            if (coords.length < 2) return;
+            try {
+                float scale = getResources().getDisplayMetrics().density * 1.15f;
+                pendingScrollDx += Integer.parseInt(coords[0]) * scale;
+                pendingScrollDy += Integer.parseInt(coords[1]) * scale;
+                if (!scrolling) {
+                    scrolling = true;
+                    scrollEnding = false;
+                    scrollX = clamp(x, w * 0.2f, w * 0.8f);
+                    scrollY = clamp(y, h * 0.25f, h * 0.75f);
+                }
+                if (scrollIdleEnd != null) main.removeCallbacks(scrollIdleEnd);
+                scrollIdleEnd = () -> {
+                    scrollIdleEnd = null;
+                    if (scrolling) {
+                        scrollEnding = true;
+                        Rect b = wm.getCurrentWindowMetrics().getBounds();
+                        pumpScroll(b.width(), b.height());
+                    }
+                };
+                main.postDelayed(scrollIdleEnd, 220);
+                pumpScroll(w, h);
+            } catch (NumberFormatException ignored) {}
+            break;
+        }
+        case "scroll_end":
+            if (scrollIdleEnd != null) { main.removeCallbacks(scrollIdleEnd); scrollIdleEnd = null; }
+            scrollEnding = true;
+            pumpScroll(w, h);
             break;
         case "scroll": {
             long now = SystemClock.uptimeMillis();

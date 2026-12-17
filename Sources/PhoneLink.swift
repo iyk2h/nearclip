@@ -172,11 +172,10 @@ private final class PhonePad: NSPanel {
     private(set) var captured = false
     private var returnPoint: CGPoint?
     var speed = 1.0
-    private enum ScrollAxis { case none, vertical, horizontal }
     private var movement = PhoneMovement()
-    private var scrollAccX = 0.0, scrollAccY = 0.0
-    private var scrollAxis: ScrollAxis = .none
-    private var lastScrollSent: TimeInterval = 0
+    private var trackpadScrolling = false
+    private var trackpadAccX = 0.0, trackpadAccY = 0.0
+    private var lastTrackpadSent: TimeInterval = 0
     private var keyMonitor: Any?
     private let editor = PhoneEditor(frame:.zero)
     private var previous: NSRunningApplication?
@@ -221,7 +220,7 @@ private final class PhonePad: NSPanel {
         editor.finish(discard: true)
         positionPanel(on: NSScreen.main ?? main)
         previous = NSWorkspace.shared.frontmostApplication
-        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        NSRunningApplication.current.activate(options: .activateAllWindows)
         NSApp.activate(ignoringOtherApps:true)
         orderFrontRegardless()
         makeKeyAndOrderFront(nil)
@@ -229,7 +228,7 @@ private final class PhonePad: NSPanel {
             let deadline = Date().addingTimeInterval(0.30)
             while !isKeyWindow && Date() < deadline {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-                NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                NSRunningApplication.current.activate(options: .activateAllWindows)
                 orderFrontRegardless()
                 makeKeyAndOrderFront(nil)
             }
@@ -253,7 +252,7 @@ private final class PhonePad: NSPanel {
         }
         returnPoint = explicit ? original : nil
         movement = PhoneMovement()
-        scrollAccX = 0; scrollAccY = 0; scrollAxis = .none; lastScrollSent = 0
+        trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.interceptKeyDown(event) ?? event
         }
@@ -266,6 +265,10 @@ private final class PhonePad: NSPanel {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
         guard captured else { return }
         editor.finish(discard: !restore)
+        if trackpadScrolling {
+            send("scroll_end")
+            trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
+        }
         captured = false
         CGAssociateMouseAndMouseCursorPosition(1); NSCursor.unhide()
         releaseInput(); send("exit")
@@ -304,8 +307,19 @@ private final class PhonePad: NSPanel {
     }
     private func interceptKeyDown(_ event: NSEvent) -> NSEvent? {
         guard captured else { return event }
-        if event.keyCode == 53 { relinquish(restore: true); return nil }
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.keyCode == 20 && mods.contains(.control) && mods.contains(.option) {
+            relinquish(restore: true); return nil
+        }
+        if event.keyCode == 53 {
+            if mods.contains(.option) {
+                relinquish(restore: true)
+            } else {
+                editor.finish()
+                send("back")
+            }
+            return nil
+        }
         if event.keyCode == 116 { editor.finish(); send("scroll 240"); return nil }
         if event.keyCode == 121 { editor.finish(); send("scroll -240"); return nil }
         if (event.keyCode == 36 || event.keyCode == 76) && mods == .shift {
@@ -352,42 +366,46 @@ private final class PhonePad: NSPanel {
         case .leftMouseUp: send("up")
         case .rightMouseDown: editor.finish(); send("back")
         case .scrollWheel:
-            guard event.momentumPhase.isEmpty else { return }
-            if event.phase == .began {
-                scrollAxis = .none; scrollAccX = 0; scrollAccY = 0
-            }
-            let factor = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
-            scrollAccY += event.scrollingDeltaY * factor
-            scrollAccX += event.scrollingDeltaX * factor
-            if scrollAxis == .none && (abs(scrollAccY) >= 8 || abs(scrollAccX) >= 8) {
-                scrollAxis = abs(scrollAccY) >= abs(scrollAccX) * 1.15 ? .vertical : .horizontal
-            }
-            let now = event.timestamp
-            let ended = event.phase == .ended || event.phase == .cancelled
-            if scrollAxis == .vertical {
-                let threshold = ended ? 6.0 : 10.0
-                if abs(scrollAccY) >= threshold && (ended || now - lastScrollSent >= 0.075) {
-                    send("scroll \(Int(scrollAccY))")
-                    scrollAccX = 0; scrollAccY = 0; lastScrollSent = now
+            if event.hasPreciseScrollingDeltas {
+                guard event.momentumPhase.isEmpty else { return }
+                if event.phase == .began {
+                    trackpadScrolling = true; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
+                    send("scroll_start")
                 }
-            } else if scrollAxis == .horizontal {
-                let threshold = ended ? 6.0 : 10.0
-                if abs(scrollAccX) >= threshold && (ended || now - lastScrollSent >= 0.075) {
-                    send("hscroll \(Int(scrollAccX))")
-                    scrollAccX = 0; scrollAccY = 0; lastScrollSent = now
+                trackpadAccX += event.scrollingDeltaX
+                trackpadAccY += event.scrollingDeltaY
+                let ended = event.phase == .ended || event.phase == .cancelled
+                if ended {
+                    let dx = Int(trackpadAccX.rounded()), dy = Int(trackpadAccY.rounded())
+                    if trackpadScrolling {
+                        if abs(dx) >= 1 || abs(dy) >= 1 { send("scroll_move \(dx) \(dy)") }
+                        send("scroll_end")
+                    }
+                    trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
+                } else {
+                    if !trackpadScrolling && (abs(trackpadAccX) >= 2 || abs(trackpadAccY) >= 2) {
+                        trackpadScrolling = true
+                        send("scroll_start")
+                    }
+                    let now = event.timestamp
+                    if trackpadScrolling && (abs(trackpadAccX) >= 2 || abs(trackpadAccY) >= 2) && now - lastTrackpadSent >= 0.028 {
+                        let dx = Int(trackpadAccX.rounded()), dy = Int(trackpadAccY.rounded())
+                        send("scroll_move \(dx) \(dy)")
+                        trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = now
+                    }
                 }
-            } else if ended {
-                if abs(scrollAccY) >= 6 || abs(scrollAccX) >= 6 {
-                    if abs(scrollAccY) >= abs(scrollAccX) { send("scroll \(Int(scrollAccY))") }
-                    else { send("hscroll \(Int(scrollAccX))") }
-                }
-                scrollAccX = 0; scrollAccY = 0
-            }
-            if ended {
-                scrollAxis = .none; scrollAccX = 0; scrollAccY = 0
+            } else {
+                let dy = Int((event.scrollingDeltaY * 12).rounded())
+                let dx = Int((event.scrollingDeltaX * 12).rounded())
+                if abs(dy) >= abs(dx), abs(dy) >= 4 { send("scroll \(dy)") }
+                else if abs(dx) >= 4 { send("hscroll \(dx)") }
             }
         case .keyDown:
-            if event.keyCode == 53 { relinquish(restore:true); return }
+            if event.keyCode == 53 {
+                if event.modifierFlags.contains(.option) { relinquish(restore:true) }
+                else { editor.finish(); send("back") }
+                return
+            }
             let mods = event.modifierFlags.intersection([.command, .control, .option])
             guard mods.isEmpty else { return }
             editor.keyDown(with: event)

@@ -1,8 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.nearclip.phone" android:versionCode="4" android:versionName="0.4">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.nearclip.phone" android:versionCode="5" android:versionName="0.5">
  <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="35"/>
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.CAMERA"/>
- <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <application android:label="NearClip" android:allowBackup="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
   <activity android:name=".Main" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|uiMode">
    <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
