@@ -7,24 +7,18 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed NearClip beta updates for macOS.</description>
     <sparkle:bundleIdentifier>dev.nearclip.mac</sparkle:bundleIdentifier>
     <item>
-      <title>NearClip 0.4.4 · build 98 beta</title>
-      <pubDate>Thu, 17 Dec 2026 03:20:12 +0000</pubDate>
-      <sparkle:version>98</sparkle:version>
-      <sparkle:shortVersionString>0.4.4 (build 98)</sparkle:shortVersionString>
+      <title>NearClip 0.4.4 · build 99 beta</title>
+      <pubDate>Thu, 17 Dec 2026 04:23:03 +0000</pubDate>
+      <sparkle:version>99</sparkle:version>
+      <sparkle:shortVersionString>0.4.4 (build 99)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description>Add a Windows PC without interrupting your other connections.
+      <description>When you add a PC while another Mac controls the pointer, NearClip now returns control to this Mac and shows the six-digit code here. Compare both codes and confirm locally on each computer. If a file transfer or dialog blocks pairing, NearClip explains what to finish first.
 
-- Add Device now shows the address and remaining invitation time before you open Connection Help.
-- Search Again renews the invitation and refreshes discovery without reconnecting your paired computers or changing a working pairing port.
-- Discovery diagnostics record whether a PC signal arrived or the listener failed, without logging the PC name or address.
-
-On Windows, update to Preview 11 from Preferences. Keep the Windows main window open, choose your Mac there and compare the six digits on both screens. If discovery is restricted, use the address shown on your Mac.
-
-This is a locally signed beta for macOS 13 or later. It is not notarized.</description>
-      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build98/NearClip-0.4.4-build98-macOS.zip" sparkle:edSignature="dwPaICN/3liGEKay6nAjXwdjqNk4OqP4ZM62DFpjelPacq1WWq9SyU8H+nUCN1ikarpO6BgYqJRW7UrJaL/1DA==" length="4273904" type="application/octet-stream"></enclosure>
+An active code comparison now keeps its own timeout when the two-minute discovery window closes.</description>
+      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build99/NearClip-0.4.4-build99-macOS.zip" sparkle:edSignature="pOCrZfURCjxcDpSl2iVPzZVKkZ6PXmh+GJEHqWKEcmPctT4ViToDZNTtYwifdxy8K1ktmsD6FednIF2yVywlCQ==" length="4276701" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: OzZeTr36Cc7DwNIn3XVUSO5MKP1ahQMgXTkFuoSlFD+J2t2474oLlgi3fBgyrM5Xo4DJu3a1y7Tf2SgYS/tPCQ==
-length: 2024
+edSignature: oneZBn+3rYJe0Ag7mMEelA82lf+tfkuVQvG0GLvg1B4nivOXg83YJL+2bYsDTFFuQagWVK5omrOH04xfDp6EBw==
+length: 1683
 -->
