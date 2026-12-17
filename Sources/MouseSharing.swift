@@ -299,6 +299,7 @@ final class MouseSharing {
     var sendKeyboard: ((String, KeyboardPacket, @escaping (Bool) -> Void) -> Void)?
     var onChange: (() -> Void)?
     var onConsentChange: ((String?) -> Void)?
+    var onOtherEdge: ((ScreenSide) -> Void)?
     var onEdgeProgress: ((CGPoint?, ScreenSide, Double) -> Void)?
     var onLayout: ((ScreenLayout) -> Void)?
     var onInput: ((MousePacket, CGPoint) -> Void)?
@@ -589,6 +590,10 @@ final class MouseSharing {
         sentMoves = 0; receivedMoves = 0; maxTimerDelayMS = 0
         updateTimer()
         if native { logger.notice("control_begin role=\(self.mode.rawValue, privacy: .public)") }
+    }
+    func prepareForDeviceHandoff() {
+        guard mode == .local, enabled, remoteEnabled else { return }
+        cooldown = .distantPast
     }
     func stop() { try? setEnabled(false) }
     deinit {
@@ -882,6 +887,11 @@ final class MouseSharing {
             return false
         }
         pruneStaleLocalHeldKeys()
+        if mode == .local, !buttonsDown, localHeldKeys.isEmpty, flags == 0, now >= cooldown,
+           let onOtherEdge, ScreenGeometry.exit(at: point, deltaX: dx, side: side.opposite, displays: displays()) != nil {
+            onOtherEdge(side.opposite)
+            return false
+        }
         guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || willPauseOnEntry, flags == 0, now >= cooldown,
               let rect = ScreenGeometry.exit(at: point, deltaX: dx, side: side, displays: displays()), acceptsEdge(point, rect) else {
             if edgePush.active { onEdgeProgress?(nil, side, 0) }

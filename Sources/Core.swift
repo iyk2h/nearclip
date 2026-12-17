@@ -361,6 +361,8 @@ struct SavedComputer: Codable {
     var device: String?
     var route: DirectPeer?
     var port: UInt16
+    var mapping: Int?
+    var windows: Bool?
     var consent: Data?
     var layout: Data?
 }

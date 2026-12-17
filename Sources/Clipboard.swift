@@ -135,6 +135,7 @@ private final class ClipboardPermit {
 final class ClipboardSync {
     let board: NSPasteboard
     let device: String
+    var onCommitted: ((ClipMessage) -> Void)?
     var onLocal: ((ClipMessage) -> Void)?
     var onActivity: ((String) -> Void)?
     var preventAppleRelay = true
@@ -342,6 +343,7 @@ final class ClipboardSync {
                 do {
                     guard let writtenCount = try result.get() else { self.poll(); return }
                     self.observed = writtenCount
+                    self.onCommitted?(message)
                     self.onActivity?(ui("Received %1$@ · %2$@", "\(message.payload.label)", "\(Self.time())"))
                 } catch { self.onActivity?(error.localizedDescription) }
             }
