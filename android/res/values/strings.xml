@@ -1,0 +1,4 @@
+<resources>
+ <string name="description">연결된 Mac에서 터치, 스크롤, 뒤로 가기, 키보드 입력 및 단축키로 Android를 제어할 수 있습니다. 필요할 때마다 앱이나 알림에서 연결을 해제할 수 있습니다. / Lets a connected Mac control taps, swipes, navigation, and keyboard input. Disconnect anytime from the app or notification.</string>
+ <string name="disconnect">Disconnect</string>
+</resources>

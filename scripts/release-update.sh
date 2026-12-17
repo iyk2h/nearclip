@@ -35,7 +35,7 @@ draft_created=0
 cleanup() {
   rm -rf "$diag_out"
   if [[ "$draft_created" == 1 ]]; then
-    gh release delete "$tag" --repo iyk2h/nearclip --yes >/dev/null 2>&1 || true
+    gh release delete "$tag" --repo iyk2h/nearclip-releases --yes >/dev/null 2>&1 || true
   fi
 }
 trap cleanup EXIT
@@ -44,10 +44,10 @@ xcrun swiftc -parse-as-library scripts/with-drop-fixture.swift -o "$diag_out/che
 "$diag_out/check-drops" "$diag_out/NearClip.app"
 python3 scripts/prepare-update.py "$package/NearClip.app" "$zip" "$package/appcast.xml" --notes-file "$notes"
 git push origin HEAD:main
-gh release create "$tag" "$zip" "$dmg" "$package/SHA256SUMS.txt" --repo iyk2h/nearclip \
+gh release create "$tag" "$zip" "$dmg" "$package/SHA256SUMS.txt" --repo iyk2h/nearclip-releases \
   --target "$(git rev-parse HEAD)" --draft --prerelease --title "NearClip $version · build $build beta" --notes-file "$notes"
 draft_created=1
-gh release edit "$tag" --repo iyk2h/nearclip --draft=false
+gh release edit "$tag" --repo iyk2h/nearclip-releases --draft=false
 draft_created=0
 mkdir -p updates
 cp "$package/appcast.xml" updates/appcast.xml

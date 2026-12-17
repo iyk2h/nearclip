@@ -55,13 +55,13 @@ vendor = vendor_root / 'bin'
 public = subprocess.check_output([str(vendor / 'generate_keys'), '--account', 'dev.nearclip.updates', '-p'], text=True).strip()
 if public != info['SUPublicEDKey']:
     raise SystemExit('Signing key does not match the public key in the app')
-url = a.download_url or f'https://github.com/iyk2h/nearclip/releases/download/v{version}-build{build}/{a.archive.name}'
+url = a.download_url or f'https://github.com/iyk2h/nearclip-releases/releases/download/v{version}-build{build}/{a.archive.name}'
 from urllib.parse import urlsplit
 parsed = urlsplit(url)
 lower_url = url.lower()
 has_traversal = '..' in parsed.path.split('/') or '%2e%2e' in lower_url
 valid = (not has_traversal and parsed.scheme == 'https' and parsed.netloc == 'github.com'
-         and parsed.path.startswith('/iyk2h/nearclip/releases/download/') and not parsed.query and not parsed.fragment)
+         and parsed.path.startswith('/iyk2h/nearclip-releases/releases/download/') and not parsed.query and not parsed.fragment)
 if a.test_local:
     valid = valid or (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1')
 if not valid:
@@ -73,7 +73,7 @@ if len(base64.b64decode(signature, validate=True)) != 64:
 root = ET.Element('rss', {'version': '2.0'})
 channel = ET.SubElement(root, 'channel')
 ET.SubElement(channel, 'title').text = 'NearClip updates'
-ET.SubElement(channel, 'link').text = 'https://github.com/iyk2h/nearclip/releases'
+ET.SubElement(channel, 'link').text = 'https://github.com/iyk2h/nearclip-releases/releases'
 ET.SubElement(channel, 'description').text = 'Signed NearClip beta updates for macOS.'
 ET.SubElement(channel, f'{{{SPARKLE}}}bundleIdentifier').text = 'dev.nearclip.mac'
 item = ET.SubElement(channel, 'item')

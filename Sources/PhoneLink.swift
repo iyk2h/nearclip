@@ -1,0 +1,459 @@
+import AppKit
+import Network
+import CryptoKit
+import CoreImage
+import Carbon
+
+// Short-lived invitation. The QR secret never goes onto the network or into defaults.
+// Android proves possession before this Mac emits anything except the random challenge.
+struct PhoneCipher {
+    let proof: Data
+    private let key: SymmetricKey
+    private var counter: UInt64 = 0
+    init(secret: Data, challenge: Data) {
+        func derive(_ purpose: String) -> Data {
+            Data(HMAC<SHA256>.authenticationCode(for: Data(("NearClip phone v1 " + purpose).utf8) + challenge,
+                                                  using: SymmetricKey(data: secret)))
+        }
+        proof = derive("proof"); key = SymmetricKey(data: derive("events"))
+    }
+    func accepts(_ data: Data) -> Bool {
+        // Compare tags using CryptoKit's constant-time MAC validation.
+        let tag = HMAC<SHA256>.authenticationCode(for: proof, using: key)
+        return HMAC<SHA256>.isValidAuthenticationCode(tag, authenticating: data, using: key)
+    }
+    mutating func seal(_ event: String) throws -> Data {
+        let bytes = Data(event.utf8)
+        guard bytes.count <= 2048, counter < UInt64.max else { throw CocoaError(.fileWriteUnknown) }
+        counter += 1
+        var number = counter.bigEndian
+        let nonce = try AES.GCM.Nonce(data: Data(repeating: 0, count: 4) + withUnsafeBytes(of: &number) { Data($0) })
+        let sealed = try AES.GCM.seal(bytes, using: key, nonce: nonce)
+        var length = UInt32(sealed.ciphertext.count + sealed.tag.count).bigEndian
+        return withUnsafeBytes(of: &length) { Data($0) } + sealed.ciphertext + sealed.tag
+    }
+}
+
+struct PhoneMovement {
+    private var x = 0.0, y = 0.0
+    static func clamp(_ value: Double) -> Double {
+        value.isFinite ? min(3, max(0.25, value)) : 1
+    }
+    mutating func move(_ dx: Double, _ dy: Double, speed: Double) -> String? {
+        let scale = Self.clamp(speed)
+        x += dx * scale; y += dy * scale
+        let ix = Int(x), iy = Int(y)
+        x -= Double(ix); y -= Double(iy)
+        return ix == 0 && iy == 0 ? nil : "move \(ix) \(iy)"
+    }
+}
+
+// AppKit owns the marked range. Only commits cross the wire, never partial jamo.
+final class PhoneEditor: NSTextView {
+    var emit: (String) -> Void = { _ in }
+    var composing: (Bool) -> Void = { _ in }
+    private var clearing = false
+    private func commit(_ value: String) {
+        let normalized = value.precomposedStringWithCanonicalMapping
+        guard !normalized.isEmpty, normalized.utf8.count <= 1500 else { return }
+        emit("text " + Data(normalized.utf8).base64EncodedString())
+    }
+    override func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(value, selectedRange:selectedRange, replacementRange:replacementRange)
+        composing(hasMarkedText())
+    }
+    override func insertText(_ value: Any, replacementRange: NSRange) {
+        guard !clearing else { return }
+        let text = (value as? NSAttributedString)?.string ?? (value as? String ?? "")
+        clearBuffer()
+        commit(text)
+    }
+    private func clearBuffer() {
+        clearing = true
+        super.unmarkText()
+        string = ""
+        setSelectedRange(NSRange(location:0,length:0))
+        composing(false)
+        clearing = false
+    }
+    override func unmarkText() {
+        if !clearing { finish() }
+    }
+    func finish(discard: Bool = false) {
+        guard !clearing, hasMarkedText() || !string.isEmpty else { return }
+        let pending = string
+        clearBuffer()
+        inputContext?.discardMarkedText()
+        if !discard { commit(pending) }
+    }
+    override func doCommand(by selector: Selector) {
+        switch selector {
+        case #selector(deleteBackward(_:)):
+            if hasMarkedText() { super.deleteBackward(nil); composing(hasMarkedText()) }
+            else { emit("delete") }
+        case #selector(deleteForward(_:)):
+            finish(); emit("key fdel")
+        case #selector(insertNewline(_:)): finish(); emit("return")
+        case #selector(insertTab(_:)): finish(); emit("key tab")
+        case #selector(insertBacktab(_:)): finish(); emit("key stab")
+        case #selector(moveLeft(_:)):
+            if !hasMarkedText() { finish(); emit("key left") } else { super.doCommand(by: selector) }
+        case #selector(moveRight(_:)):
+            if !hasMarkedText() { finish(); emit("key right") } else { super.doCommand(by: selector) }
+        case #selector(moveUp(_:)):
+            if !hasMarkedText() { finish(); emit("key up") } else { super.doCommand(by: selector) }
+        case #selector(moveDown(_:)):
+            if !hasMarkedText() { finish(); emit("key down") } else { super.doCommand(by: selector) }
+        case #selector(moveLeftAndModifySelection(_:)):
+            finish(); emit("key sleft")
+        case #selector(moveRightAndModifySelection(_:)):
+            finish(); emit("key sright")
+        case #selector(moveUpAndModifySelection(_:)):
+            finish(); emit("key sup")
+        case #selector(moveDownAndModifySelection(_:)):
+            finish(); emit("key sdown")
+        case #selector(moveToBeginningOfLine(_:)), #selector(moveToBeginningOfDocument(_:)):
+            finish(); emit("key home")
+        case #selector(moveToEndOfLine(_:)), #selector(moveToEndOfDocument(_:)):
+            finish(); emit("key end")
+        default: break
+        }
+    }
+}
+
+// Register only the specific chord and only for a live phone session.
+final class PhoneShortcut {
+    private var hotKey: EventHotKeyRef?
+    private var handler: EventHandlerRef?
+    private var held = false
+    var toggle: () -> Void = {}
+    var registered: Bool { hotKey != nil }
+    func enable(_ value: Bool) {
+        guard value != registered else { return }
+        if !value {
+            if let hotKey { UnregisterEventHotKey(hotKey) }
+            if let handler { RemoveEventHandler(handler) }
+            hotKey = nil; handler = nil; held = false
+            return
+        }
+        var events = [kEventHotKeyPressed,kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
+        let target = GetApplicationEventTarget()
+        guard InstallEventHandler(target, { _,event,data in
+            guard let event, let data else { return OSStatus(eventNotHandledErr) }
+            var id = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
+                  id.signature == 0x4e435048, id.id == 3 else { return OSStatus(eventNotHandledErr) }
+            let owner = Unmanaged<PhoneShortcut>.fromOpaque(data).takeUnretainedValue()
+            if GetEventKind(event) == UInt32(kEventHotKeyReleased) { owner.held = false }
+            else if !owner.held { owner.held = true; owner.toggle() }
+            return noErr
+        }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { return }
+        if RegisterEventHotKey(20, UInt32(controlKey | optionKey), EventHotKeyID(signature:0x4e435048,id:3),
+                               target, 0, &hotKey) != noErr {
+            if let handler { RemoveEventHandler(handler) }
+            handler = nil; hotKey = nil
+        }
+    }
+    deinit { enable(false) }
+}
+
+private final class PhonePad: NSPanel {
+    var send: (String)->Void = { _ in }
+    var take: ()->Bool = { false }
+    var releaseInput: ()->Void = {}
+    private(set) var captured = false
+    private var returnPoint: CGPoint?
+    var speed = 1.0
+    private var movement = PhoneMovement()
+    private var scrollAccX = 0.0, scrollAccY = 0.0
+    private let editor = PhoneEditor(frame:.zero)
+    private var previous: NSRunningApplication?
+    override var canBecomeKey: Bool { true }
+    private let hint = NSTextField(labelWithString: "")
+    func arm() {
+        guard let screen = NSScreen.main, let view = contentView else { return }
+        let rect = screen.visibleFrame
+        setFrame(CGRect(x:rect.midX-160,y:rect.maxY-34,width:320,height:30),display:true)
+        isOpaque = false
+        backgroundColor = .clear
+        let hud = NSVisualEffectView(frame: view.bounds)
+        hud.material = .hudWindow
+        hud.state = .active
+        hud.wantsLayer = true
+        hud.layer?.cornerRadius = 15
+        hud.layer?.masksToBounds = true
+        hud.autoresizingMask = [.width, .height]
+        view.addSubview(hud)
+        hint.frame = CGRect(x: 12, y: 5, width: view.bounds.width - 24, height: 20)
+        hint.alignment = .center
+        hint.font = .systemFont(ofSize: 12, weight: .medium)
+        hint.textColor = .labelColor
+        hint.stringValue = ui("Move here to control Android")
+        hud.addSubview(hint)
+        editor.frame = view.bounds
+        editor.isRichText = false; editor.drawsBackground = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.allowsUndo = false
+        editor.insertionPointColor = .clear
+        editor.font = .systemFont(ofSize: 15)
+        editor.alignment = .center
+        editor.emit = { [weak self] event in
+            guard let self, self.captured else { return }
+            self.send(event)
+        }
+        editor.composing = { [weak self] composing in self?.hint.isHidden = composing }
+        view.addSubview(editor)
+        level = .floating; hidesOnDeactivate = false; acceptsMouseMovedEvents = true
+        collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
+    }
+    @discardableResult func capture(explicit: Bool) -> Bool {
+        if captured { return true }
+        guard NSEvent.pressedMouseButtons == 0, let main = NSScreen.screens.first, take() else { return false }
+        previous = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps:true)
+        makeKeyAndOrderFront(nil)
+        guard isKeyWindow, makeFirstResponder(editor) else { releaseInput(); return false }
+        // Route clicks to this panel even when entered from the device list.
+        let original = CGEvent(source:nil)?.location
+        let target = CGPoint(x:frame.midX,y:main.frame.maxY-frame.midY)
+        if explicit && CGWarpMouseCursorPosition(target) != .success { releaseInput(); return false }
+        guard CGAssociateMouseAndMouseCursorPosition(0) == .success else {
+            if explicit, let original { CGWarpMouseCursorPosition(original) }
+            releaseInput(); return false
+        }
+        returnPoint = explicit ? original : nil
+        movement = PhoneMovement()
+        scrollAccX = 0; scrollAccY = 0
+        captured = true; NSCursor.hide()
+        hint.stringValue = ui("Android · Esc · ⌘1 Home · ⌘2 Apps")
+        send("enter")
+        return captured
+    }
+    override func resignKey() { super.resignKey(); relinquish() }
+    func relinquish(restore: Bool = false) {
+        guard captured else { return }
+        editor.finish(discard: !restore)
+        captured = false
+        CGAssociateMouseAndMouseCursorPosition(1); NSCursor.unhide()
+        hint.stringValue = ui("Move here to control Android")
+        releaseInput(); send("exit")
+        if restore {
+            if let returnPoint { CGWarpMouseCursorPosition(returnPoint) }
+            else if let frame = screen?.visibleFrame, let main = NSScreen.screens.first {
+                CGWarpMouseCursorPosition(CGPoint(x:frame.midX,y:main.frame.maxY-frame.maxY+65))
+            }
+            previous?.activate(options:[])
+        }
+        returnPoint = nil; previous = nil
+        orderOut(nil)
+    }
+    private func pasteFromMacOrAndroid() {
+        guard let raw = NSPasteboard.general.string(forType: .string)?.precomposedStringWithCanonicalMapping,
+              !raw.isEmpty else {
+            send("edit paste")
+            return
+        }
+        let maxTotal = 16384
+        var totalBytes = 0
+        var chunk = Data()
+        for ch in raw {
+            let bytes = Data(String(ch).utf8)
+            if totalBytes + bytes.count > maxTotal { break }
+            if chunk.count + bytes.count > 1100 {
+                send("text " + chunk.base64EncodedString())
+                chunk.removeAll(keepingCapacity: true)
+            }
+            chunk.append(bytes)
+            totalBytes += bytes.count
+        }
+        if !chunk.isEmpty {
+            send("text " + chunk.base64EncodedString())
+        }
+    }
+    override func sendEvent(_ event: NSEvent) {
+        guard captured else { super.sendEvent(event); return }
+        switch event.type {
+        case .mouseMoved,.leftMouseDragged:
+            if let motion = movement.move(event.deltaX, event.deltaY, speed:speed) { send(motion) }
+        case .leftMouseDown: editor.finish(); send("down")
+        case .leftMouseUp: send("up")
+        case .rightMouseDown: editor.finish(); send("back")
+        case .scrollWheel:
+            let factor = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
+            scrollAccY += event.scrollingDeltaY * factor
+            scrollAccX += event.scrollingDeltaX * factor
+            let iy = Int(scrollAccY), ix = Int(scrollAccX)
+            if iy != 0 { scrollAccY -= Double(iy); send("scroll \(iy)") }
+            if ix != 0 { scrollAccX -= Double(ix); send("hscroll \(ix)") }
+        case .keyDown:
+            if event.keyCode == 53 { relinquish(restore:true); return }
+            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            if event.keyCode == 116 { editor.finish(); send("scroll 240"); return }
+            if event.keyCode == 121 { editor.finish(); send("scroll -240"); return }
+            if (event.keyCode == 36 || event.keyCode == 76) && mods == .shift {
+                editor.finish(); send("newline"); return
+            }
+            if mods.contains(.option) && !mods.contains(.command) && !mods.contains(.control) {
+                switch event.keyCode {
+                case 51: editor.finish(); send("key wdel")
+                case 123: editor.finish(); send(mods.contains(.shift) ? "key swleft" : "key wleft")
+                case 124: editor.finish(); send(mods.contains(.shift) ? "key swright" : "key wright")
+                default: break
+                }
+                return
+            }
+            if mods.contains(.command) && !mods.contains(.control) && !mods.contains(.option) {
+                switch event.keyCode {
+                case 18, 4: editor.finish(); send("nav home")
+                case 19: editor.finish(); send("nav recents")
+                case 20: editor.finish(); send("nav notifications")
+                case 21: editor.finish(); send("nav quicksettings")
+                case 33: editor.finish(); send("back")
+                case 51: editor.finish(); send("key ldel")
+                case 123: editor.finish(); send(mods.contains(.shift) ? "key shome" : "key lhome")
+                case 124: editor.finish(); send(mods.contains(.shift) ? "key send" : "key lend")
+                case 126: editor.finish(); send(mods.contains(.shift) ? "key sdocstart" : "key docstart")
+                case 125: editor.finish(); send(mods.contains(.shift) ? "key sdocend" : "key docend")
+                case 0: editor.finish(); send("edit selectAll")
+                case 8: editor.finish(); send("edit copy")
+                case 7: editor.finish(); send("edit cut")
+                case 9: editor.finish(); pasteFromMacOrAndroid()
+                case 6: editor.finish(); send(mods.contains(.shift) ? "edit redo" : "edit undo")
+                default: break
+                }
+                return
+            }
+            guard mods.intersection([.command,.control,.option]).isEmpty else { return }
+            editor.interpretKeyEvents([event])
+        case .keyUp,.flagsChanged,.rightMouseUp: break
+        default: super.sendEvent(event)
+        }
+    }
+}
+
+final class PhoneLink: NSObject, NSWindowDelegate {
+    private(set) var inlineCode: NSImage?
+    private(set) var inline = false
+    var onFailure: ()->Void = {}
+    var onChange: ()->Void = {}
+    var take: ()->Bool = { false }
+    var releaseInput: ()->Void = {}
+    private var listener: NWListener?
+    private var socket: NWConnection?
+    private var invitation: NSWindow?
+    private var pad: PhonePad?
+    private var cipher: PhoneCipher?
+    private var timer: Timer?
+    private var pending = 0
+    var speed = 1.0 { didSet { pad?.speed = speed } }
+    func returnToMac() { pad?.relinquish(restore:true) }
+    func control() -> Bool { connected && pad?.capture(explicit:true) == true }
+    var running: Bool { listener != nil || socket != nil }
+    var connected: Bool { cipher != nil }
+    func open(address: String, inline: Bool = false) throws {
+        stop()
+        let secret = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host:.init(address),port:.any)
+        let server = try NWListener(using:params)
+        self.inline = inline
+        listener = server
+        server.stateUpdateHandler = { [weak self,weak server] state in
+            guard let self, let server, self.listener === server else { return }
+            switch state {
+            case .ready:
+                guard let port = server.port else { self.stop(); return }
+                self.showQR("NC1|\(address)|\(port.rawValue)|\(secret.base64EncodedString())")
+            case .failed: self.stop(); self.onFailure()
+            default: break
+            }
+        }
+        server.newConnectionHandler = { [weak self,weak server] client in
+            guard let self, let server, self.listener === server, self.socket == nil else { client.cancel(); return }
+            self.socket = client
+            let challenge = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
+            let session = PhoneCipher(secret:secret,challenge:challenge)
+            client.start(queue:.main)
+            client.send(content:challenge, completion:.contentProcessed { _ in })
+            DispatchQueue.main.asyncAfter(deadline:.now()+5) { [weak self, weak client] in
+                guard let self, let client, self.socket === client, !self.connected else { return }
+                self.socket = nil; client.cancel()
+            }
+            client.receive(minimumIncompleteLength:32, maximumLength:32) { [weak self,weak client] data,_,_,error in
+                guard let self, let client, self.socket === client else { return }
+                guard error == nil, let data, session.accepts(data) else { self.socket=nil; client.cancel(); return }
+                self.startControl(client,session)
+            }
+        }
+        server.start(queue:.main); onChange()
+        DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self,weak server] in
+            if let server, self?.listener === server { self?.stop() }
+        }
+    }
+    private func showQR(_ invitationText:String) {
+        guard let qr = CIFilter(name:"CIQRCodeGenerator") else { stop(); return }
+        qr.setValue(Data(invitationText.utf8),forKey:"inputMessage")
+        guard let image = qr.outputImage?.transformed(by:.init(scaleX:6,y:6)) else { stop(); return }
+        if inline {
+            // Leave a white quiet zone around the modules in dark mode.
+            let rep = NSCIImageRep(ciImage:image)
+            let icon = NSImage(size:NSSize(width:rep.size.width+48,height:rep.size.height+48))
+            icon.lockFocus()
+            NSColor.white.setFill()
+            NSRect(origin:.zero,size:icon.size).fill()
+            rep.draw(at:NSPoint(x:24,y:24))
+            icon.unlockFocus()
+            inlineCode = icon
+            onChange()
+            return
+        }
+        let w = NSWindow(contentRect:.init(x:0,y:0,width:420,height:442),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        w.title = ui("Connect Android"); w.isReleasedWhenClosed=false; w.sharingType = .none
+        let label = NSTextField(wrappingLabelWithString:ui("Scan with NearClip on your phone. This code expires in two minutes."))
+        label.frame = .init(x:26,y:370,width:368,height:50); label.alignment = .center
+        let view = NSImageView(frame:.init(x:0,y:0,width:420,height:360))
+        view.wantsLayer = true; view.layer?.backgroundColor=NSColor.white.cgColor
+        let rep = NSCIImageRep(ciImage:image); let icon = NSImage(size:rep.size); icon.addRepresentation(rep)
+        view.image = icon
+        w.contentView?.addSubview(label); w.contentView?.addSubview(view)
+        invitation = w; w.delegate=self; w.center(); NSApp.activate(ignoringOtherApps:true); w.makeKeyAndOrderFront(nil)
+    }
+    func windowWillClose(_ notification: Notification) { if notification.object as? NSWindow === invitation { stop() } }
+    private func startControl(_ client:NWConnection,_ session:PhoneCipher) {
+        listener?.cancel(); listener=nil; invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
+        inlineCode=nil; inline=false
+        cipher=session
+        let pad = PhonePad(contentRect:.zero,styleMask:[.borderless],backing:.buffered,defer:false)
+        pad.speed = speed; pad.isReleasedWhenClosed=false; pad.take=take; pad.releaseInput=releaseInput
+        pad.send = { [weak self] in self?.send($0) }
+        self.pad=pad; pad.arm(); send("ready")
+        client.receive(minimumIncompleteLength:1,maximumLength:1) { [weak self,weak client] _,_,_,_ in
+            if let client, self?.socket === client { self?.stop() }
+        }
+        let beat = Timer(timeInterval:1,repeats:true) { [weak self] _ in self?.send("ping") }
+        timer=beat; RunLoop.main.add(beat,forMode:.common); onChange()
+    }
+    private func send(_ event:String) {
+        guard let client=socket, cipher != nil else { return }
+        guard pending < 128, let bytes = try? cipher?.seal(event) else { stop(); return }
+        pending += 1
+        client.send(content:bytes,completion:.contentProcessed { [weak self, weak client] error in
+            guard let self, let client, self.socket === client else { return }
+            self.pending -= 1
+            if error != nil { self.stop() }
+        })
+    }
+    func stop() {
+        inlineCode=nil; inline=false
+        cipher=nil; pending=0; timer?.invalidate(); timer=nil
+        pad?.relinquish(); pad?.orderOut(nil); pad=nil
+        invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
+        socket?.cancel(); socket=nil; listener?.cancel(); listener=nil; onChange()
+    }
+}

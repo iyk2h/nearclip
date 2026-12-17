@@ -98,7 +98,7 @@ private final class PointerClock: NSObject {
 
 final class MouseSharing {
     enum Mode: String { case local, requesting, controlling, receiving }
-    enum Suspension: Hashable { case sleep, displaySleep, inactiveSession, screenLock, shortcutRecording, pairingConfirmation }
+    enum Suspension: Hashable { case phone, sleep, displaySleep, inactiveSession, screenLock, shortcutRecording, pairingConfirmation }
     private var suspensions: Set<Suspension> = []
     private var requestedPeer: String?
     var sharingRequested: Bool { requestedPeer != nil || enabled }
@@ -307,6 +307,7 @@ final class MouseSharing {
     private var relay: (id: UUID, send: RelaySend, accepted: Bool, heard: Date, beat: Date)?
     var relaying: Bool { relay != nil }
     var windowsPeer = false
+    private var acceptsPointerEntry = false
     private func forward(_ packet: FeaturePacket) {
         guard let route = relay else { return }
         route.send(packet) { [weak self] ok in
@@ -350,6 +351,7 @@ final class MouseSharing {
                                                   fraction: ScreenGeometry.fraction(position.y, in: rect))))
         return true
     }
+    var onPhoneEdge: ((CGPoint,Double,Double,Date) -> Bool)?
     var onOtherEdge: ((ScreenSide) -> Void)?
     var onEdgeProgress: ((CGPoint?, ScreenSide, Double) -> Void)?
     var onLayout: ((ScreenLayout) -> Void)?
@@ -742,7 +744,8 @@ final class MouseSharing {
             if native, remoteEnabled != (packet.enabled == true) || remoteOffReason != reason {
                 logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public) reason=\(reason?.rawValue ?? (packet.enabled == true ? "ready" : "unknown"), privacy: .public)")
             }
-            peerSupportsNumberedSwitch = packet.switchAtPointer == true || windowsPeer
+            acceptsPointerEntry = packet.switchAtPointer == true
+            peerSupportsNumberedSwitch = acceptsPointerEntry || windowsPeer
             remoteOffReason = reason
             remoteEnabled = packet.enabled == true
             remoteDesktopShortcuts = packet.desktopShortcuts
@@ -948,6 +951,12 @@ final class MouseSharing {
         }
         pruneStaleLocalHeldKeys()
         if mode == .local, !buttonsDown, localHeldKeys.isEmpty, flags == 0, now >= cooldown,
+           onPhoneEdge?(point,dx,dy,now) == true {
+            if edgePush.active { onEdgeProgress?(nil,side,0) }
+            edgePush = EdgePush()
+            return false
+        }
+        if mode == .local, !buttonsDown, localHeldKeys.isEmpty, flags == 0, now >= cooldown,
            let onOtherEdge, ScreenGeometry.exit(at: point, deltaX: dx, side: side.opposite, displays: displays()) != nil {
             onOtherEdge(side.opposite)
             return false
@@ -1133,7 +1142,7 @@ final class MouseSharing {
             // The local app saw these modifiers go down. Give it their releases as well.
             sourceShortcutModifiers = modifiers
             localHeldKeys.removeAll()
-            requestHandoff(at: point, rect: rect, now: Date(), atPointer: !windowsPeer)
+            requestHandoff(at: point, rect: rect, now: Date(), atPointer: acceptsPointerEntry)
         } else if destination != side && mode != .local {
             endSession(reason: .returnShortcut)
         }

@@ -24,7 +24,7 @@ sealed partial class Home
     string lastDiscoveryReport="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 12";
+        Text="NearClip   /   Windows preview 13";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
@@ -48,7 +48,7 @@ sealed partial class Home
         };
         ui.Done.Click+=(_,_)=>RefreshUI();
         ui.Help.Click+=(_,_)=>{
-            try{Process.Start(new ProcessStartInfo("https://github.com/iyk2h/nearclip/blob/main/windows/README.md"){UseShellExecute=true});}
+            try{Process.Start(new ProcessStartInfo("https://github.com/iyk2h/nearclip-releases#readme"){UseShellExecute=true});}
             catch{Log("Could not open the help page.");}
         };
         ui.Quit.Click+=(_,_)=>ExitApp();

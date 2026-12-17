@@ -62,6 +62,129 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var inlinePermissionActions: NSView!
     private var inlineNetworkSettings: NSButton!
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
+    private let phone = PhoneLink()
+    private var phoneItem: NSMenuItem?
+    private let phoneScreen = NSPopUpButton()
+    private let phoneSide = NSPopUpButton()
+    private var phoneEdge = PhoneEdge.top
+    private var phoneFrame: CGRect?
+    private var phoneFrames: [CGRect] = []
+    private var phonePush = EdgePush()
+    private var phoneEntryPending = false
+    private var phoneMonitors: [Any] = []
+    @objc private func refreshPhoneDisplays() {
+        phonePush = EdgePush()
+        phoneFrame = nil
+        phoneScreen.removeAllItems()
+        let saved = UserDefaults.standard.string(forKey:"phoneDisplay")
+        let screens = NSScreen.screens
+        guard let main = screens.first else { return }
+        phoneFrames = screens.map { s in
+            CGRect(x:s.frame.minX,y:main.frame.maxY-s.frame.maxY,width:s.frame.width,height:s.frame.height)
+        }
+        for (i,screen) in screens.enumerated() {
+            phoneScreen.addItem(withTitle:"\(i+1) · \(screen.localizedName)")
+            if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                phoneScreen.lastItem?.representedObject = number.stringValue
+                if number.stringValue == saved { phoneScreen.selectItem(at:i) }
+            }
+        }
+        if phoneScreen.indexOfSelectedItem < 0 { phoneScreen.selectItem(at:0) }
+        phoneFrame = phoneFrames[phoneScreen.indexOfSelectedItem]
+        phoneScreen.isHidden = screens.count == 1
+    }
+    @objc private func choosePhoneEdge(_ sender:NSPopUpButton) {
+        if sender === phoneScreen {
+            UserDefaults.standard.set(sender.selectedItem?.representedObject,forKey:"phoneDisplay")
+        } else if PhoneEdge.allCases.indices.contains(sender.indexOfSelectedItem) {
+            phoneEdge = PhoneEdge.allCases[sender.indexOfSelectedItem]
+            UserDefaults.standard.set(phoneEdge.rawValue,forKey:"phoneEdge")
+        }
+        refreshPhoneDisplays()
+    }
+    private func pushToPhone(_ point:CGPoint, _ dx:Double, _ dy:Double, _ now:Date) -> Bool {
+        guard phone.connected, !controllingPhone, !mouse.active, enabled, !awaitingWake,
+              let frame = phoneFrame,
+              let amount = phoneEdge.push(at:point,dx:dx,dy:dy,screen:frame,screens:phoneFrames) else {
+            phonePush = EdgePush(); return false
+        }
+        if !phoneEntryPending && phonePush.advance(delta:amount,at:now) >= 1 {
+            phoneEntryPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.phoneEntryPending = false; self.phonePush = EdgePush()
+                guard self.phone.connected, !self.mouse.active, NSApp.modalWindow == nil,
+                      let location = CGEvent(source:nil)?.location,
+                      abs(location.x-point.x)<10, abs(location.y-point.y)<10 else { return }
+                _ = self.phone.control()
+            }
+        }
+        return true
+    }
+    private func syncPhoneMonitors() {
+        for monitor in phoneMonitors { NSEvent.removeMonitor(monitor) }
+        phoneMonitors.removeAll()
+        guard phone.connected else { return }
+        refreshPhoneDisplays()
+        // A phone-only session need not have a desktop event tap installed.
+        let observe: (NSEvent) -> Void = { [weak self] e in
+            guard let self, !self.mouse.enabled, !self.controllingPhone, NSEvent.pressedMouseButtons == 0,
+                  e.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
+                  let p = e.cgEvent?.location else { return }
+            _ = self.pushToPhone(p,e.deltaX,e.deltaY,Date())
+        }
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching:.mouseMoved,handler:observe) { phoneMonitors.append(monitor) }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching:.mouseMoved,handler:{ e in observe(e); return e }) { phoneMonitors.append(monitor) }
+    }
+    private let phoneShortcut = PhoneShortcut()
+    private let phoneHint = NSTextField(labelWithString:"")
+    private let phoneSpeedValue = NSTextField(labelWithString:"")
+    private var phoneControlRow: NSStackView!
+    private func syncPhoneShortcut() {
+        let conflict = ShortcutAction.allCases.contains { mouse.bindings[$0] == InputChord(code:20, flags:0xC0000) }
+        phoneShortcut.enable(phone.connected && !conflict && !preview)
+        phoneHint.stringValue = phoneShortcut.registered ? ui("Android · ⌃⌥3 to switch") : ui("Android · Esc to return")
+        phoneControlMenu?.title = ui("Control Android") + (phoneShortcut.registered ? "  ⌃⌥3" : "")
+    }
+    @objc private func setPhoneSpeed(_ sender: NSSlider) {
+        let speed = PhoneMovement.clamp((sender.doubleValue * 20).rounded() / 20)
+        phone.speed = speed
+        phoneSpeedValue.stringValue = String(format:"%.2f×",speed)
+        if !preview { UserDefaults.standard.set(speed,forKey:"androidPointerSpeed") }
+    }
+    private var phoneControlMenu: NSMenuItem?
+    private var controllingPhone = false
+    @objc private func controlAndroid() {
+        guard phone.connected, !controllingPhone else { return }
+        if !phone.control() { alert(ui("Return control to this Mac and finish any pending pairing or transfer, then try again.")) }
+    }
+    private func setPhoneControl(_ active: Bool) {
+        guard controllingPhone != active else { return }
+        controllingPhone = active
+        if active { mouse.suspend(.phone) } else { mouse.resume(.phone) }
+        for key in sessions.keys { standby(key) }
+        updateStatusBarIcon()
+        updateSharingUI()
+    }
+    private var androidButton: NSButton!
+    private let androidCode = NSImageView()
+    private var androidRow: NSStackView!
+    private var previousQRSharing: NSWindow.SharingType?
+    @objc private func connectPhone() {
+        if phone.running { phone.stop(); return }
+        guard enabled, !mouse.active, !updateWorkInProgress else { alert(ui("Return control and resume sharing first.")); return }
+        guard let address = preview ? "127.0.0.1" : Self.localLANIPv4Address() else { alert(ui("Connect this Mac to a local network first.")); return }
+        phone.take = { [weak self] in
+            guard let self, self.enabled, !self.mouse.active, self.pairing?.busy != true, self.verificationAlert == nil, !self.awaitingWake,
+                  !self.updateWorkInProgress, !self.files.busy, !self.dragImages.busy else { return false }
+            self.setPhoneControl(true); return true
+        }
+        phone.releaseInput = { [weak self] in self?.setPhoneControl(false) }
+        let inline = access.isOpen && window.isVisible
+        if inline { renewInvitation() }
+        do { try phone.open(address:address, inline:inline) } catch { alert(error.localizedDescription) }
+    }
+    private let overview = DeviceOverview()
     private let arrangement = ScreenArrangementView(frame: .zero)
     private var swapScreens: NSButton!
     private let arrangementHint = NSTextField(wrappingLabelWithString: ui("Drag the screens to match your desk."))
@@ -202,7 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         refreshRelay()
     }
     private func relaySender(_ side: ScreenSide) -> MouseSharing.RelaySend? {
-        guard !preview, !switching, !awaitingWake, !terminating, !access.isOpen, !updateWorkInProgress,
+        guard !controllingPhone, !preview, !switching, !awaitingWake, !terminating, !access.isOpen, !updateWorkInProgress,
               let route = relayPair, code == route.source, hasConsent(code), hasConsent(route.target),
               UserDefaults.standard.string(forKey: "inputRelayPair") == route.id,
               sideFor(route.target) == side, let session = sessions[route.target], !session.selected,
@@ -271,15 +394,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func standby(_ key: String) {
         guard let session = sessions[key], !session.selected else { return }
-        let allowed = hasConsent(key) && !awaitingWake && !terminating
+        let allowed = !controllingPhone && hasConsent(key) && !awaitingWake && !terminating
         session.advertiseStandby(MousePacket(kind: .availability, enabled: allowed, keyboardEnabled: allowed))
     }
     private func routeInput(_ key: String) {
-        guard key != code, !switching, !preview, !awaitingWake, !terminating, !access.isOpen,
+        guard !controllingPhone, key != code, !switching, !preview, !awaitingWake, !terminating, !access.isOpen,
               !updateWorkInProgress, hasConsent(key), let session = sessions[key],
               session.currentPeers.first?.inputReady == true, session.availability?.enabled == true else { return }
         selectComputer(key)
         mouse.prepareForDeviceHandoff()
+    }
+    private var topology: DeviceTopology {
+        let nodes: [DeviceTopology.Node] = computers.compactMap { key, profile in
+            guard let id = try? PairCode.group(key) else { return nil }
+            let session = sessions[key]
+            return .init(id:id, name:profile.name, platform:profile.windows == true ? .windows : .mac,
+                         edge:sideFor(key) == .left ? .left : .right,
+                         displays:session?.remoteLayout?.displayFrames ?? [],
+                         connected:session?.peerCount == 1,
+                         allowsInput:hasConsent(key) && session?.availability?.enabled == true && session?.currentPeers.first?.inputReady == true)
+        }
+        guard phone.connected else { return DeviceTopology(neighbors:nodes) }
+        let mobile = DeviceTopology.Node(id:"phone",name:"Android",platform:.android,edge:.top,displays:[],connected:true,allowsInput:true)
+        return DeviceTopology(neighbors:nodes+[mobile])
     }
     private func sideFor(_ key: String) -> ScreenSide {
         let stored = computers[key]?.layout.flatMap { try? JSONDecoder().decode(ScreenLayout.self, from: $0) }
@@ -390,7 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     @objc private func switchComputer(_ sender: NSMenuItem) {
-        guard !preview, !switching, !awaitingWake, let group = sender.representedObject as? String,
+        guard !controllingPhone, !preview, !switching, !awaitingWake, let group = sender.representedObject as? String,
               let key = computers.keys.first(where: { (try? PairCode.group($0)) == group }) else { return }
         if key == code { retry(); return }
         guard !updateWorkInProgress else { alert(ui("Finish the current transfer or return control before switching devices.")); return }
@@ -481,6 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var menuToggle: NSMenuItem!
     private var menuPair: NSMenuItem!
     private var menuForget: NSMenuItem!
+    private var menuFind: NSMenuItem?
     private var menuSendFile: NSMenuItem!
     private var menuRetryFiles: NSMenuItem!
     private var menuFileNotice: NSMenuItem!
@@ -650,6 +788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     func applicationWillTerminate(_ notification: Notification) {
         terminating = true
+        phone.stop()
         idleInstallTimer?.invalidate(); idleInstaller.cancel(hostQuitting: true)
         progressDelay?.invalidate(); updateTimer?.invalidate(); updateChecker.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -672,14 +811,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuStatus.isEnabled = false
         menuConnectionIssue = item("", #selector(showWindow), menu: menu)
         menuConnectionIssue.isHidden = true
+        item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
         menu.addItem(.separator())
         computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
         menu.addItem(computerMenu)
+        phoneShortcut.toggle = { [weak self] in
+            guard let self, self.phone.connected else { return }
+            if self.controllingPhone { self.phone.returnToMac() }
+            else if !self.mouse.active && NSApp.modalWindow == nil { self.controlAndroid() }
+        }
+        phoneControlMenu = item(ui("Control Android"), #selector(controlAndroid), menu:menu)
+        phoneControlMenu?.isHidden = true
+        phoneItem = item(ui("Connect Android…"), #selector(connectPhone), menu:menu)
+        phone.onFailure = { [weak self] in self?.alert(ui("Could not start Android pairing. Check your network and try again.")) }
+        phone.onChange = { [weak self] in
+            guard let self else { return }
+            self.syncPhoneShortcut()
+            self.syncPhoneMonitors()
+            self.phoneControlMenu?.isHidden = !self.phone.connected
+            self.phoneControlRow?.isHidden = !self.phone.connected
+            self.updateStatusBarIcon()
+            self.updateWindowSize()
+            let action = self.phone.connected ? ui("Disconnect Android") : ui("Cancel Android pairing")
+            self.phoneItem?.title = self.phone.running ? action : ui("Connect Android…")
+            self.androidButton?.title = self.phone.running ? action : ui("Android QR Code")
+            if let image = self.phone.inlineCode {
+                if self.previousQRSharing == nil { self.previousQRSharing = self.window.sharingType }
+                self.window.sharingType = .none
+                self.androidCode.image = image
+                self.androidRow.isHidden = false
+                self.updateWindowSize()
+                self.androidCode.scrollToVisible(self.androidCode.bounds)
+            } else if let previous = self.previousQRSharing {
+                self.androidCode.image = nil
+                self.androidRow.isHidden = true
+                self.window.sharingType = previous
+                self.previousQRSharing = nil
+                self.updateWindowSize()
+            }
+            self.updateSharingUI()
+        }
         relayMenu = item("", #selector(toggleRelay(_:)), menu: menu)
         refreshRelay()
         menuPair = item(ui("Pair a Device…"), #selector(pairMac), menu: menu)
-        menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: menu)
         menu.addItem(.separator())
         menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
         menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
@@ -690,6 +865,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuFileNotice = item("", #selector(showWindow), menu: menu)
         menuFileNotice.isHidden = true
         menuSend = item(ui("Send Current Clipboard"), #selector(sendNow), menu: menu)
+        menuSend.isHidden = true
         let input = NSMenu(title: ui("Mouse & Keyboard"))
         input.autoenablesItems = false
         let inputItem = NSMenuItem(title: input.title, action: nil, keyEquivalent: "")
@@ -702,13 +878,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         item(ui("Screen Layout…"), #selector(showSharing), menu: input)
         menuMouseStop = item(ui("Stop Input Sharing  %1$@", mouse.bindings.stop.label), #selector(stopInput), menu: input)
         menu.addItem(.separator())
-        item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
-        item(ui("Find Mac Again"), #selector(retry), menu: menu)
+        menuFind = item(ui("Find Mac Again"), #selector(retry), menu: menu)
         item(ui("Settings…"), #selector(showSettings), menu: menu, key: ",")
         crashMenu = item(ui("Review Crash Report…"), #selector(reviewCrash), menu: menu)
         crashMenu.isHidden = true
         updateMenus = [item(ui("Check for Updates…"), #selector(checkUpdates), menu: menu)]
-        item(ui("Help"), #selector(help), menu: menu)
+        menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: menu)
         menu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: menu, key: "q")
         menu.autoenablesItems = false
@@ -745,7 +920,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if !enabled {
             symbolName = "pause.circle"
             dimmed = true
-        } else if !peers.isEmpty && mouse?.active == true {
+        } else if phone.connected || (!peers.isEmpty && (mouse?.active == true || mouse?.enabled == true)) {
             symbolName = "cursorarrow.motionlines"
             dimmed = false
         } else if !peers.isEmpty {
@@ -792,7 +967,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return stack
     }
     private func panel(_ content: NSView) -> NSView {
-        let box = NSBox(); box.boxType = .custom; box.cornerRadius = 10
+        let box = NSBox(); box.boxType = .custom; box.cornerRadius = 12
         box.fillColor = .controlBackgroundColor; box.borderColor = .separatorColor; box.borderWidth = 0.5
         let body = NSView(); box.contentView = body
         content.translatesAutoresizingMaskIntoConstraints = false; body.addSubview(content)
@@ -820,12 +995,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return view
     }
     private func makeWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 540),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 500),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "NearClip"; window.isReleasedWhenClosed = false; window.isRestorable = false
         window.delegate = self; window.center()
         let root = WindowBackground(); window.contentView = root
         let settingsButton = button(ui("Settings"), action: #selector(showSettings))
+        settingsButton.controlSize = .small
         settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
         settingsButton.imagePosition = .imageLeading
         statusLabel.font = .systemFont(ofSize: 16, weight: .semibold)
@@ -833,7 +1009,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         activityLabel.maximumNumberOfLines = 2
         statusIcon = symbol("circle.dotted", size: 16)
         pauseButton = button(ui("Pause"), action: #selector(toggleSharing))
+        pauseButton.controlSize = .small
         sendButton = button(ui("Send Now"), action: #selector(sendNow))
+        sendButton.controlSize = .small
         sendButton.toolTip = ui("Send the text or image currently on the clipboard.")
         sharingActions = pauseButton
         connectionHint.font = .systemFont(ofSize: 11); connectionHint.textColor = .secondaryLabelColor
@@ -869,12 +1047,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         ], spacing: 8)
         advancedView.isHidden = true
         pairingHint.font = .systemFont(ofSize: 11); pairingHint.textColor = .secondaryLabelColor
+        androidButton = button(ui("Android QR Code"), action: #selector(connectPhone))
+        androidCode.imageScaling = .scaleProportionallyUpOrDown
+        androidCode.setAccessibilityLabel(ui("Android QR Code"))
+        androidCode.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        androidCode.heightAnchor.constraint(equalToConstant: 180).isActive = true
+        let scanHint = NSTextField(wrappingLabelWithString: ui("Scan with NearClip on your phone. This code expires in two minutes."))
+        scanHint.preferredMaxLayoutWidth = 240
+        androidRow = row([androidCode, flexible(scanHint)])
+        androidRow.isHidden = true
         discoveryView = column([
             row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, button(ui("Search Again"), action: #selector(searchAgain))]),
             scroll,
             row([localAddress, copyAddressButton]),
             pairingHint,
-            row([advancedButton, flexible(NSView())]), advancedView
+            row([advancedButton, flexible(NSView()), androidButton]), androidRow, advancedView
         ], spacing: 10)
         peerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         peerLabel.lineBreakMode = .byTruncatingTail
@@ -885,6 +1072,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             button(ui("Add Device…"), action: #selector(openDiscovery))
         ]), extraDevices], spacing: 6))
         unpairedView = row([button(ui("Pair a Device…"), action: #selector(pairMac)), flexible(NSView())])
+        overview.choose = { [weak self] group in
+            if group == "phone" { self?.controlAndroid(); return }
+            guard let self, !self.controllingPhone, !self.mouse.active, let entry = self.computerMenu.submenu?.items.first(where: { $0.representedObject as? String == group }), entry.isEnabled else { return }
+            self.switchComputer(entry)
+        }
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
         arrangement.onAlign = { [weak self] in self?.mouse.setVerticalOffset($0) }
         arrangement.onSelect = { [weak self] rect, slot in
@@ -916,6 +1108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inputStatusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         mouseHint.font = .systemFont(ofSize: 11); mouseHint.textColor = .secondaryLabelColor
         fileButton = button(ui("Send File…"), action: #selector(sendFile))
+        fileButton.controlSize = .small
         fileCancel = button(ui("Cancel Transfer"), action: #selector(cancelFile)); fileCancel.isHidden = true
         revealButton = button(ui("Show in Finder"), action: #selector(revealFile)); revealButton.isHidden = true
         retryFile.isEditable = false; retryFile.backgroundColor = .clear
@@ -937,7 +1130,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         gestureHint.maximumNumberOfLines = 3
         mouseDetails = column([
             separator(), row([flexible(label(ui("Screen Layout"), size: 12, weight: .semibold)), swapScreens]),
-            arrangement, arrangementHint, gestureHint, permissionLabel, permissionActions
+            overview, arrangement, arrangementHint, gestureHint, permissionLabel, permissionActions
         ], spacing: 8)
         mouseDetails.isHidden = true
         peerVersionLabel.font = .systemFont(ofSize: 11); peerVersionLabel.textColor = .secondaryLabelColor
@@ -1038,7 +1231,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             (ui("Connection"), panel(column([diagnostics, separator(), permissionsPane])))
         ])
         preferencesWindow.delegate = self
-        bodyContent = column([column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
+        let storedSpeed = preview ? 1.0 : (UserDefaults.standard.object(forKey:"androidPointerSpeed") as? Double ?? 1.0)
+        phone.speed = PhoneMovement.clamp(storedSpeed)
+        let speed = NSSlider(value:phone.speed, minValue:0.25, maxValue:3, target:self, action:#selector(setPhoneSpeed(_:)))
+        speed.isContinuous = true
+        speed.setAccessibilityLabel(ui("Android pointer speed"))
+        phoneSpeedValue.font = .monospacedDigitSystemFont(ofSize:12, weight:.regular)
+        phoneSpeedValue.stringValue = String(format:"%.2f×",phone.speed)
+        phoneEdge = PhoneEdge(rawValue:UserDefaults.standard.string(forKey:"phoneEdge") ?? "") ?? .top
+        phoneSide.addItems(withTitles:[ui("Top"),ui("Bottom"),ui("Left"),ui("Right"),ui("Off")])
+        phoneSide.selectItem(at:PhoneEdge.allCases.firstIndex(of:phoneEdge) ?? 0)
+        for picker in [phoneScreen,phoneSide] { picker.target = self; picker.action = #selector(choosePhoneEdge(_:)) }
+        phoneScreen.setAccessibilityLabel(ui("Display"))
+        phoneSide.setAccessibilityLabel(ui("Android edge"))
+        NotificationCenter.default.addObserver(self,selector:#selector(refreshPhoneDisplays),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        phoneControlRow = column([
+            row([symbol("smartphone", size:18), flexible(phoneHint),
+                 button(ui("Control Android"), action:#selector(controlAndroid))]),
+            row([label(ui("Middle third of edge"),size:12),flexible(NSView()),flexible(phoneScreen),phoneSide]),
+            row([label(ui("Pointer speed"), size:12), flexible(speed), phoneSpeedValue])
+        ], spacing:6)
+        phoneControlRow.isHidden = true
+        bodyContent = column([phoneControlRow, column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
         bodyScroll = NSScrollView(); bodyScroll.drawsBackground = false
         bodyScroll.hasVerticalScroller = true; bodyScroll.autohidesScrollers = true
         bodyScroll.documentView = bodyContent
@@ -1103,6 +1317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
 
     private func applyBindings(_ bindings: InputBindings) {
         mouse.bindings = bindings
+        syncPhoneShortcut()
         if !preview, let data = try? JSONEncoder().encode(bindings) {
             UserDefaults.standard.set(data, forKey: InputBindings.preferenceKey)
         }
@@ -1122,8 +1337,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         dialog.informativeText = ui("Press a key with Control, Option, or Command. Press Esc to cancel.")
         dialog.addButton(withTitle: ui("Cancel"))
         if action.optional { dialog.addButton(withTitle: ui("Turn off this shortcut")) }
+        phoneShortcut.enable(false)
         mouse.suspend(.shortcutRecording)
-        defer { mouse.resume(.shortcutRecording) }
+        defer { mouse.resume(.shortcutRecording); syncPhoneShortcut() }
         var updated: InputBindings?
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, NSApp.modalWindow === dialog.window, event.window === dialog.window else { return event }
@@ -1514,6 +1730,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
         sharingContent?.isHidden = (!access.hasTrustedPeer && peers.isEmpty)
         updateInvitationHint()
+        if !access.isOpen && phone.inline { phone.stop() }
         discoveryView?.isHidden = !access.isOpen
         trustedView?.isHidden = access.isOpen || !access.hasTrustedPeer
         unpairedView?.isHidden = access.isOpen || access.hasTrustedPeer
@@ -1524,6 +1741,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         copyAddressButton?.isEnabled = hasLocalAddress && access.isOpen
         peerLabel.stringValue = peers.first ?? pairedName ?? ui("Saved Mac")
         peerDetail.stringValue = peers.isEmpty ? ui("Waiting to reconnect") : ui("Reconnects automatically")
+        peerDetail.isHidden = !peers.isEmpty
+        menuFind?.isHidden = !peers.isEmpty || !access.hasTrustedPeer
         for view in deviceList?.arrangedSubviews ?? [] {
             (view as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = !busy }
         }
@@ -1600,7 +1819,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let contentHeight = ceil(mainStack.fittingSize.height + 34)
         if abs((window.contentView?.bounds.height ?? 0) - contentHeight) > 1 {
             var frame = window.frame
-            let newHeight = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 560, height: contentHeight)).height
+            let newHeight = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: 480, height: contentHeight)).height
             frame.origin.y += frame.height - newHeight; frame.size.height = newHeight
             if !headlessDiagnostics, let screen = window.screen ?? NSScreen.main { frame.origin.y = max(screen.visibleFrame.minY, min(frame.origin.y, screen.visibleFrame.maxY - newHeight)) }
             let shouldAnimate = window.isVisible && !headlessDiagnostics && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -1656,6 +1875,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         updateInvitationHint()
     }
     @objc private func cancelDiscovery() {
+        if phone.inline { phone.stop() }
         // A first-time user can cancel a handshake and keep discovering.
         if access.needsInitialSetup { pairing?.cancel(); pendingRoute = nil; refresh(); return }
         access.close(); discoveryDeadline?.invalidate(); pairing?.stop(); reservation = nil
@@ -1721,6 +1941,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         enabled.toggle();
         sync?.enabled = enabled
         if !enabled {
+            phone.stop()
             for session in sessions.values { session.cancelClipboard() }
             switching = true; mouse?.stop(); switching = false
             discardPreparedDrop()
@@ -1742,7 +1963,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if access.isOpen { searchAgain() }
         refresh()
     }
-    @objc private func willSleep() {
+    @objc private func willSleep() { phone.stop();
         awaitingWake = true
         mouse?.suspend(.sleep); files.disconnected(); sync?.stop(); stopSessions(); pairing?.stop(); sync?.connected = false
     }
@@ -1756,11 +1977,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return true
     }
     @objc private func didWake() { resumeAfterSleepIfNeeded() }
-    @objc private func displaySlept() { mouse?.suspend(.displaySleep) }
+    @objc private func displaySlept() { phone.stop(); mouse?.suspend(.displaySleep) }
     @objc private func displayWoke() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.displaySleep) }
-    @objc private func sessionDeactivated() { mouse?.suspend(.inactiveSession) }
+    @objc private func sessionDeactivated() { phone.stop(); mouse?.suspend(.inactiveSession) }
     @objc private func sessionActivated() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.inactiveSession) }
-    @objc private func screenLocked() { mouse?.suspend(.screenLock) }
+    @objc private func screenLocked() { phone.stop(); mouse?.suspend(.screenLock) }
     @objc private func screenUnlocked() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.screenLock) }
     @objc private func accessibilityDisplayChanged() {
         updateSharingUI()
@@ -2002,6 +2223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         require(mouseHint.stringValue == ui("Move the pointer through the left edge to the other Mac."), "ready hint shows the left edge from the screen layout")
         mouse.setSide(.right); updateSharingUI()
         require(mouseHint.stringValue == ui("Move the pointer through the right edge to the other Mac."), "ready hint follows a layout change to the right")
+        if mouseDetailsExpanded { toggleMouseDetails() }
         require(!inputShortcuts.isHidden, "input shortcuts are visible while sharing is on")
         mouse.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true, switchAtPointer: true), from: "gesture-peer")
         updateSharingUI()
@@ -2019,6 +2241,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         while decision == nil && Date() < sheetLimit { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         require(decision == false && verificationAlert == nil && mouse.enabled && !mouse.active, "cancelling restores input readiness without granting a pairing")
         mouse.send = previousPairingSend
+        let editor = PhoneEditor(frame:NSRect(x:0,y:0,width:220,height:30))
+        var committed: [String] = []
+        editor.emit = { committed.append($0) }
+        let current = NSRange(location:NSNotFound,length:0)
+        for jamo in ["ㅎ","하","한"] {
+            editor.setMarkedText(jamo, selectedRange:NSRange(location:1,length:0), replacementRange:current)
+        }
+        require(committed.isEmpty, "Korean composition stays local until committed")
+        editor.insertText("한", replacementRange:current)
+        editor.setMarkedText("글", selectedRange:NSRange(location:1,length:0), replacementRange:current)
+        editor.finish()
+        editor.finish()
+        require(committed == ["text 7ZWc","text 6riA"], "Korean commits are normalized and the final syllable flushes once")
+        editor.setMarkedText("ㅎ", selectedRange:NSRange(location:1,length:0), replacementRange:current)
+        editor.finish(discard:true)
+        require(committed.count == 2, "disconnect discards partial composition")
+        let selectedBeforePhone = code
+        setPhoneControl(true)
+        require(controllingPhone && !mouse.enabled && !mouse.active, "Android takes exclusive pointer control")
+        routeInput(pcCode)
+        require(code == selectedBeforePhone, "standby computer cannot take over Android input")
+        setPhoneControl(false)
+        require(!controllingPhone && mouse.enabled && code == selectedBeforePhone, "return from phone restores the selected computer")
         var sample = InputBindings()
         sample.right = InputChord(code: 19, flags: 0x140000)
         applyBindings(sample)
@@ -2089,6 +2334,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             access = PairingAccess(hasTrustedPeer: true); refresh()
             require(!access.isOpen && discoveryView.isHidden, "trusted peer hides new pairing controls")
             openDiscovery(); require(access.isOpen && !discoveryView.isHidden, "explicit action opens new pairing")
+            showWindow()
+            require(!androidButton.isHiddenOrHasHiddenAncestor, "Add Device offers an Android QR code during computer discovery")
+            androidButton.performClick(nil)
+            let qrDeadline = Date().addingTimeInterval(4)
+            while androidCode.image == nil && Date() < qrDeadline { try? await Task.sleep(nanoseconds: 30_000_000) }
+            require(access.isOpen && androidCode.image != nil && !androidRow.isHidden, "Android QR renders inline while computer search stays open")
+            androidButton.performClick(nil)
+            require(!phone.running && androidCode.image == nil && access.isOpen, "cancel clears QR and keeps computer search")
             let previousEnd = invitationEnds
             let previousAddress = localAddress.stringValue
             searchAgain()
@@ -2245,6 +2498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             if !window.isVisible { NSApp.setActivationPolicy(.accessory) }
             return true
         }
+        if phone.inline { phone.stop() }
         if closeBehavior == .quit { quit(); return false }
         if closeBehavior == .keepRunning {
             if !preferencesWindow.isVisible { NSApp.setActivationPolicy(.accessory) }
@@ -2302,10 +2556,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             restoreInputChoice()
         }
         mouse.relayDestination = { [weak self] side in self?.relaySender(side) }
+        mouse.onPhoneEdge = { [weak self] p,dx,dy,now in self?.pushToPhone(p,dx,dy,now) ?? false }
         mouse.onOtherEdge = { [weak self] side in
             guard let self, self.sessions.count > 1 else { return }
-            let matches = self.sessions.filter { !$0.value.selected && $0.value.availability?.enabled == true && self.hasConsent($0.key) && self.sideFor($0.key) == side }
-            guard matches.count == 1, let target = matches.first?.key else { return }
+            guard let node = self.topology.destination(on: side == .left ? .left : .right),
+                  let target = self.sessions.keys.first(where: { (try? PairCode.group($0)) == node.id }), target != self.code else { return }
             DispatchQueue.main.async { [weak self] in self?.routeInput(target) }
         }
         mouse.send = { [weak self] peer, packet, reply in
@@ -2726,6 +2981,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuProgress(value, status: value == nil ? text : nil)
         let layoutChanged = fileCancel.isHidden || fileProgress.isHidden != (value == nil)
         fileLabel.stringValue = text
+        fileLabel.isHidden = false
         fileProgress.doubleValue = value ?? 0; fileProgress.isHidden = value == nil
         fileCancel.isHidden = false; fileActions.isHidden = false
         if layoutChanged { updateWindowSize() }
@@ -2752,6 +3008,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func finishAppDrop(accepted: Bool, url: URL) {
         fileLabel.stringValue = accepted ? Self.fileHint : ui("Drag the file below into your app.")
+        fileLabel.isHidden = accepted
         showReceivedFile(accepted ? nil : url, forRetry: !accepted)
         fileNotice(accepted ? nil : ui("Drag the received file again…"))
         if !accepted { showTransferHint(ui("Drag the received file again…")) }
@@ -3028,6 +3285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouseDetails?.isHidden = !mouseDetailsExpanded
         mouseDisclosure?.title = mouseDetailsExpanded ? ui("Screen Layout ▾") : ui("Screen Layout ▸")
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText
+        permissionLabel.isHidden = permissions.granted
         preferencesPermissions.stringValue = permissionLabel.stringValue
         permissionActions?.isHidden = permissions.granted
         inlinePermissionActions?.isHidden = permissions.granted || !mouse.sharingRequested || mouseDetailsExpanded
@@ -3044,6 +3302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             gestureHint.stringValue = ui("Gestures unavailable · ") + platform + ui("Update the other Mac to check features and macOS compatibility.")
         }
         else { gestureHint.stringValue = ui("For Spaces and Mission Control, swipe with the finger count set on the controlling Mac. Gestures are in beta.") }
+        gestureHint.isHidden = true
         fileButton.isEnabled = enabled && supportsFiles && !files.busy && sendPanel == nil
         menuSendFile?.isEnabled = fileButton.isEnabled
         menuRetryFiles?.isEnabled = fileButton.isEnabled && unsent?.peer == featurePeer?.device
@@ -3052,7 +3311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse) || offlineInputDevice != nil
         inputTitle.stringValue = featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse ? ui("Mouse & Keyboard") : ui("Mouse")
         mouseToggle.state = mouse.sharingRequested ? .on : .off
-        inputShortcuts.isHidden = !mouse.sharingRequested
+        inputShortcuts.isHidden = !mouse.sharingRequested || mouseDetailsExpanded
         let bindings = mouse.bindings
         let switchHint = mouse.peerSupportsNumberedSwitch && mouse.enabled && mouse.remoteEnabled ? bindings.switchHint : ""
         let returnHint = ui("%1$@ return · %2$@ turn off sharing", bindings.bringBack.label, bindings.stop.label)
@@ -3064,6 +3323,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let dotColor: NSColor = inputStatus == .ready ? .systemGreen : inputStatus == .off ? .tertiaryLabelColor : .systemOrange
         inputStatusDot.layer?.backgroundColor = dotColor.cgColor
         inputStatusLabel.textColor = inputStatus == .ready ? .labelColor : .secondaryLabelColor
+        if controllingPhone {
+            inputStatusLabel.stringValue = "Android"
+            inputStatusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+        }
+        if mouseDetailsExpanded {
+            overview.show(topology, local:.init(id:"", name:deviceName, platform:.mac, edge:.top, displays:mouse.displays(), connected:true, allowsInput:true), selected:controllingPhone ? "phone" : ((try? PairCode.group(code)) ?? ""))
+        }
         arrangement.update(peerID: supportsMouse ? featurePeer?.connection.uuidString : nil,
                            localName: preview ? "My MacBook" : deviceName,
                            peerName: featurePeer?.name ?? ui("other Mac"), side: mouse.side,
@@ -3077,6 +3343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         } else if !mouse.active && mouse.hasDisplayMap && (mouse.displays().count > 1 || mouse.peerDisplays.count > 1) {
             arrangementHint.stringValue = ui("Click a display with a free edge to switch there. Drag to swap Macs.")
         }
+        arrangementHint.isHidden = !mouse.active
+        arrangement.toolTip = arrangementHint.stringValue
         if featurePeer != nil && featurePeer?.inputReady == false {
             mouseHint.stringValue = mouse.sharingRequested
                 ? ui("Input sharing starts when input reconnects. Clipboard and files are still available.")
@@ -3103,6 +3371,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else {
             mouseHint.stringValue = mouse.side == .left ? ui("Move the pointer through the left edge to the other Mac.") : ui("Move the pointer through the right edge to the other Mac.")
         }
+        mouseHint.isHidden = (inputStatus == .ready && mouse.inputPauseMessage == nil && !controllingPhone)
+        fileLabel.isHidden = (fileLabel.stringValue == Self.fileHint && fileProgress.isHidden && fileActions.isHidden)
         menuMouseToggle?.state = mouse.sharingRequested ? .on : .off
         menuMouseToggle?.isEnabled = mouse.sharingRequested || mouseToggle.isEnabled
         menuMouseToggle?.title = (featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse) ? ui("Share Mouse & Keyboard") : ui("Share Mouse")

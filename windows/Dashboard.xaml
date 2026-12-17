@@ -112,7 +112,7 @@
    <Button DockPanel.Dock="Right" Content="Quit" x:Name="Quit" Margin="8,0,0,0"/>
    <Button DockPanel.Dock="Right" Content="Help" x:Name="Help"/>
    <Button DockPanel.Dock="Left" Content="Activity" x:Name="Activity" Margin="0,0,10,0"/>
-   <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0" Text="v0.1.11 · Preview 12"/>
+   <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0" Text="v0.1.12 · Preview 13"/>
   </DockPanel>
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel>
@@ -235,7 +235,7 @@
        <TextBlock Style="{StaticResource Hint}" x:Name="UpdateNote" Text="Updates restart NearClip and keep your pairing."/>
        <Border Style="{StaticResource Rule}"/>
        <DockPanel><Button x:Name="Licenses" DockPanel.Dock="Right" Content="Licenses"/><TextBlock Style="{StaticResource Title}" Text="About NearClip"/></DockPanel>
-       <TextBlock Style="{StaticResource Hint}" Text="Windows x64 · Preview 12 · 0.1.11"/>
+       <TextBlock Style="{StaticResource Hint}" Text="Windows x64 · Preview 13 · 0.1.12"/>
       </StackPanel>
      </Border>
     </StackPanel>
