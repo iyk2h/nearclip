@@ -1,9 +1,9 @@
 # NearClip for Android (experimental)
 
-Use a Mac running build 101 from this branch to control an unlocked Android 13 or newer phone on the same private IPv4 network. USB is optional for development. Input travels over the LAN.
+Use a Mac running build 102 from this branch to control an unlocked Android 13 or newer phone on the same private IPv4 network. USB is optional for development. Input travels over the LAN.
 
 1. Open NearClip on the phone and review the accessibility service description. Enable NearClip in Android accessibility settings if you want to allow input.
-2. Choose **Connect Android…** from the Mac menu bar. Scan the two-minute QR code with **Scan Mac code** in NearClip. Keep the code private. Confirm the connection on the phone.
+2. Choose **Android QR Code** under **Add Device** in Mac build 102, or **Connect Android…** from the Mac menu bar. Scan the two-minute QR code with **Scan Mac code** in NearClip. Keep the code private. Confirm the connection on the phone.
 3. Move the pointer to the strip at the top center of the Mac screen. Click to tap, scroll, or right-click to go back. Text entry depends on the editor. Password fields are excluded.
 4. Press Esc to return to the Mac. Use **Stop** on the phone or **Disconnect Android** on the Mac to end the session. Locking the phone ends the session. Scan again to reconnect.
 
