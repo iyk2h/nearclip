@@ -145,19 +145,20 @@ public class Main extends Activity {
     }
 
     private void applySystemBars() {
-        Window win = getWindow();
-        win.setStatusBarColor(cBg);
-        win.setNavigationBarColor(cBg);
-        WindowInsetsController ctrl = win.getInsetsController();
-        if (ctrl != null) {
-            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            ctrl.setSystemBarsAppearance(dark ? 0 : mask, mask);
-        }
+        try {
+            Window win = getWindow();
+            win.setStatusBarColor(cBg);
+            win.setNavigationBarColor(cBg);
+            View decor = win.getDecorView();
+            WindowInsetsController ctrl = decor != null ? decor.getWindowInsetsController() : null;
+            if (ctrl != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(dark ? 0 : mask, mask);
+            }
+        } catch (RuntimeException ignored) {}
     }
 
     private void buildLayout() {
-        applySystemBars();
-
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(cBg);
         scroll.setFillViewport(true);
@@ -168,6 +169,7 @@ public class Main extends Activity {
         root.setPadding(dp(20), dp(24), dp(20), dp(32));
         scroll.addView(root);
         setContentView(scroll);
+        applySystemBars();
 
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
             Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
