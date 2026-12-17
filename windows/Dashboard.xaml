@@ -112,7 +112,7 @@
    <Button DockPanel.Dock="Right" Content="Quit" x:Name="Quit" Margin="8,0,0,0"/>
    <Button DockPanel.Dock="Right" Content="Help" x:Name="Help"/>
    <Button DockPanel.Dock="Left" Content="Activity" x:Name="Activity" Margin="0,0,10,0"/>
-   <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0" Text="v0.1.6 · Preview 7"/>
+   <TextBlock Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="0" Text="v0.1.7 · Preview 8"/>
   </DockPanel>
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
    <StackPanel>
@@ -136,8 +136,10 @@
        <TextBlock Style="{StaticResource Hint}" Text="Example   192.168.1.20:54321   ·   The invitation expires in two minutes."/>
       </StackPanel>
      </Border>
+     <StackPanel x:Name="OtherMacs"/>
      <Border x:Name="Device" Style="{StaticResource Card}" Visibility="Collapsed">
       <DockPanel>
+       <Button DockPanel.Dock="Right" x:Name="AddMac" Content="Add Mac…" Margin="6,0,0,0"/>
        <Button DockPanel.Dock="Right" Content="Forget Mac…" x:Name="Forget" Margin="12,0,0,0"/>
        <TextBlock Style="{StaticResource Icon}" Text="&#xE770;" FontSize="26"/>
        <StackPanel>
@@ -204,7 +206,22 @@
     <StackPanel x:Name="Settings" Visibility="Collapsed">
      <Border Style="{StaticResource Card}">
       <StackPanel>
+       <TextBlock Style="{StaticResource Title}" x:Name="MappingTitle" Text="Keyboard mapping"/>
+       <TextBlock Style="{StaticResource Hint}" Text="Incoming Mac keys in order: Command · Option · Control"/>
+       <ComboBox Margin="0,8,0,0" AutomationProperties.Name="Keyboard mapping" x:Name="Mapping">
+        <ComboBoxItem>Ctrl · Alt · Windows (default)</ComboBoxItem>
+        <ComboBoxItem>Windows · Alt · Ctrl</ComboBoxItem>
+        <ComboBoxItem>Ctrl · Windows · Alt</ComboBoxItem>
+        <ComboBoxItem>Windows · Ctrl · Alt</ComboBoxItem>
+        <ComboBoxItem>Alt · Windows · Ctrl</ComboBoxItem>
+        <ComboBoxItem>Alt · Ctrl · Windows</ComboBoxItem>
+       </ComboBox>
+      </StackPanel>
+     </Border>
+     <Border Style="{StaticResource Card}">
+      <StackPanel>
        <TextBlock Style="{StaticResource Title}" Text="General"/>
+       <DockPanel Margin="0,12,0,0"><CheckBox DockPanel.Dock="Right" x:Name="AllClip" AutomationProperties.Name="Share clipboard with all connected Macs"/><TextBlock Text="Share clipboard with all enabled Macs"/></DockPanel>
        <DockPanel Margin="0,14,0,0"><CheckBox DockPanel.Dock="Right" x:Name="ToTray" AutomationProperties.Name="Keep running in the system tray"/><TextBlock Text="Keep running in the system tray when I close the window"/></DockPanel>
        <Border Style="{StaticResource Rule}"/>
        <DockPanel><Button DockPanel.Dock="Right" x:Name="Theme" Content="System"/><TextBlock Text="Appearance" VerticalAlignment="Center"/></DockPanel>
@@ -216,7 +233,7 @@
        <TextBlock Style="{StaticResource Hint}" x:Name="UpdateNote" Text="Updates restart NearClip and keep your pairing."/>
        <Border Style="{StaticResource Rule}"/>
        <DockPanel><Button x:Name="Licenses" DockPanel.Dock="Right" Content="Licenses"/><TextBlock Style="{StaticResource Title}" Text="About NearClip"/></DockPanel>
-       <TextBlock Style="{StaticResource Hint}" Text="Windows x64 · Preview 7 · 0.1.6"/>
+       <TextBlock Style="{StaticResource Hint}" Text="Windows x64 · Preview 8 · 0.1.7"/>
       </StackPanel>
      </Border>
     </StackPanel>

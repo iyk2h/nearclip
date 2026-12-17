@@ -95,7 +95,7 @@ sealed partial class Home : Form
     }
     async Task SelectMac(Peer? next)
     {
-        if(switching || transfer?.Busy==true || sharing?.Active==true || (running!=null && peer==null)){
+        if(switching || transfer?.Busy==true || AnyControl || (running!=null && peer==null)){
             Log("Finish pairing or return control and finish transfers first.");return;
         }
         switching=true;
@@ -105,7 +105,7 @@ sealed partial class Home : Form
             while(old!=null && running==old && !IsDisposed)await Task.Delay(20);
             if(IsDisposed || lifetime.IsCancellationRequested)return;
             if(next!=null)SavePeer(next);
-            peer=next;clock=lastStamp=0;lastDevice="";received=null;
+            peer=next;SyncOthers();lastStamp=0;lastDevice="";received=null;
             seq=GetClipboardSequenceNumber();ui.Address.Clear();
             Idle();RefreshUI();
         }catch{Log("Could not change the selected Mac.");return;}
@@ -135,11 +135,11 @@ sealed partial class Home : Form
                 Log("Verifying the Mac’s key…");
                 var result=await first.Pair(host,(_,digits)=>{
                     Log("Compare both screens. Confirm only if the numbers match.");
-                    return MessageBox.Show(this,$"Does the Mac show {digits[..3]}  {digits[3..]}?\n\nConfirm on both devices.","Pair Mac",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+                    return MessageBox.Show(this,$"Does the Mac show {digits[..3]}  {digits[3..]}?\n\nPair and enable mouse and keyboard sharing with this Mac? You can turn it off at any time.","Pair Mac",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
                 },limit.Token,expected);
                 ct.ThrowIfCancellationRequested();
                 SavePeer(result);
-                peer=result;Log("Paired. The key is protected by your Windows account.");
+                peer=result;Save("InputOn",1);SyncOthers();Log("Paired. The key is protected by your Windows account.");
                 await Task.Delay(900,ct);
             }
             Peer? candidate=null;
@@ -175,6 +175,8 @@ sealed partial class Home : Form
                         if(features.Contains("mouse-v1") && features.Contains("keyboard-v1")){
                             sharing=new(this,peer,link.Feature,Log,features.Contains("remote-secure-keyboard-v1"));
                             canPlace=features.Contains("finder-drag-v1");
+                            sharing.BusyElsewhere=()=>AnyControl;
+                            sharing.Mapping=LoadPref("Mapping");
                             sharing.OnDrop=(file,id)=>transfer?.Offer(file,id);
                             ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=true;
                             if(LoadPref("InputOn")==1)ui.InputSwitch.IsChecked=true;
@@ -184,7 +186,7 @@ sealed partial class Home : Form
                     while(!ct.IsCancellationRequested){
                         var msg=await link.Next(ct);
                         ct.ThrowIfCancellationRequested();
-                        if(msg.Str("kind")=="clip")Receive(msg["clip"]!);
+                        if(msg.Str("kind")=="clip")Receive(msg["clip"]!,peer);
                         if(msg.Str("kind")!="feature")continue;
                         var packet=JsonNode.Parse(msg.Bytes("data"))!;
                         if(packet["file"] is {} f)transfer?.Handle(f,Choose);
@@ -193,7 +195,8 @@ sealed partial class Home : Form
                     }
                 }catch(Exception e)when(!ct.IsCancellationRequested){
                     Log(Explain(e));
-                    if(e is CryptographicException || ++failures>=5)break;
+                    if(e is CryptographicException)break;
+                    failures=Math.Min(5,failures+1);
                     if(e is SocketException or TimeoutException && !string.IsNullOrEmpty(peer.Group)){
                         try{
                             var updated=await MdnsBrowser.FindSyncRouteAsync(peer.Group,peer.Remote,ct);
@@ -213,7 +216,7 @@ sealed partial class Home : Form
                         ui.ClipboardSwitch.IsEnabled=ui.InputSwitch.IsEnabled=ui.ControlMac.IsEnabled=ui.Send.IsEnabled=false;
                     }finally{restoring=false;}
                 }
-                state="Reconnecting…";await Task.Delay(2000,ct);
+                state="Reconnecting…";await Task.Delay(Math.Min(15000,500<<failures),ct);
             }
         }catch(Exception e){Log(ct.IsCancellationRequested?"Disconnected.":Explain(e));}
         finally{running=null;if(!IsDisposed){Idle();RefreshUI();}}
@@ -225,6 +228,22 @@ sealed partial class Home : Form
         if(dlg.ShowDialog(this)!=DialogResult.OK)return null;
         if(!File.Exists(dlg.FileName))return dlg.FileName;
         Log("File already exists. Choose a new name.");return null;
+    }
+    readonly Queue<string> recent=new();
+    bool Remember(string id){
+        if(recent.Contains(id,StringComparer.OrdinalIgnoreCase))return false;
+        if(recent.Count>=256)recent.Dequeue();
+        recent.Enqueue(id);return true;
+    }
+    void Distribute(string id,string type,byte[] data,Peer? source){
+        void Push(Peer target,Wire link){
+            if(target.Remote==source?.Remote)return;
+            link.Send(new(){["kind"]="clip",["clip"]=JsonSerializer.SerializeToNode(new{
+                id,stamp=new{counter=clock,device=target.Local},payload=new{type,data}})});
+        }
+        if(peer!=null && wire!=null)Push(peer,wire);
+        if(AllClip)foreach(var mac in saved)
+            if(companions.GetValueOrDefault(mac.Remote)?.Link is Wire link && Pref(mac,"ClipboardOn")==1)Push(mac,link);
     }
     const int Limit=20*1024*1024;
     void Publish()
@@ -244,17 +263,18 @@ sealed partial class Home : Form
             seq=n;
             if(data.Length is 0 or >Limit){Log("Skipped clipboard item. Limit is 20 MiB.");return;}
             lastStamp=++clock;lastDevice=peer!.Local;
-            wire!.Send(new(){["kind"]="clip",["clip"]=JsonSerializer.SerializeToNode(new{
-                id=Codec.Id(),stamp=new{counter=clock,device=lastDevice},payload=new{type,data}})});
+            var id=Codec.Id();Remember(id);Distribute(id,type,data,null);
             Log(type=="public.png"?"Queued image.":"Queued text.");
         }catch{seq=GetClipboardSequenceNumber();Log("Could not read the clipboard.");}
     }
-    void Receive(JsonNode msg)
+    void Receive(JsonNode msg,Peer source)
     {
         var stamp=msg["stamp"]!;var device=stamp.Str("device");var count=stamp["counter"]!.GetValue<ulong>();
-        if(device!=peer!.Remote || count>=long.MaxValue)throw new InvalidDataException();
+        if(device!=source.Remote || count>=long.MaxValue)throw new InvalidDataException();
         clock=Math.Max(clock,count);
         if(ui.ClipboardSwitch.IsChecked!=true || count<lastStamp || count==lastStamp && string.CompareOrdinal(device,lastDevice)<=0)return;
+        var id=msg.Str("id");
+        if(!Guid.TryParse(id,out _) || !Remember(id))return;
         var payload=msg["payload"]!;var data=payload.Bytes("data");
         if(data.Length is 0 or >Limit)return;
         try{
@@ -266,6 +286,7 @@ sealed partial class Home : Form
                 using var ms=new MemoryStream(data);using var image=new Bitmap(ms);Clipboard.SetImage(image);
             }else return;
             seq=GetClipboardSequenceNumber();lastStamp=count;lastDevice=device;
+            if(AllClip)Distribute(id,payload.Str("type"),data,source);
             Log(payload.Str("type")=="public.png"?"Received image.":"Received text.");
         }catch{Log("Could not update the Windows clipboard.");}
     }

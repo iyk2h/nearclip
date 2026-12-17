@@ -92,6 +92,11 @@ sealed class ControlPad : Form
 sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log,bool allowSecureKeyboard=false)
 {
     bool enabled,remote,receiving,secure;
+    public Func<bool>? BusyElsewhere;
+    public int Mapping {get;set;}
+    // Incoming Command, Option and Control. Keep each destination unique.
+    public static readonly int[][] Maps=[[17,18,91],[91,18,17],[17,91,18],[91,17,18],[18,91,17],[18,17,91]];
+    public static int[] Map(int index)=>Maps[index>=0 && index<Maps.Length?index:0];
     string? token,placing;
     public Action<string,string>? OnDrop;
     bool waitingDrop,fromMac;
@@ -132,7 +137,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     }
     public void Request(string? path=null)
     {
-        if(!enabled || !remote || secure){log("Enable Mouse & Keyboard on both devices and exit secure input.");return;}
+        if(BusyElsewhere?.Invoke()==true || !enabled || !remote || secure){log("Enable Mouse & Keyboard on both devices and exit secure input.");return;}
         if(Active)return;
         heard=Environment.TickCount64;
         placing=path;token=Codec.Id();Mouse("enter");log("Requesting Mac control…");
@@ -188,7 +193,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         string t=p.Str("token");
         if(!Guid.TryParseExact(t,"D",out _))return;
         if(!key && kind=="enter"){
-            if(Active || !enabled || !remote || secure){
+            if(Active || BusyElsewhere?.Invoke()==true || !enabled || !remote || secure){
                 Mouse("deny",session:t);return;
             }
             fromMac=p["draggedFileName"]!=null;
@@ -230,7 +235,9 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(key){
             int c=p.Int("keyCode"),f=p.Int("flags");
             if(p.Str("action")=="modifiers"){
-                Set(16,(f&0x20000)!=0);Set(17,(f&0x140000)!=0);Set(18,(f&0x80000)!=0);Set(20,(f&0x10000)!=0);
+                var map=Map(Mapping);
+                Set(16,(f&0x20000)!=0);Set(map[0],(f&0x100000)!=0);Set(map[1],(f&0x80000)!=0);
+                Set(map[2],(f&0x40000)!=0);Set(20,(f&0x10000)!=0);
             }else if(Desktop.KeysByCode.TryGetValue(c,out int vk) && vk is not (16 or 17 or 18 or 20 or 91 or 92))
                 Set(vk,p.Str("action")=="down");
             return;
@@ -261,7 +268,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     void Set(int k,bool down)
     {
         if(!Active)return;
-        if(down){if(!held.Add(k) && k is 16 or 17 or 18)return;}
+        if(down){if(!held.Add(k) && k is 16 or 17 or 18 or 20 or 91)return;}
         else if(!held.Remove(k))return;
         if(!Desktop.Press(k,down)){log("Windows rejected input.");Stop();}
     }

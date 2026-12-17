@@ -2,7 +2,7 @@ namespace NearClip;
 sealed partial class Home
 {
     void UpdateLog(string message){ui.UpdateNote.Text=message;Log(message);}
-    bool BusyUpdating()=>transfer?.Busy==true || sharing?.Active==true ||
+    bool BusyUpdating()=>transfer?.Busy==true || AnyControl ||
         (running!=null && wire==null);
     async Task UpdateApp()
     {

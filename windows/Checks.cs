@@ -26,6 +26,10 @@ static class Checks
     public static int Run(bool render)
     {
         try{
+            Require(Sharing.Map(0).SequenceEqual(new[]{17,18,91}));
+            Require(Sharing.Map(-1)==Sharing.Map(0) && Sharing.Map(6)==Sharing.Map(0));
+            Require(Sharing.Maps.Select(m=>string.Join(",",m)).Distinct().Count()==6);
+            foreach(var map in Sharing.Maps)Require(map.Order().SequenceEqual(new[]{17,18,91}));
             var signature=Convert.FromBase64String("acFryKnsZA9CWd/AcXOZeYEu6t7MqKBrcD5TUu+jtWV3VRLzwb530zXKkjkzX1eY4AtF+FtYYPj2esplcTaaAQ==");
             Require(Updates.Signed("NearClip Windows x64 update v1"u8.ToArray(),signature));
             Require(!Updates.Signed("NearClip Windows x64 update v2"u8.ToArray(),signature));
