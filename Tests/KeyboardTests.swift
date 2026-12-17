@@ -1,6 +1,7 @@
 import AppKit
 
 func keyboardSharingTests() throws {
+    try deviceTopologyTests()
     try relayInputTests()
     let a = MouseSharing(local: "A", native: false), b = MouseSharing(local: "B", native: false)
     a.hideSourceCursor = { 1 }
@@ -394,4 +395,14 @@ private func relayInputTests() throws {
     push()
     hub.tick(now: now.addingTimeInterval(1.1))
     try Check.that(!hub.active && !hub.relaying && wire.last?.mouse?.kind == .leave, "unanswered relay closes both sessions")
+}
+
+private func deviceTopologyTests() throws {
+    func pc(_ id:String, _ side:DeviceTopology.Edge, _ up:Bool=true, _ allowed:Bool=true)->DeviceTopology.Node {
+        .init(id:id,name:"Desk",platform:.windows,edge:side,displays:[],connected:up,allowsInput:allowed)
+    }
+    let network = DeviceTopology(neighbors:[pc("a",.left),pc("b",.right),pc("c",.right),pc("d",.left,false),pc("e",.left,true,false)])
+    try Check.that(network.destination(on:.left)?.id=="a","offline and disabled neighbors cannot receive input")
+    try Check.that(network.destination(on:.right)==nil && network.destination(on:.right,preferred:"c")?.id=="c","ambiguous edges need explicit selection")
+    try Check.that(network.ordered(.right).map(\.id)==["b","c"],"same-name devices retain stable order")
 }

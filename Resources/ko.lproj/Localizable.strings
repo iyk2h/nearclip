@@ -482,3 +482,11 @@
 "Finish the current transfer or dialog, then pair again." = "진행 중인 전송이나 대화상자를 마친 뒤 다시 연결하세요.";
 "Finish comparing the codes on both devices." = "두 기기의 숫자를 확인한 뒤 연결을 마치세요.";
 "Allow %1$@ to control %2$@ through this Mac" = "이 Mac을 통해 %1$@에서 %2$@ 제어 허용";
+"Connect Android…" = "Android 연결…";
+"Connect Android" = "Android 연결";
+"Disconnect Android" = "Android 연결 해제";
+"Move here to control Android" = "여기로 이동해 Android 제어";
+"Android · Esc to return" = "Android · Esc로 복귀";
+"Scan with NearClip on your phone. This code expires in two minutes." = "휴대폰의 NearClip으로 스캔하세요. 코드는 2분 동안 유효해요.";
+"Return control and resume sharing first." = "먼저 제어를 종료하고 공유를 재개해 주세요.";
+"Connect this Mac to a local network first." = "먼저 이 Mac을 로컬 네트워크에 연결해 주세요.";
