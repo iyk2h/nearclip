@@ -8,7 +8,7 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 | Computer | Download | Requirements |
 | --- | --- | --- |
-| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build97/NearClip-0.4.4-build97-macOS.dmg) · [Build 97 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build97) | macOS 13 or later · Apple silicon or Intel |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build98/NearClip-0.4.4-build98-macOS.dmg) · [Build 98 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build98) | macOS 13 or later · Apple silicon or Intel |
 | Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
 
 **Mac:** Open the DMG, drag NearClip to **Applications**, then open it there. The beta is self-signed. See the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch) if macOS blocks it.
@@ -23,14 +23,14 @@ Put your computers on the same trusted network. Wi-Fi and Ethernet work together
 
 **Clipboard.** By default, a copy goes to the selected computer. To share with the entire group, open **Preferences → Privacy** on the middle Mac and enable **Share the clipboard with all connected devices**. This also forwards new copies received from one device to the others. On Windows, enable Clipboard for each participating Mac. Choose **Share clipboard with all enabled Macs** in Preferences only if you want the PC to relay copies too.
 
-**Keyboard.** Set incoming keys on the receiving computer. On Mac, select the device and open **Settings → Shortcuts → Keyboard mapping**. On Windows, select the Mac and open **Preferences → Keyboard mapping**. Mac-to-Mac keys stay the same by default. With Mac build 97 and Windows Preview 10, Mac Command maps to Ctrl, Option to Alt, and Control to Windows. In the other direction, Ctrl maps to Command, Alt to Option, and Windows to Control. The operating system can reserve some key combinations.
+**Keyboard.** Set incoming keys on the receiving computer. On Mac, select the device and open **Settings → Shortcuts → Keyboard mapping**. On Windows, select the Mac and open **Preferences → Keyboard mapping**. Mac-to-Mac keys stay the same by default. With Mac build 98 and Windows Preview 11, Mac Command maps to Ctrl, Option to Alt, and Control to Windows. In the other direction, Ctrl maps to Command, Alt to Option, and Windows to Control. The operating system can reserve some key combinations.
 
 With the default keyboard mapping, press **⌘⇧3** on the controlling Mac to save a full-screen capture on Windows. **⌘⇧4** and **⌘⇧5** open the Windows snipping overlay. Windows controls where captures are saved. In **Control Mac**, press **Ctrl+Shift+3**, **4**, or **5** to use the Mac’s own screenshot shortcuts.
 
 ### Mac + Windows
 
 1. On the Mac, open the NearClip menu and choose **Pair a Device…** or **Add Device…**.
-2. Keep the Windows main window open. Preview 10 also searches while reconnecting to a saved Mac. When the PC appears on the Mac, select the Mac on Windows. If it does not appear, click **Can’t see your Mac?** on the Mac. Enter the Mac’s local IPv4 address and the displayed port on Windows, then click **Pair**. The invitation expires after two minutes.
+2. Leave the Windows main window open and choose **Pair with** your Mac there. If the Mac is missing, enter the address shown under **Nearby computers** on the Mac, then click **Pair** on Windows. If Windows already has a paired Mac, click **Add Mac…** to enter an address. **Search Again** on Mac renews the invitation without disconnecting other devices.
 3. Check that the six digits match and confirm on both screens. Enable **Clipboard** on Windows and try copying text in either direction.
 4. For pointer control, turn on **Mouse & Keyboard** on both computers. Move through the shared edge from the Mac. From Windows, click **Control Mac** and keep the control window in focus. Press **Esc** to return to Windows.
 
