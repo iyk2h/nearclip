@@ -176,7 +176,17 @@ static class Checks
             using(var owner=new Form()){
                 var packets=new List<JsonNode>();
                 var control=new Sharing(owner,firstMac,frame=>packets.Add(JsonNode.Parse(Codec.Json(frame))!),_=>{});
+                var desktop=new Rectangle(-1000,0,3000,800);
+                var monitor=new Rectangle(-1000,0,1000,800);
+                Require(Sharing.Entry(desktop,"left",.5,new Point(-70,92))==new Point(-70,92));
+                Require(Sharing.Entry(desktop,"right",1,null)==new Point(1979,799));
+                Require(Sharing.Frames([monitor,monitor,Rectangle.Empty]).Length==1);
+                Require(Sharing.Frames([monitor])[0][0][0]==-1000);
                 control.Enable(true);
+                Require(packets.Last()["mouse"]!.Yes("switchAtPointer"));
+                control.Receive(new JsonObject{["kind"]="layout",["layout"]=new JsonObject{
+                    ["revision"]=1UL,["author"]=firstMac.Remote,["left"]=firstMac.Remote,["right"]=firstMac.Local}},false);
+                Require(packets.Last()["mouse"]!["displayFrames"]!.AsArray().Count>0);
                 control.Receive(new JsonObject{["kind"]="availability",["enabled"]=true,["keyboardEnabled"]=true},false);
                 control.Request();
                 foreach(var digit in "345"){

@@ -307,6 +307,7 @@ final class MouseSharing {
     private var relay: (id: UUID, send: RelaySend, accepted: Bool, heard: Date, beat: Date)?
     var relaying: Bool { relay != nil }
     var windowsPeer = false
+    private var acceptsPointerEntry = false
     private func forward(_ packet: FeaturePacket) {
         guard let route = relay else { return }
         route.send(packet) { [weak self] ok in
@@ -742,7 +743,8 @@ final class MouseSharing {
             if native, remoteEnabled != (packet.enabled == true) || remoteOffReason != reason {
                 logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public) reason=\(reason?.rawValue ?? (packet.enabled == true ? "ready" : "unknown"), privacy: .public)")
             }
-            peerSupportsNumberedSwitch = packet.switchAtPointer == true || windowsPeer
+            acceptsPointerEntry = packet.switchAtPointer == true
+            peerSupportsNumberedSwitch = acceptsPointerEntry || windowsPeer
             remoteOffReason = reason
             remoteEnabled = packet.enabled == true
             remoteDesktopShortcuts = packet.desktopShortcuts
@@ -1133,7 +1135,7 @@ final class MouseSharing {
             // The local app saw these modifiers go down. Give it their releases as well.
             sourceShortcutModifiers = modifiers
             localHeldKeys.removeAll()
-            requestHandoff(at: point, rect: rect, now: Date(), atPointer: !windowsPeer)
+            requestHandoff(at: point, rect: rect, now: Date(), atPointer: acceptsPointerEntry)
         } else if destination != side && mode != .local {
             endSession(reason: .returnShortcut)
         }
