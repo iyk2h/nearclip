@@ -446,10 +446,13 @@ func multiComputerTests() throws {
         remote.start(); local.start()
     }
     let limit = Date().addingTimeInterval(6)
-    while (locals + clients).contains(where: { $0.peerCount != 1 }) && Date() < limit {
+    // The input channel authenticates separately after the file connection.
+    let allReady = { (locals + clients).allSatisfy { $0.peerCount == 1 && $0.currentPeers.first?.inputReady == true } }
+    while !allReady() && Date() < limit {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
     let fileID = UUID()
+    try Check.that(allReady(), "all three peers have authenticated input channels before sending availability")
     var declined = false, delivered = 0, cachedAvailability = false
     clients[1].onFeature = { _, packet in
         if packet.file?.kind == .cancel && packet.file?.id == fileID { declined = true }
