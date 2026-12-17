@@ -1,6 +1,6 @@
 # NearClip for Windows · Preview 12
 
-[Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build98/NearClip-0.4.4-build98-macOS.dmg)
+[Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build99/NearClip-0.4.4-build99-macOS.dmg)
 
 Run the unsigned, self-contained EXE as a standard user on Windows 10 or 11 x64. No installer or separate .NET download is required. Verify the SHA-256 against the release before running. In **Preferences**, turn on **Keep running in the system tray** to share after closing the window. Double-click the tray icon to reopen NearClip. Choose **Quit** to stop sharing.
 
@@ -16,10 +16,12 @@ Preview 3 can find an update but fail to install it. In Preview 4 or later, open
 
 While searching, Windows broadcasts its computer name and a temporary ID on the LAN. The Mac responds with its name, device ID and pairing port only while pairing is open. Use a trusted network.
 
-1. Put the PC and Mac on the same trusted LAN. On the Mac, choose **Add Device…** in the NearClip menu. Mac build 98 keeps earlier pairings.
+1. Put the PC and Mac on the same trusted LAN. On the Mac, choose **Add Device…** in the NearClip menu. Mac build 99 keeps earlier pairings.
 2. Leave the Windows main window open and choose **Pair with** your Mac there. If the Mac is missing, enter the address shown under **Nearby computers** on the Mac, then click **Pair** on Windows. If Windows already has a paired Mac, click **Add Mac…** to enter an address. **Search Again** on Mac renews the invitation without disconnecting other devices.
 3. Compare all six digits. Approve on both screens only if they match. Windows saves the pairing under your current Windows account.
 4. In Windows, select the features you want for this connection. Preview 5 restores these choices when you reconnect. To enter an address manually, right-click the tray icon and choose **Switch Mac → Add Mac…** to save another Mac. Choose a saved Mac from the same menu to switch. The PC keeps connections to your other saved Macs. Select a Mac for outgoing control and file transfers. In Preferences, set its keyboard mapping. Enable group clipboard sharing only if copies should reach every Mac with Clipboard enabled. To remove only the selected Mac, disconnect and choose **Forget Mac…**.
+
+If only Windows shows a code, cancel that request. Open **Add Device…** on the Mac and choose **Pair with** your Mac again on Windows. Mac build 99 returns control to the local keyboard and mouse for confirmation. If Windows keeps reconnecting, use **Disconnect** in the tray menu and open **Add Mac…**. Your saved devices stay in place.
 
 ## Try it
 
