@@ -26,6 +26,14 @@ static class Checks
     public static int Run(bool render)
     {
         try{
+            Require(!Home.UpdateBlocked(true,true,false,false,false));
+            Require(!Home.UpdateBlocked(false,false,false,false,false));
+            Require(Home.UpdateBlocked(true,false,false,false,false)
+                && Home.UpdateBlocked(true,true,true,false,false)
+                && Home.UpdateBlocked(true,true,false,true,false)
+                && Home.UpdateBlocked(true,true,false,false,true));
+            Require(Updates.RetryFeed(new IOException()) && Updates.RetryFeed(new TaskCanceledException())
+                && !Updates.RetryFeed(new CryptographicException()) && !Updates.RetryFeed(new InvalidDataException()));
             Require(Home.SearchEligible(true,true,false,true) && Home.SearchEligible(true,false,false,false));
             Require(!Home.SearchEligible(false,true,false,true) && !Home.SearchEligible(true,true,true,true)
                 && !Home.SearchEligible(true,false,false,true));

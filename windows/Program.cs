@@ -201,10 +201,10 @@ sealed partial class Home : Form
                         if(packet["keyboard"] is {} k)sharing?.Receive(k,true);
                     }
                 }catch(Exception e)when(!ct.IsCancellationRequested){
-                    Log(Explain(e));
+                    Log(e is IOException ? "Mac connection closed. Reconnecting…" : Explain(e));
                     if(e is CryptographicException)break;
                     failures=Math.Min(5,failures+1);
-                    if(e is SocketException or TimeoutException && !string.IsNullOrEmpty(peer.Group)){
+                    if(e is SocketException or TimeoutException or IOException && !string.IsNullOrEmpty(peer.Group)){
                         try{
                             var updated=await MdnsBrowser.FindSyncRouteAsync(peer.Group,peer.Remote,ct);
                             if(updated is var (newHost,newPort) && (newHost!=peer.Host || newPort!=peer.Port)){
