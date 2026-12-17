@@ -1,6 +1,7 @@
 import AppKit
 
 func keyboardSharingTests() throws {
+    try relayInputTests()
     let a = MouseSharing(local: "A", native: false), b = MouseSharing(local: "B", native: false)
     a.hideSourceCursor = { 1 }
     defer { a.stop(); b.stop(); a.send = nil; b.send = nil; a.sendKeyboard = nil; b.sendKeyboard = nil }
@@ -328,6 +329,12 @@ func numberedMacSwitchTests() throws {
     b.secureInputEnabled = { false }; b.tick(); try pump()
     a.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "B")
     try Check.that(!press(a, 18, chord) && packets.isEmpty, "a previous build keeps its edge-only protocol")
+    a.windowsPeer = true
+    a.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "B")
+    try Check.that(press(a, 18, chord) && packets.last?.2.kind == .enter &&
+                   packets.last?.2.switchAtPointer == nil && packets.last?.2.fraction != nil,
+                   "Windows slot shortcut uses the negotiated edge protocol")
+    a.endSession()
     let token = UUID()
     try Check.rejects("numbered entry cannot carry file data") {
         try MousePacket(kind: .enter, token: token, side: .right, draggedFileName: "a.png", switchAtPointer: true).validate()
@@ -338,4 +345,53 @@ func numberedMacSwitchTests() throws {
     try Check.that(InputBindings().bringBack.spokenLabel == "Option Escape" &&
                    InputBindings().left?.spokenLabel == "Control Option 1",
                    "spoken shortcut labels expand modifier symbols for VoiceOver")
+}
+
+private func relayInputTests() throws {
+    let hub = MouseSharing(local: "B", native: false)
+    defer { hub.stop() }
+    hub.displays = { [CGRect(x: 0, y: 0, width: 800, height: 600)] }
+    hub.send = { _, _, reply in reply(true) }
+    hub.setPeer("A", supportsKeyboard: true)
+    hub.setSide(.left)
+    try hub.setEnabled(true)
+    hub.receive(MousePacket(kind: .availability, enabled: true, keyboardEnabled: true), from: "A")
+    var now = Date().addingTimeInterval(3)
+    let source = UUID()
+    hub.receive(MousePacket(kind: .enter, token: source, side: .left, fraction: 0.5), from: "A", now: now)
+    var wire: [FeaturePacket] = []
+    var local = 0
+    hub.onKeyboardInput = { _ in local += 1 }
+    func push() {
+        for _ in 0..<4 {
+            now = now.addingTimeInterval(0.04)
+            hub.receive(MousePacket(kind: .input, token: source, action: .move, dx: 301), from: "A", now: now)
+        }
+    }
+    push()
+    try Check.that(hub.mode == .receiving && !hub.relaying, "no implicit relay for paired devices")
+    hub.relayDestination = { side in
+        guard side == .right else { return nil }
+        return { packet, done in wire.append(packet); done(true) }
+    }
+    push()
+    try Check.that(hub.relaying && wire.first?.mouse?.kind == .enter && wire.first?.mouse?.side == .left,
+                   "opposite edge requests PC handoff")
+    guard let id = wire.first?.mouse?.token else { return }
+    let key = KeyboardPacket(token: source, action: .modifiers, keyCode: 55, flags: 0x100000)
+    hub.relayReply(MousePacket(kind: .accepted, token: source), now: now)
+    hub.receiveKeyboard(key, from: "A", now: now)
+    try Check.that(id != source && wire.count == 1 && local == 0, "wrong token cannot unlock relayed input")
+    hub.relayReply(MousePacket(kind: .accepted, token: id), now: now)
+    hub.receiveKeyboard(key, from: "A", now: now)
+    hub.receive(MousePacket(kind: .input, token: source, action: .move, dx: 4), from: "A", now: now)
+    try Check.that(local == 0 && wire.count == 3 && wire[1].keyboard?.flags == 0x100000 &&
+                   wire[1].keyboard?.token == id && wire[2].mouse?.dx == 4, "only PC receives original modifier and motion")
+    for packet in wire { _ = try FeaturePacket.decode(packet.encoded()) }
+    hub.relayReply(MousePacket(kind: .leave, token: id), now: now)
+    try Check.that(!hub.relaying && hub.mode == .receiving, "PC return keeps source session")
+    wire.removeAll()
+    push()
+    hub.tick(now: now.addingTimeInterval(1.1))
+    try Check.that(!hub.active && !hub.relaying && wire.last?.mouse?.kind == .leave, "unanswered relay closes both sessions")
 }
