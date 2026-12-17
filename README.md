@@ -1,6 +1,6 @@
 # NearClip
 
-Share a mouse, keyboard and clipboard between two Macs or a Mac and a Windows PC. Copy a screenshot on one computer and paste it into a chat on the other. Send files directly over your local network.
+Share a mouse, keyboard and clipboard across your Macs and Windows PCs. Copy a screenshot on one computer and paste it into a chat on the other. Send files directly over your local network.
 
 NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboard history. You can use different Apple accounts on the two Macs.
 
@@ -8,7 +8,7 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 | Computer | Download | Requirements |
 | --- | --- | --- |
-| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build95/NearClip-0.4.4-build95-macOS.dmg) · [Build 95 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build95) | macOS 13 or later · Apple silicon or Intel |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build97/NearClip-0.4.4-build97-macOS.dmg) · [Build 97 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build97) | macOS 13 or later · Apple silicon or Intel |
 | Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
 
 **Mac:** Open the DMG, drag NearClip to **Applications**, then open it there. The beta is self-signed. See the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch) if macOS blocks it.
@@ -17,9 +17,13 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 ## Connect your computers
 
-Connect both computers to the same trusted local network. Wi-Fi and Ethernet can work together if the devices can reach each other. Mac build 95 keeps multiple computers connected. Choose **Add Device…** to pair another computer, then use **Switch Device** in the menu bar. The checkmark shows which computer shares input, clipboard and files. Finish a file transfer and return control before switching.
+Put your computers on the same trusted network. Wi-Fi and Ethernet work together if the devices can reach each other. Pair each computer once. NearClip keeps the connections open while you work. The main window lists your saved computers.
 
-Each Mac keeps a separate screen layout and input permission for each pairing. If both Macs have several partners, select each other. Windows Preview 7 saves several Macs under **Switch Mac** in the tray and connects to one at a time. Earlier builds keep only the latest pairing.
+**Using three computers?** Pair both neighbors with the middle Mac. Select each neighbor and set its side under **Screen Layout**. Move through either edge to control the computer on that side. If two computers share an edge, choose one in the device list first. Return control and finish transfers before changing the destination. Windows connects to Macs and uses **Control Mac** for outgoing control.
+
+**Clipboard.** By default, a copy goes to the selected computer. To share with the entire group, open **Preferences → Privacy** on the middle Mac and enable **Share the clipboard with all connected devices**. This also forwards new copies received from one device to the others. On Windows, enable Clipboard for each participating Mac. Choose **Share clipboard with all enabled Macs** in Preferences only if you want the PC to relay copies too.
+
+**Keyboard.** Set incoming keys on the receiving computer. On Mac, select the device and open **Settings → Shortcuts → Keyboard mapping**. On Windows, select the Mac and open **Preferences → Keyboard mapping**. Mac-to-Mac keys stay the same by default. With Mac build 97 and Windows Preview 8, Mac Command maps to Ctrl, Option to Alt, and Control to Windows. In the other direction, Ctrl maps to Command, Alt to Option, and Windows to Control. The operating system can reserve some key combinations.
 
 ### Mac + Windows
 
