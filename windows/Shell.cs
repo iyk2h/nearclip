@@ -22,7 +22,7 @@ sealed partial class Home
     string lastFoundKey="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 5";
+        Text="NearClip   /   Windows preview 6";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
@@ -94,7 +94,7 @@ sealed partial class Home
         };
         timer.Tick+=(_,_)=>{
             sharing?.Tick();RefreshUI();
-            if(peer==null && running==null && !discovering && Visible && !Open(ui.Settings) && Environment.TickCount64-lastDiscoverAt>=5000)
+            if(peer==null && running==null && !discovering && Visible && !Open(ui.Settings) && Environment.TickCount64-lastDiscoverAt>=1600)
                 _=Discover(false);
             if(wire==null)return;
             if(Environment.TickCount64-ping>5000){wire.Send(new(){["kind"]="ping"});ping=Environment.TickCount64;}
@@ -228,7 +228,8 @@ sealed partial class Home
                 catch{ zcOk=false; return Array.Empty<Zeroconf.IZeroconfHost>(); }
             });
 
-            await Task.WhenAll(mdnsTask,zcTask);
+            var lanTask=LanSearch.Find(lifetime.Token);
+            await Task.WhenAll(mdnsTask,zcTask,lanTask);
             if(IsDisposed || peer!=null)return;
 
             foreach(var mac in await mdnsTask)
@@ -250,6 +251,8 @@ sealed partial class Home
                 }
             }
 
+            // Prefer the responding interface over a VPN hostname or stale DNS record.
+            foreach(var mac in await lanTask)merged[mac.Device]=mac;
             var found=merged.Values
                 .OrderBy(m=>m.Name,StringComparer.CurrentCultureIgnoreCase)
                 .Take(6)

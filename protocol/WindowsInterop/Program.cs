@@ -11,8 +11,11 @@ async Task<int> Port() => int.Parse(await server.StandardOutput.ReadLineAsync(ct
 try {
     const string host = "127.0.0.1";
     using var pairing = new Wire();
-    await pairing.Connect(host,await Port(),ct);
-    var peer = await pairing.Pair(host,(_,digits)=>server.StandardOutput.ReadLine()==digits,ct);
+    var expectedPort = await Port();
+    var mac = (await LanSearch.Probe(IPAddress.Loopback,IPAddress.Loopback,ct)).Single();
+    if(mac.Port!=expectedPort || mac.Host!=host) throw new InvalidDataException("Discovery mismatch");
+    await pairing.Connect(mac.Host,mac.Port,ct);
+    var peer = await pairing.Pair(host,(_,digits)=>server.StandardOutput.ReadLine()==digits,ct,mac.Device);
     if(peer.Port!=12345) throw new InvalidDataException("Missing pairing route");
     var port = await Port();
     for(int attempt=0; attempt<2; attempt++){

@@ -176,19 +176,26 @@ sealed class Wire : IDisposable
     }
     async Task Write(byte[] body,CancellationToken ct)
     {
+        if(body.Length<=4096){
+            var frame=new byte[4+body.Length];
+            BinaryPrimitives.WriteInt32BigEndian(frame,body.Length);
+            body.CopyTo(frame,4);
+            await tcp.GetStream().WriteAsync(frame,ct).ConfigureAwait(false);
+            return;
+        }
         var header=new byte[4];
         BinaryPrimitives.WriteInt32BigEndian(header,body.Length);
-        await tcp.GetStream().WriteAsync(header,ct);
-        await tcp.GetStream().WriteAsync(body,ct);
+        await tcp.GetStream().WriteAsync(header,ct).ConfigureAwait(false);
+        await tcp.GetStream().WriteAsync(body,ct).ConfigureAwait(false);
     }
     async Task<byte[]> Read(CancellationToken ct,int max=4096)
     {
         var header=new byte[4];
-        await tcp.GetStream().ReadExactlyAsync(header,ct);
+        await tcp.GetStream().ReadExactlyAsync(header,ct).ConfigureAwait(false);
         var n=BinaryPrimitives.ReadInt32BigEndian(header);
         if(n<1 || n>max) throw new InvalidDataException();
         var b=new byte[n];
-        await tcp.GetStream().ReadExactlyAsync(b,ct);
+        await tcp.GetStream().ReadExactlyAsync(b,ct).ConfigureAwait(false);
         return b;
     }
     public async Task<Peer> Pair(string host,Func<string,string,bool> confirm,CancellationToken ct,Guid? expected=null)

@@ -646,7 +646,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         advancedView.isHidden = true
         pairingHint.font = .systemFont(ofSize: 11); pairingHint.textColor = .secondaryLabelColor
         discoveryView = column([
-            row([flexible(label(ui("Nearby Macs"), size: 13, weight: .semibold)), cancelButton, button(ui("Search Again"), action: #selector(retry))]),
+            row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, button(ui("Search Again"), action: #selector(retry))]),
             scroll,
             pairingHint,
             row([advancedButton, flexible(NSView())]), advancedView
@@ -1267,8 +1267,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         for view in deviceList.arrangedSubviews { deviceList.removeArrangedSubview(view); view.removeFromSuperview() }
         if candidates.isEmpty {
             let empty = column([
-                label(ui("Open NearClip on the other Mac"), size: 13, weight: .medium),
-                label(ui("If it already has a pairing, choose Change Mac there.\nNearby Macs appear here."), size: 11, color: .secondaryLabelColor)
+                label(ui("Open NearClip on the other computer"), size: 13, weight: .medium),
+                label(ui("On Windows, choose this Mac in NearClip.\nOn a paired Mac, choose Change Mac."), size: 11, color: .secondaryLabelColor)
             ], spacing: 6)
             deviceList.addArrangedSubview(empty)
             empty.widthAnchor.constraint(equalTo: deviceList.widthAnchor).isActive = true
@@ -1276,8 +1276,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         for candidate in candidates {
             let name = label(candidate.name, size: 13, weight: .medium)
             name.maximumNumberOfLines = 1; name.lineBreakMode = .byTruncatingTail
-            let identity = label("Mac · " + candidate.device.prefix(4), size: 11, color: .secondaryLabelColor)
+            let pc = pairing?.isPC(candidate.device) == true
+            let identity = label(pc ? ui("Windows · Select this Mac on the PC") : "Mac · " + candidate.device.prefix(4), size: 11, color: .secondaryLabelColor)
             identity.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+            if pc {
+                let item = row([symbol("desktopcomputer", size: 22), flexible(column([name, identity], spacing: 3))])
+                item.heightAnchor.constraint(equalToConstant: 54).isActive = true
+                deviceList.addArrangedSubview(item); item.widthAnchor.constraint(equalTo: deviceList.widthAnchor).isActive = true
+                continue
+            }
             let connect = button(ui("Connect"), action: #selector(connectNearby(_:)))
             connect.identifier = NSUserInterfaceItemIdentifier(candidate.device)
             connect.setAccessibilityLabel(ui("Connect to %1$@", candidate.name))
