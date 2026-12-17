@@ -116,13 +116,25 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     public bool MacLeft=>macSide=="left";
     public bool Ready=>enabled && remote && !secure;
     public bool CanSwap=>!Active && layoutRevision < ulong.MaxValue-101;
+    internal static int[][][] Frames(IEnumerable<Rectangle> screens) => screens
+        .Where(r=>r.Width is >=16 and <=65536 && r.Height is >=16 and <=65536 &&
+            Math.Abs((long)r.X)<=524288 && Math.Abs((long)r.Y)<=524288)
+        .Distinct().Take(16).Select(r=>new[]{new[]{r.X,r.Y},new[]{r.Width,r.Height}}).ToArray();
+    void PublishDisplays(object layout){
+        var frames=Frames(Screen.AllScreens.Select(s=>s.Bounds));
+        if(frames.Length>0)send(new{mouse=new{kind="layout",dx=0,dy=0,button=0,clicks=1,flags=0,layout,displayFrames=frames}});
+    }
+    internal static Point Entry(Rectangle r,string side,double fraction,Point? cursor){
+        if(cursor.HasValue && r.Contains(cursor.Value))return cursor.Value;
+        return new Point(side=="left"?r.Left+20:r.Right-21,r.Top+(int)(Math.Clamp(fraction,0,1)*Math.Max(1,r.Height-1)));
+    }
     public void SwapScreens(){
         if(!CanSwap)return;
         macSide=MacLeft?"right":"left";
         layoutRevision++;
         var layout=new {revision=layoutRevision,author=peer.Local,left=MacLeft?peer.Remote:peer.Local,
             right=MacLeft?peer.Local:peer.Remote};
-        send(new{mouse=new{kind="layout",dx=0,dy=0,button=0,clicks=1,flags=0,layout}});
+        PublishDisplays(layout);
     }
     long heard,beat;
     double x,y,scrollX,scrollY;
@@ -141,7 +153,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     {
         var m=new JsonObject{["kind"]=kind,["token"]=session??token,["dx"]=Math.Clamp(dx,-4096,4096),
             ["dy"]=Math.Clamp(dy,-4096,4096),["button"]=button,["clicks"]=1,["flags"]=flags,["action"]=action};
-        if(kind=="availability"){m["enabled"]=enabled;m["keyboardEnabled"]=enabled;}
+        if(kind=="availability"){m["enabled"]=enabled;m["keyboardEnabled"]=enabled;m["switchAtPointer"]=true;}
         if(kind=="enter"){m["side"]=macSide=="right"?"left":"right";m["fraction"]=0.5;if(placing!=null)m["draggedFileName"]=Path.GetFileName(placing);}
         send(new{mouse=m});
     }
@@ -191,7 +203,9 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
             if(map==null || map["revision"]?.GetValue<ulong>() is not ulong revision || revision<layoutRevision)return;
             var left=map.Str("left");var right=map.Str("right");
             if(!(left==peer.Remote && right==peer.Local || left==peer.Local && right==peer.Remote))return;
-            layoutRevision=revision;macSide=left==peer.Remote?"left":"right";return;
+            if(revision>=ulong.MaxValue-100 || (map.Str("author")!=peer.Local && map.Str("author")!=peer.Remote))return;
+            layoutRevision=revision;macSide=left==peer.Remote?"left":"right";
+            PublishDisplays(new {revision,author=map.Str("author"),left,right});return;
         }
         if(!key && kind=="availability"){
             bool activeSecure=p.Yes("secureInputActive");
@@ -211,8 +225,9 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
             token=t;receiving=true;heard=Environment.TickCount64;
             edge=p.Str("side");
             var r=SystemInformation.VirtualScreen;
-            x=edge=="left"?r.Left+20:r.Right-21;
-            y=r.Top+Math.Clamp(p["fraction"]?.GetValue<double>()??.5,0,1)*Math.Max(1,r.Height-1);
+            var atPointer=p.Yes("switchAtPointer") && !fromMac;
+            var point=Entry(r,edge,p["fraction"]?.GetValue<double>()??.5,atPointer?Cursor.Position:null);
+            x=point.X;y=point.Y;
             Cursor.Position=new((int)x,(int)y);
             Mouse("accepted");log("Mac controls Windows. Move back through the entry edge to return.");return;
         }

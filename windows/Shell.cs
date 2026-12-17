@@ -24,7 +24,7 @@ sealed partial class Home
     string lastDiscoveryReport="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 12";
+        Text="NearClip   /   Windows preview 13";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
