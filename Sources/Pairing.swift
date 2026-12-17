@@ -62,6 +62,7 @@ final class PairingLink {
     private var deadline: Timer?
     var preCommitTimeout: TimeInterval = 10
     var onVerify: ((String, String, @escaping (Bool) -> Void) -> Void)?
+    var onIdentity: ((String) -> Void)?
     var onPaired: ((String, String) -> Void)?
     var onStatus: ((String) -> Void)?
     var onClose: ((Bool) -> Void)?
@@ -180,6 +181,7 @@ final class PairingLink {
            case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint {
             onRoute?(DirectPeer(host: Self.normalizeHost(String(describing: host)), port: port, device: remote.hello.device))
         }
+        onIdentity?(remote.hello.device)
         onPaired?(code, remote.hello.name)
         // Keep the stream alive long enough for the peer to consume our confirmation.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.close() }
@@ -214,6 +216,7 @@ final class NearbyPairing {
     private(set) var candidates: [NearbyMac] = []
     var onCandidates: (([NearbyMac]) -> Void)?
     var onVerify: ((String, String, @escaping (Bool) -> Void) -> Void)?
+    var onIdentity: ((String) -> Void)?
     var onPaired: ((String, String) -> Void)?
     var onStatus: ((String) -> Void)?
     var onEnded: (() -> Void)?
@@ -322,6 +325,7 @@ final class NearbyPairing {
     func cancel() { active?.close() }
     private func attach(_ connection: NWConnection, expected: String? = nil) {
         let link = PairingLink(connection: connection, device: device, name: name, expected: expected, syncPort: syncPort)
+        link.onIdentity = { [weak self] in self?.onIdentity?($0) }
         link.onRoute = { [weak self] in self?.onRoute?($0) }
         link.onStatus = { [weak self, weak link] message in
             guard let self, self.active === link else { return }
@@ -388,4 +392,26 @@ final class PairingBeacon {
         source.resume()
     }
     deinit { source.cancel() }
+}
+
+// Reserve a different port for each new session. The invitation socket may
+// still be draining its final confirmation when Windows dials the sync port.
+final class SyncPortReservation {
+    private let fd: Int32
+    let port: UInt16
+    init?() {
+        let socketFD = socket(AF_INET, SOCK_STREAM, 0)
+        guard socketFD >= 0 else { return nil }
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_len = UInt8(length); address.sin_family = sa_family_t(AF_INET)
+        let reserved = withUnsafeMutablePointer(to: &address) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(socketFD, $0, length) == 0 && getsockname(socketFD, $0, &length) == 0
+            }
+        }
+        guard reserved, address.sin_port != 0 else { close(socketFD); return nil }
+        fd = socketFD; port = UInt16(bigEndian: address.sin_port)
+    }
+    deinit { close(fd) }
 }

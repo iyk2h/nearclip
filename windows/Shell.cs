@@ -22,7 +22,7 @@ sealed partial class Home
     string lastFoundKey="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 6";
+        Text="NearClip   /   Windows preview 7";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
@@ -55,13 +55,15 @@ sealed partial class Home
         ui.Forget.Click+=async(_,_)=>{
             if(running!=null){
                 if(transfer?.Busy==true || sharing?.Active==true){Log("Finish the transfer or return control first.");return;}
-                if(MessageBox.Show(this,"Disconnect this Mac? You can reconnect or forget it before pairing another Mac.","Change Mac",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+                if(MessageBox.Show(this,"Disconnect this Mac? To switch without forgetting it, use Switch Mac in the tray menu.","Change Mac",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
                 running?.Cancel();return;
             }
             if(MessageBox.Show(this,"Forget this Mac on this PC?","NearClip",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             try{
-                File.Delete(path);peer=null;clock=lastStamp=0;received=null;ui.Address.Clear();
+                if(peer==null || switching)return;
+                SaveList(saved.Where(p=>p.Remote!=peer.Remote).ToArray());
                 Save("ClipboardOn",0);Save("InputOn",0);
+                peer=null;clock=lastStamp=0;lastDevice="";received=null;ui.Address.Clear();
                 Idle();RefreshUI();await Discover();
             }catch{Log("Could not delete pairing.");}
         };
@@ -85,6 +87,20 @@ sealed partial class Home
             menu.Items.Clear();
             menu.Items.Add(peer==null?"Not paired":state+" · "+peer.Name.Replace("&","&&")).Enabled=false;
             menu.Items.Add("Open NearClip",null,(_,_)=>Reveal(false));
+            if(saved.Length>0){
+                var devices=new ToolStripMenuItem("Switch Mac");
+                foreach(var mac in saved){
+                    var label=mac.Name.Replace("&","&&");
+                    if(saved.Count(p=>p.Name==mac.Name)>1)label+=" · "+mac.Remote[..6];
+                    var entry=new ToolStripMenuItem(label){Checked=peer?.Remote==mac.Remote};
+                    entry.Click+=async(_,_)=>await SelectMac(mac);
+                    devices.DropDownItems.Add(entry);
+                }
+                devices.DropDownItems.Add(new ToolStripSeparator());
+                devices.DropDownItems.Add("Add Mac…",null,async(_,_)=>await SelectMac(null));
+                devices.Enabled=!switching && transfer?.Busy!=true && sharing?.Active!=true && !(running!=null && peer==null);
+                menu.Items.Add(devices);
+            }
             if(peer!=null)menu.Items.Add(running==null?"Reconnect":"Disconnect",null,async(_,_)=>await Toggle());
             if(peer!=null && running==null)menu.Items.Add("Forget Mac…",null,(_,_)=>{Reveal(false);ui.Forget.RaiseEvent(new W.RoutedEventArgs(W.Controls.Button.ClickEvent));});
             if(transfer is {Busy:false})menu.Items.Add("Send File…",null,(_,_)=>{Reveal(false);SendFile();});
@@ -112,17 +128,24 @@ sealed partial class Home
             ApplyTheme();SystemEvents.UserPreferenceChanged+=ThemeChanged;
             tray.Visible=true;timer.Start();
             if(File.Exists(path))try{
-                peer=JsonSerializer.Deserialize<Peer>(ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser));
-            }catch{Log("Cannot read saved pairing. Pair again.");}
+                var raw=ProtectedData.Unprotect(File.ReadAllBytes(path),null,DataProtectionScope.CurrentUser);
+                saved=DecodePeers(raw);peer=saved.FirstOrDefault();
+                if(raw.Length>0 && raw[0]!='[' && peer!=null){
+                    foreach(var k in new[]{"ClipboardOn","InputOn"})
+                        Save(k,(int?)Registry.GetValue(PrefsKey,k,0)??0);
+                    SavePeer(peer);
+                }
+            }catch{storeUnreadable=true;Log("Could not load saved devices. Your pairing file has been kept.");}
             Idle();RefreshUI();
             if(peer!=null)await Start();else await Discover(true);
         };
     }
+    string Scope(string key)=>peer!=null && (key=="InputOn" || key=="ClipboardOn") ? key+"."+peer.Local : key;
     void Save(string key,int value){
-        try{Registry.SetValue(PrefsKey,key,value);}catch{Log("Could not save preferences.");}
+        try{Registry.SetValue(PrefsKey,Scope(key),value);}catch{Log("Could not save preferences.");}
     }
     int LoadPref(string key){
-        try{return (int?)Registry.GetValue(PrefsKey,key,0)??0;}catch{return 0;}
+        try{return (int?)Registry.GetValue(PrefsKey,Scope(key),0)??0;}catch{return 0;}
     }
     void ThemeChanged(object sender,UserPreferenceChangedEventArgs e){
         if(IsHandleCreated && !IsDisposed)BeginInvoke(new Action(ApplyTheme));
@@ -276,14 +299,14 @@ sealed partial class Home
                     Log($"Found {found.Count} Mac(s) on LAN.");
                 else if(manual)
                     Log(mdnsOk || zcOk
-                        ? "No Macs found yet. Open NearClip on Mac → Pair Another Mac… or enter IP:port."
+                        ? "No Macs found yet. Open NearClip on Mac → Add Device… or enter IP:port."
                         : "Discovery failed. Enter the Mac’s IPv4 address and port directly.");
             }
 
             if(found.Count==0 && !mdnsOk && !zcOk)
                 ui.SearchNote.Text="Search unavailable. Enter your Mac’s address below.";
             else
-                ui.SearchNote.Text=found.Count==0 ? "On the Mac, open NearClip and choose Pair Another Mac…" : "Choose a Mac, then compare the six digits.";
+                ui.SearchNote.Text=found.Count==0 ? "On the Mac, open NearClip and choose Add Device…" : "Choose a Mac, then compare the six digits.";
         }catch{if(!IsDisposed)ui.SearchNote.Text="Search unavailable. Enter your Mac’s address below.";}
         finally{
             discovering=false;

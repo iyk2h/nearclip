@@ -20,7 +20,7 @@
 "Cancel" = "취소";
 "Cancel Connection" = "연결 취소";
 "Cancel Transfer" = "전송 취소";
-"Change Mac…" = "Mac 변경…";
+"Add Device…" = "기기 추가…";
 "Check Again" = "다시 확인";
 "Check for Updates" = "업데이트 확인";
 "Check for Updates…" = "업데이트 확인…";
@@ -44,7 +44,7 @@
 "Compare the codes" = "양쪽 숫자를 확인하세요";
 "Compare the six digits on both Macs." = "양쪽의 6자리 숫자를 확인하세요.";
 "Compare the six digits on both Macs.\nConfirm on both to start sharing." = "두 Mac에 표시된 숫자가 같은지 확인하세요.\n양쪽에서 확인해야 공유를 시작해요.";
-"Pairing is open for two minutes. Confirm on both Macs to replace the saved pairing." = "2분 동안 연결 요청을 받아요. 양쪽 Mac에서 확인하면 기존 연결을 교체해요.";
+"Pairing is open for two minutes. Confirm on both devices to add and select the new computer." = "2분 동안 연결 요청을 받아요. 양쪽에서 확인하면 새 기기를 추가하고 선택해요.";
 "Confirm the connection to start sharing." = "연결을 확인하면 복사한 내용이 공유돼요.";
 "Connect" = "연결";
 "Connect a Mac to arrange screens" = "연결하면 화면을 배치할 수 있어요";
@@ -60,7 +60,6 @@
 "Connect two Macs" = "두 Mac에서 NearClip을 켜두세요";
 "Connected" = "연결됨";
 "Connected Mac" = "연결된 Mac";
-"Connected to %1$@." = "%1$@ 연결을 확인했어요.";
 "Connection Diagnostics" = "연결 진단";
 "Connection address for this Mac" = "이 Mac의 연결 주소";
 "Connection authentication failed." = "연결 인증에 실패했어요.";
@@ -127,7 +126,7 @@
 "Hide Connection Help ▴" = "연결 도움말 접기 ▴";
 "Hide NearClip" = "NearClip 가리기";
 "Hide Others" = "기타 가리기";
-"On Windows, choose this Mac in NearClip.\nOn a paired Mac, choose Change Mac." = "Windows에서는 NearClip에서 이 Mac을 선택하세요.\n이미 연결된 Mac에서는 ‘Mac 변경…’을 누르세요.";
+"On Windows, choose this Mac in NearClip.\nOn a paired Mac, choose Add Device." = "Windows에서는 NearClip에서 이 Mac을 선택하세요.\n이미 연결된 Mac에서는 ‘기기 추가…’을 누르세요.";
 "Images can be up to 128 MiB and 40 million pixels." = "이미지는 128MiB, 4천만 화소까지 공유할 수 있어요.";
 "Input Monitoring" = "입력 모니터링";
 "Input connection · " = "입력 전용 연결 · ";
@@ -432,9 +431,8 @@
 "Crash report privacy" = "충돌 보고서와 개인정보";
 "The summary includes app and macOS versions, the crash type, and locations in the NearClip executable. Clipboard contents, keystrokes, file paths, and device identifiers are excluded. Only opening a GitHub draft sends the summary. Posting the issue makes it public." = "요약에는 앱과 macOS 버전, 충돌 유형, NearClip 실행 파일에서 충돌이 발생한 위치가 담겨요. 클립보드 내용, 키 입력, 파일 경로, 기기 식별자는 제외해요. GitHub 초안을 열면 요약이 GitHub로 전송되고, 이슈를 게시하면 공개돼요.";
 
-"Pair a Mac…" = "Mac 페어링…";
-"Pair Another Mac…" = "다른 Mac 페어링…";
-"Forget Paired Mac…" = "페어링 해제…";
+"Pair a Device…" = "기기 페어링…";
+"Forget Selected Device…" = "페어링 해제…";
 "Forget %1$@?" = "‘%1$@’ 페어링을 해제할까요?";
 "Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar." = "연결을 누르고 두 Mac의 숫자를 비교하세요. 페어링 후에는 메뉴 막대에서 NearClip을 열 수 있어요.";
 "Connected · %1$@" = "연결됨 · %1$@";
@@ -468,3 +466,7 @@
 "Drag up or down to align the teal edges. Drag sideways to swap Macs. Click a display to use its edge." = "위아래로 끌어 청록색 경계를 맞추세요. 좌우로 끌면 Mac 순서가 바뀌고, 화면을 클릭하면 이동할 경계를 선택할 수 있어요.";
 
 "Windows · Select this Mac on the PC" = "Windows · PC에서 이 Mac을 선택하세요";
+"Switch Device" = "기기 전환";
+"Offline" = "오프라인";
+"Finish the current transfer or return control before switching devices." = "기기를 전환하려면 전송을 마치거나 제어권을 돌려주세요.";
+"Save up to 64 devices. Forget a device to add another." = "기기를 최대 64대까지 저장할 수 있어요. 한 대를 삭제하고 다시 추가하세요.";

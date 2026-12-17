@@ -955,6 +955,19 @@ final class LocalTransport {
     var expectedPeerDevice: String?
     var onPeers: (([String]) -> Void)?
     var onPeerDetails: (([ConnectedPeer]) -> Void)?
+    private(set) var currentPeers: [ConnectedPeer] = []
+    private(set) var availability: MousePacket?
+    private(set) var remoteLayout: MousePacket?
+    var selected = true
+    func replayPeerState() {
+        guard selected else { return }
+        onPeers?(currentPeers.map(\.name)); onPeerDetails?(currentPeers)
+        guard let peer = currentPeers.first else { return }
+        for mouse in [availability, remoteLayout].compactMap({ $0 }) {
+            onFeature?(peer.device, FeaturePacket(mouse: mouse))
+        }
+    }
+
     var onMetrics: ((String, InputHealth) -> Void)?
     var onInputBatch: ((Bool) -> Void)?
     var onFeature: ((String, FeaturePacket) -> Void)?
@@ -1314,15 +1327,25 @@ final class LocalTransport {
             }
             self.publishPeers()
         }
-        link.onInputBatch = onInputBatch
+        link.onInputBatch = { [weak self] active in if self?.selected == true { self?.onInputBatch?(active) } }
         link.onInputChange = { [weak self] _ in self?.publishPeers() }
         link.onMetrics = { [weak self] link, health in
             if let peer = link.remote?.device { self?.onMetrics?(peer, health) }
         }
         link.onFeature = { [weak self] link, packet in
-            if let peer = link.remote?.device { self?.onFeature?(peer, packet) }
+            guard let self, let peer = link.remote?.device, self.currentPeers.first?.connection == link.id else { return }
+            if packet.mouse?.kind == .availability { self.availability = packet.mouse }
+            if packet.mouse?.kind == .layout { self.remoteLayout = packet.mouse }
+            if self.selected { self.onFeature?(peer, packet); return }
+            // Standby peers retain control metadata only. Never queue content for later delivery.
+            if let file = packet.file, file.kind == .offer {
+                link.sendFeature(FeaturePacket(file: FilePacket(kind: .cancel, id: file.id))) { _ in }
+            }
+            if let mouse = packet.mouse, mouse.kind == .enter {
+                link.sendFeature(FeaturePacket(mouse: MousePacket(kind: .deny, token: mouse.token))) { _ in }
+            }
         }
-        link.onClip = { [weak self] _, clip in self?.onClip?(clip) }
+        link.onClip = { [weak self] link, clip in if self?.selected == true && self?.currentPeers.first?.connection == link.id { self?.onClip?(clip) } }
         link.onClose = { [weak self] link in
             guard let self else { return }
             self.links.removeValue(forKey: link.id)
@@ -1340,13 +1363,17 @@ final class LocalTransport {
             guard let remote = link.remote else { return nil }
             return ConnectedPeer(device: remote.device, name: remote.name, connection: link.id, features: link.features, appVersion: link.appVersion, osMajor: link.peerOSMajor, inputReady: link.inputReady, inputSession: link.inputLink?.ready == true ? link.inputLink?.id : nil, inputFailure: link.inputFailureDescription)
         }
+        if currentPeers.first?.connection != peers.first?.connection || currentPeers.first?.inputSession != peers.first?.inputSession {
+            availability = nil; remoteLayout = nil
+        }
+        currentPeers = peers
         onPeers?(peers.map(\.name).sorted()); onPeerDetails?(peers)
         publishStatus()
     }
     func sendFeature(_ packet: FeaturePacket, to peer: String, completion: @escaping (Bool) -> Void = { _ in }) {
-        guard let link = links.values.first(where: { $0.ready && $0.remote?.device == peer }) else { completion(false); return }
+        guard selected, let link = links.values.first(where: { $0.ready && $0.remote?.device == peer }) else { completion(false); return }
         link.sendFeature(packet, completion: completion)
     }
     func cancelClipboard() { for link in links.values { link.cancelClipboard() } }
-    func send(_ message: ClipMessage) { for link in links.values where link.ready { link.send(message) } }
+    func send(_ message: ClipMessage) { guard selected else { return }; for link in links.values where link.ready { link.send(message) } }
 }

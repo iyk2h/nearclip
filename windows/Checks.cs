@@ -132,6 +132,12 @@ static class Checks
             Require(LanSearch.Parse(Response(65536),sender,nonce)==null);
             Require(LanSearch.Parse([1,2,3],sender,nonce)==null);
 
+            var firstMac=new Peer("localhost",1234,Codec.Id(),Codec.Id(),"Mac",RandomNumberGenerator.GetBytes(32));
+            var secondMac=firstMac with { Remote=Codec.Id(),Local=Codec.Id(),Key=RandomNumberGenerator.GetBytes(32) };
+            var multiple=Home.ReadPeers(Home.ProtectPeers([secondMac,firstMac]));
+            Require(multiple.Length==2 && multiple[0].Remote==secondMac.Remote && multiple[1].Key.SequenceEqual(firstMac.Key));
+            var legacy=ProtectedData.Protect(Codec.Json(firstMac),null,DataProtectionScope.CurrentUser);
+            Require(Home.ReadPeers(legacy).Single().Remote==firstMac.Remote);
             var listener=new TcpListener(IPAddress.Loopback,0);
             listener.Start();
             int loopPort=((IPEndPoint)listener.LocalEndpoint).Port;

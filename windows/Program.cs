@@ -63,25 +63,65 @@ sealed partial class Home : Form
         IOException=>"Connection closed or file unavailable.",
         _=>"Stopped · "+e.GetType().Name
     };
-    static void SavePeer(Peer value)
+    Peer[] saved=[];
+    bool switching,storeUnreadable;
+    static Peer[] DecodePeers(byte[] data)
     {
-        var secret=ProtectedData.Protect(Codec.Json(value),null,DataProtectionScope.CurrentUser);
+        var peers = data.Length>0 && data[0]=='[' ? JsonSerializer.Deserialize<Peer[]>(data)
+            : new[]{JsonSerializer.Deserialize<Peer>(data)!};
+        if(peers==null || peers.Length>64 || peers.Any(p=>p==null || !Guid.TryParse(p.Remote,out _) ||
+            !Guid.TryParse(p.Local,out _) || p.Key.Length!=32 || p.Port is <1 or >65535) ||
+            peers.Select(p=>p.Remote).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=peers.Length)
+            throw new InvalidDataException();
+        return peers;
+    }
+    internal static Peer[] ReadPeers(byte[] data)=>DecodePeers(ProtectedData.Unprotect(data,null,DataProtectionScope.CurrentUser));
+    internal static byte[] ProtectPeers(Peer[] peers)=>ProtectedData.Protect(Codec.Json(peers),null,DataProtectionScope.CurrentUser);
+    void SavePeer(Peer value)=>SaveList([value,..saved.Where(p=>!string.Equals(p.Remote,value.Remote,StringComparison.OrdinalIgnoreCase))]);
+    void SaveList(Peer[] values)
+    {
+        if(storeUnreadable || values.Length>64)throw new InvalidDataException();
+        if(values.Length==0){File.Delete(path);saved=[];return;}
+        var secret=ProtectPeers(values);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try {
             File.WriteAllBytes(tmp,secret);
             File.Move(tmp,path,true);
+            saved=values;
         } finally {
             try { File.Delete(tmp); } catch(IOException){} catch(UnauthorizedAccessException){}
         }
     }
+    async Task SelectMac(Peer? next)
+    {
+        if(switching || transfer?.Busy==true || sharing?.Active==true || (running!=null && peer==null)){
+            Log("Finish pairing or return control and finish transfers first.");return;
+        }
+        switching=true;
+        try{
+            var old=running;
+            old?.Cancel();
+            while(old!=null && running==old && !IsDisposed)await Task.Delay(20);
+            if(IsDisposed || lifetime.IsCancellationRequested)return;
+            if(next!=null)SavePeer(next);
+            peer=next;clock=lastStamp=0;lastDevice="";received=null;
+            seq=GetClipboardSequenceNumber();ui.Address.Clear();
+            Idle();RefreshUI();
+        }catch{Log("Could not change the selected Mac.");return;}
+        finally{switching=false;}
+        if(next==null){Reveal(false);await Discover(true);}
+        else await Start();
+    }
     async Task Start(Guid? expected=null)
     {
+        if(switching || running!=null)return;
         using var lifetime=new CancellationTokenSource();
         running=lifetime;var ct=lifetime.Token;
         ui.Forget.IsEnabled=ui.Address.IsEnabled=false;ui.Session.Content="Disconnect";ui.Pair.Content="Cancel";
         try{
             if(peer==null){
+                if(storeUnreadable){Log("Cannot read saved devices. Restart NearClip before pairing.");return;}
                 var raw=ui.Address.Text.Trim();
                 if(raw.StartsWith("tcp://",StringComparison.OrdinalIgnoreCase)) raw=raw[6..];
                 if(!Uri.TryCreate("tcp://"+raw,UriKind.Absolute,out var u) || u.Port is <1 or >65535 || u.UserInfo.Length>0){
@@ -97,6 +137,7 @@ sealed partial class Home : Form
                     Log("Compare both screens. Confirm only if the numbers match.");
                     return MessageBox.Show(this,$"Does the Mac show {digits[..3]}  {digits[3..]}?\n\nConfirm on both devices.","Pair Mac",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
                 },limit.Token,expected);
+                ct.ThrowIfCancellationRequested();
                 SavePeer(result);
                 peer=result;Log("Paired. The key is protected by your Windows account.");
                 await Task.Delay(900,ct);

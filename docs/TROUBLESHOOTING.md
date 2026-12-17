@@ -16,7 +16,7 @@ These steps follow [Apple's app-opening instructions](https://support.apple.com/
 
 1. Run NearClip 0.3 or later on both Macs.
 2. Allow NearClip under **System Settings → Privacy & Security → Local Network**, if that setting is available on your macOS version.
-3. If a Mac has a saved pairing, choose **Pair Another Mac…** in the menu bar (or **Change Mac…** in the sharing window) to make it available for a new pairing.
+3. If a Mac has a saved pairing, choose **Add Device…** in the menu bar to make it available for a new pairing.
 4. Click **Search Again**.
 5. If discovery still fails, open **Can’t see your Mac?** on both Macs. Enter one Mac's displayed address through **Connect by Address** on the other.
 
@@ -102,7 +102,7 @@ The existing pairing secret is preserved. For a new pairing, use 0.3 or later on
 
 ## Remove NearClip
 
-Quit the app, then move it from Applications to the Trash. To revoke the old pairing first, choose **Forget Paired Mac…** in the NearClip menu. This replaces the old secret with a new random secret and removes the saved peer address.
+Quit the app, then move it from Applications to the Trash. To revoke the old pairing first, choose **Forget Selected Device…** in the NearClip menu. This removes the selected key and address. Repeat for each saved computer you want to remove.
 
 To remove the remaining Keychain item, use Keychain Access to delete the item with service name `local.nearclip.pairing.v1`.
 

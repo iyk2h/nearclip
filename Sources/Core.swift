@@ -79,16 +79,16 @@ enum KeyStore {
         guard let (status, _) = try? run("check") else { return false }
         return status == 0
     }
-    static func load() throws -> String? {
+    static func loadCodes() throws -> [String] {
         let (status, data) = try run("load")
-        if status == 2 { return nil }
-        guard status == 0, data.count == 32, let code = String(data: data, encoding: .utf8) else {
+        if status == 2 { return [] }
+        guard status == 0, let codes = try? PairingKeys.decode(data) else {
             throw ClipError.invalid(ui("Couldn’t read the pairing from Keychain. Error %1$@", "\(status)"))
         }
-        return PairCode.format(try PairCode.normalize(code))
+        return codes
     }
-    static func save(_ code: String) throws {
-        let (status, _) = try run("save", input: Data(try PairCode.normalize(code).utf8))
+    static func saveCodes(_ codes: [String]) throws {
+        let (status, _) = try run("save", input: try PairingKeys.encode(codes))
         guard status == 0 else { throw ClipError.invalid(ui("Couldn’t save the pairing. Error %1$@", "\(status)")) }
     }
 }
@@ -335,4 +335,32 @@ struct InputFrameBuffer {
         else if offset > 0 { bytes = Data(bytes.dropFirst(offset)) }
         return frames
     }
+}
+
+// Legacy Keychain data is exactly one 32-byte record. Updating the single
+// item atomically keeps secrets out of preferences, logs and disk caches.
+enum PairingKeys {
+    static func encode(_ codes: [String]) throws -> Data {
+        guard (1...64).contains(codes.count) else { throw ClipError.invalid(ui("Save up to 64 devices. Forget a device to add another.")) }
+        let values = try codes.map(PairCode.normalize)
+        guard Set(values).count == values.count else { throw CocoaError(.fileWriteUnknown) }
+        return Data(values.joined().utf8)
+    }
+    static func decode(_ data: Data) throws -> [String] {
+        guard !data.isEmpty, data.count <= 2048, data.count % 32 == 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let values = try stride(from: 0, to: data.count, by: 32).map {
+            PairCode.format(try PairCode.normalize(String(decoding: data[$0..<$0+32], as: UTF8.self)))
+        }
+        guard try encode(values) == data else { throw CocoaError(.fileReadCorruptFile) }
+        return values
+    }
+}
+
+struct SavedComputer: Codable {
+    var name: String
+    var device: String?
+    var route: DirectPeer?
+    var port: UInt16
+    var consent: Data?
+    var layout: Data?
 }
