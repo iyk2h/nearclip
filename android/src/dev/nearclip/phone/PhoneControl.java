@@ -20,6 +20,7 @@ public final class PhoneControl extends AccessibilityService {
     static final String ACTION_STOP = "dev.nearclip.phone.STOP";
     private static final String CHANNEL_ID = "nearclip_session";
     private static final int NOTIFICATION_ID = 1001;
+    private static final String PREFS = "nearclip_pairing";
 
     static PhoneControl instance;
     static Runnable onStateChange;
@@ -30,18 +31,96 @@ public final class PhoneControl extends AccessibilityService {
     private WindowManager wm;
     private NotificationManager nm;
     private View pointer;
-    private boolean connected, connecting, active, held;
+    private boolean connected, connecting, active, held, autoReconnect = true;
+    private int reconnectAttempt;
+    private Runnable reconnectTask;
     private String connectedHost;
     private float x, y, sx, sy;
     private long downAt, scrollAt, hscrollAt;
 
     private final BroadcastReceiver sessionReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction()) || ACTION_STOP.equals(i.getAction())) {
-                stop();
+            String action = i.getAction();
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                disconnectSession(false);
+            } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                if (autoReconnect && hasSavedPairing() && !connected && !connecting) {
+                    reconnectAttempt = 0;
+                    scheduleReconnect(400);
+                }
+            } else if (ACTION_STOP.equals(action)) {
+                autoReconnect = false;
+                disconnectSession(false);
+                say(msg("연결 해제됨", "Disconnected"));
             }
         }
     };
+
+    boolean hasSavedPairing() {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String h = p.getString("host", "");
+        int port = p.getInt("port", 0);
+        String sec = p.getString("secret", "");
+        return !h.isEmpty() && port >= 1024 && port <= 65535 && !sec.isEmpty();
+    }
+
+    String savedHost() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getString("host", "");
+    }
+
+    boolean isAutoReconnectEnabled() { return autoReconnect; }
+
+    private String savedInvite() {
+        SharedPreferences p = getSharedPreferences(PREFS, MODE_PRIVATE);
+        String h = p.getString("host", "");
+        int port = p.getInt("port", 0);
+        String sec = p.getString("secret", "");
+        if (h.isEmpty() || port < 1024 || port > 65535 || sec.isEmpty()) return null;
+        return "NC1|" + h + "|" + port + "|" + sec;
+    }
+
+    private void savePairing(String invite) {
+        try {
+            String[] p = invite.split("[|]", -1);
+            if (p.length != 4) return;
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putString("host", p[1])
+                .putInt("port", Integer.parseInt(p[2]))
+                .putString("secret", p[3])
+                .apply();
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void clearSavedPairing() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear().apply();
+    }
+
+    private void cancelReconnect() {
+        if (reconnectTask != null) {
+            main.removeCallbacks(reconnectTask);
+            reconnectTask = null;
+        }
+    }
+
+    private void scheduleReconnect(long delayMs) {
+        cancelReconnect();
+        if (!autoReconnect || !hasSavedPairing()) return;
+        reconnectTask = () -> {
+            reconnectTask = null;
+            if (!autoReconnect || connected || connecting) return;
+            KeyguardManager km = getSystemService(KeyguardManager.class);
+            if (km != null && km.isKeyguardLocked()) return;
+            String invite = savedInvite();
+            if (invite != null) startConnection(invite);
+        };
+        main.postDelayed(reconnectTask, delayMs);
+    }
+
+    private long nextBackoffMs() {
+        int[] steps = {2000, 3000, 5000, 8000, 10000};
+        int idx = Math.min(reconnectAttempt++, steps.length - 1);
+        return steps[idx];
+    }
 
     static boolean ko() {
         return "ko".equalsIgnoreCase(Locale.getDefault().getLanguage());
@@ -65,11 +144,18 @@ public final class PhoneControl extends AccessibilityService {
         wm = getSystemService(WindowManager.class);
         nm = getSystemService(NotificationManager.class);
         ensureChannel();
-        status = msg("QR 스캔 준비됨", "Ready to scan");
+        status = hasSavedPairing()
+            ? msg("Mac(" + savedHost() + ") 재연결 준비됨", "Ready to reconnect to Mac (" + savedHost() + ")")
+            : msg("QR 스캔 준비됨", "Ready to scan");
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_USER_PRESENT);
         filter.addAction(ACTION_STOP);
         registerReceiver(sessionReceiver, filter, RECEIVER_NOT_EXPORTED);
         notifyUI();
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        if (hasSavedPairing() && (km == null || !km.isKeyguardLocked())) {
+            scheduleReconnect(400);
+        }
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {}
@@ -140,6 +226,28 @@ public final class PhoneControl extends AccessibilityService {
     }
 
     void stop() {
+        autoReconnect = false;
+        disconnectSession(false);
+    }
+
+    void reconnectSaved() {
+        String invite = savedInvite();
+        if (invite == null) return;
+        autoReconnect = true;
+        reconnectAttempt = 0;
+        cancelReconnect();
+        startConnection(invite);
+    }
+
+    void forget() {
+        autoReconnect = false;
+        clearSavedPairing();
+        disconnectSession(false);
+        say(msg("QR 스캔 준비됨", "Ready to scan"));
+    }
+
+    private void disconnectSession(boolean updateStatus) {
+        cancelReconnect();
         Socket old = socket;
         socket = null;
         if (old != null) try { old.close(); } catch (IOException ignored) {}
@@ -153,33 +261,55 @@ public final class PhoneControl extends AccessibilityService {
             pointer = null;
         }
         clearNotification();
-        status = msg("QR 스캔 준비됨", "Ready to scan");
-        notifyUI();
+        if (updateStatus) {
+            status = hasSavedPairing()
+                ? msg("Mac(" + savedHost() + ")과 연결 끊김", "Disconnected from Mac (" + savedHost() + ")")
+                : msg("QR 스캔 준비됨", "Ready to scan");
+            notifyUI();
+        } else {
+            notifyUI();
+        }
     }
 
     void connect(String invite) {
-        stop();
+        autoReconnect = true;
+        reconnectAttempt = 0;
+        cancelReconnect();
+        startConnection(invite);
+    }
+
+    private void startConnection(String invite) {
+        disconnectSession(false);
         String host = "";
         try { host = invite.split("[|]", -1)[1]; } catch (RuntimeException ignored) {}
         final String targetHost = host;
         Socket client = new Socket();
         socket = client;
         connecting = true;
-        status = msg("Mac에 연결 중…", "Connecting to Mac…");
+        status = msg("Mac(" + targetHost + ")에 연결 중…", "Connecting to Mac (" + targetHost + ")…");
         notifyUI();
         new Thread(() -> {
+            final boolean[] endedByPeer = {false};
             try (client) {
-                client.connect(Channel.address(invite), 5000);
+                client.connect(Channel.address(invite), 4500);
                 client.setSoTimeout(4500);
                 client.setTcpNoDelay(true);
                 DataInputStream input = new DataInputStream(client.getInputStream());
                 Channel link = new Channel(Base64.getDecoder().decode(invite.split("[|]")[3]), input, client.getOutputStream());
                 if (!"ready".equals(link.read(input))) throw new IOException();
                 main.post(() -> {
-                    if (client == socket) onConnected(targetHost);
+                    if (client == socket) {
+                        savePairing(invite);
+                        reconnectAttempt = 0;
+                        onConnected(targetHost);
+                    }
                 });
                 while (!client.isClosed()) {
                     String event = link.read(input);
+                    if ("bye".equals(event)) {
+                        endedByPeer[0] = true;
+                        break;
+                    }
                     if (!"ping".equals(event)) {
                         main.post(() -> { if (client == socket) handle(event); });
                     }
@@ -188,8 +318,16 @@ public final class PhoneControl extends AccessibilityService {
             } finally {
                 main.post(() -> {
                     if (client == socket) {
-                        stop();
-                        say(msg("연결이 끊어졌습니다. 다시 스캔해 연결하세요.", "Disconnected. Scan a code to reconnect."));
+                        disconnectSession(false);
+                        if (endedByPeer[0]) {
+                            autoReconnect = false;
+                            say(msg("Mac에서 연결을 해제했습니다.", "Disconnected by Mac."));
+                        } else if (autoReconnect && hasSavedPairing()) {
+                            say(msg("Mac(" + savedHost() + ") 재연결 대기 중…", "Waiting to reconnect to Mac (" + savedHost() + ")…"));
+                            scheduleReconnect(nextBackoffMs());
+                        } else {
+                            say(msg("연결이 끊어졌습니다.", "Disconnected."));
+                        }
                     }
                 });
             }

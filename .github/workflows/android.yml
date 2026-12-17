@@ -20,6 +20,11 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Build and verify Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           jar="$sdk/platforms/android-35/android.jar"
@@ -31,6 +36,13 @@ jobs:
             tools=$(ls -1d "$sdk"/build-tools/* | sort -V | tail -n 1)
           fi
           echo "Using ANDROID_JAR=$jar and ANDROID_BUILD_TOOLS=$tools"
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            mkdir -p build/android
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$PWD/build/android/release.jks"
+            chmod 600 "$PWD/build/android/release.jks"
+            export ANDROID_KEYSTORE="$PWD/build/android/release.jks"
+            trap 'rm -f "$PWD/build/android/release.jks"' EXIT
+          fi
           ANDROID_JAR="$jar" ANDROID_BUILD_TOOLS="$tools" bash android/build.sh
           mkdir -p dist
           cp build/android/NearClip-debug.apk dist/NearClip-Android.apk

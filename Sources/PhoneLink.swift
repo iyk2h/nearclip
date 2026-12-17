@@ -130,7 +130,7 @@ final class PhoneEditor: NSTextView {
 final class PhoneShortcut {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
-    private var held = false
+    private var lastToggle: TimeInterval = 0
     var toggle: () -> Void = {}
     var registered: Bool { hotKey != nil }
     func enable(_ value: Bool) {
@@ -138,12 +138,10 @@ final class PhoneShortcut {
         if !value {
             if let hotKey { UnregisterEventHotKey(hotKey) }
             if let handler { RemoveEventHandler(handler) }
-            hotKey = nil; handler = nil; held = false
+            hotKey = nil; handler = nil; lastToggle = 0
             return
         }
-        var events = [kEventHotKeyPressed,kEventHotKeyReleased].map {
-            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
-        }
+        var events = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))]
         let target = GetApplicationEventTarget()
         guard InstallEventHandler(target, { _,event,data in
             guard let event, let data else { return OSStatus(eventNotHandledErr) }
@@ -152,10 +150,12 @@ final class PhoneShortcut {
                                     nil, MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr,
                   id.signature == 0x4e435048, id.id == 3 else { return OSStatus(eventNotHandledErr) }
             let owner = Unmanaged<PhoneShortcut>.fromOpaque(data).takeUnretainedValue()
-            if GetEventKind(event) == UInt32(kEventHotKeyReleased) { owner.held = false }
-            else if !owner.held { owner.held = true; owner.toggle() }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - owner.lastToggle >= 0.25 else { return noErr }
+            owner.lastToggle = now
+            DispatchQueue.main.async { owner.toggle() }
             return noErr
-        }, 2, &events, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { return }
+        }, 1, &events, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { return }
         if RegisterEventHotKey(20, UInt32(controlKey | optionKey), EventHotKeyID(signature:0x4e435048,id:3),
                                target, 0, &hotKey) != noErr {
             if let handler { RemoveEventHandler(handler) }
@@ -221,13 +221,16 @@ private final class PhonePad: NSPanel {
         editor.finish(discard: true)
         positionPanel(on: NSScreen.main ?? main)
         previous = NSWorkspace.shared.frontmostApplication
+        NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
         NSApp.activate(ignoringOtherApps:true)
         orderFrontRegardless()
         makeKeyAndOrderFront(nil)
         if !isKeyWindow {
-            let deadline = Date().addingTimeInterval(0.15)
+            let deadline = Date().addingTimeInterval(0.30)
             while !isKeyWindow && Date() < deadline {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+                NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                orderFrontRegardless()
                 makeKeyAndOrderFront(nil)
             }
         }
@@ -396,6 +399,8 @@ private final class PhonePad: NSPanel {
 }
 
 final class PhoneLink: NSObject, NSWindowDelegate {
+    static let defaultPort: UInt16 = 52847
+    var persistPairing = true
     private(set) var inlineCode: NSImage?
     private(set) var inline = false
     var onFailure: ()->Void = {}
@@ -403,23 +408,99 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     var take: ()->Bool = { false }
     var releaseInput: ()->Void = {}
     private var listener: NWListener?
+    private var reconnectListener: NWListener?
     private var socket: NWConnection?
     private var invitation: NSWindow?
     private var pad: PhonePad?
     private var cipher: PhoneCipher?
     private var timer: Timer?
     private var pending = 0
+    private var suspended = false
     var speed = 1.0 { didSet { pad?.speed = speed } }
     func returnToMac() { pad?.relinquish(restore:true) }
     func control() -> Bool { connected && pad?.capture(explicit:true) == true }
     var running: Bool { listener != nil || socket != nil }
     var connected: Bool { cipher != nil }
+    private static var pairingURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("NearClip", isDirectory: true)
+            .appendingPathComponent("android-pairing.key")
+    }
+    private func loadSavedSecret() -> Data? {
+        guard persistPairing, let url = Self.pairingURL,
+              let text = try? String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+              let data = Data(base64Encoded: text), data.count == 32 else { return nil }
+        return data
+    }
+    private func saveSecret(_ secret: Data) {
+        guard persistPairing, secret.count == 32, let url = Self.pairingURL else { return }
+        let dir = url.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? Data(secret.base64EncodedString().utf8).write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+    private func clearSavedSecret() {
+        guard persistPairing, let url = Self.pairingURL else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+    func listenForSaved() {
+        guard persistPairing, !suspended, !connected, listener == nil, reconnectListener == nil,
+              let secret = loadSavedSecret(),
+              let fixedPort = NWEndpoint.Port(rawValue: Self.defaultPort) else { return }
+        guard let server = try? NWListener(using: .tcp, on: fixedPort) else { return }
+        reconnectListener = server
+        server.stateUpdateHandler = { [weak self, weak server] state in
+            guard let self, let server, self.reconnectListener === server else { return }
+            if case .failed = state {
+                server.cancel()
+                self.reconnectListener = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                    self?.listenForSaved()
+                }
+            }
+        }
+        server.newConnectionHandler = { [weak self, weak server] client in
+            guard let self, let server, self.reconnectListener === server, self.socket == nil else { client.cancel(); return }
+            self.handleIncoming(client, secret: secret, fromQR: false)
+        }
+        server.start(queue: .main)
+    }
+    private func handleIncoming(_ client: NWConnection, secret: Data, fromQR: Bool) {
+        self.socket = client
+        let challenge = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
+        let session = PhoneCipher(secret:secret,challenge:challenge)
+        client.start(queue:.main)
+        client.send(content:challenge, completion:.contentProcessed { _ in })
+        DispatchQueue.main.asyncAfter(deadline:.now()+5) { [weak self, weak client] in
+            guard let self, let client, self.socket === client, !self.connected else { return }
+            self.socket = nil; client.cancel()
+        }
+        client.receive(minimumIncompleteLength:32, maximumLength:32) { [weak self,weak client] data,_,_,error in
+            guard let self, let client, self.socket === client else { return }
+            guard error == nil, let data, session.accepts(data) else { self.socket=nil; client.cancel(); return }
+            if fromQR { self.saveSecret(secret) }
+            self.startControl(client,session)
+        }
+    }
     func open(address: String, inline: Bool = false) throws {
-        stop()
+        suspended = false
+        stop(resumeSaved: false)
+        reconnectListener?.cancel(); reconnectListener = nil
         let secret = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
-        let params = NWParameters.tcp
-        params.requiredLocalEndpoint = .hostPort(host:.init(address),port:.any)
-        let server = try NWListener(using:params)
+        let preferred = NWParameters.tcp
+        if let fixedPort = NWEndpoint.Port(rawValue: Self.defaultPort) {
+            preferred.requiredLocalEndpoint = .hostPort(host:.init(address), port:fixedPort)
+        } else {
+            preferred.requiredLocalEndpoint = .hostPort(host:.init(address), port:.any)
+        }
+        let server: NWListener
+        if let bound = try? NWListener(using: preferred) {
+            server = bound
+        } else {
+            let fallback = NWParameters.tcp
+            fallback.requiredLocalEndpoint = .hostPort(host:.init(address), port:.any)
+            server = try NWListener(using: fallback)
+        }
         self.inline = inline
         listener = server
         server.stateUpdateHandler = { [weak self,weak server] state in
@@ -434,20 +515,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         }
         server.newConnectionHandler = { [weak self,weak server] client in
             guard let self, let server, self.listener === server, self.socket == nil else { client.cancel(); return }
-            self.socket = client
-            let challenge = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
-            let session = PhoneCipher(secret:secret,challenge:challenge)
-            client.start(queue:.main)
-            client.send(content:challenge, completion:.contentProcessed { _ in })
-            DispatchQueue.main.asyncAfter(deadline:.now()+5) { [weak self, weak client] in
-                guard let self, let client, self.socket === client, !self.connected else { return }
-                self.socket = nil; client.cancel()
-            }
-            client.receive(minimumIncompleteLength:32, maximumLength:32) { [weak self,weak client] data,_,_,error in
-                guard let self, let client, self.socket === client else { return }
-                guard error == nil, let data, session.accepts(data) else { self.socket=nil; client.cancel(); return }
-                self.startControl(client,session)
-            }
+            self.handleIncoming(client, secret: secret, fromQR: true)
         }
         server.start(queue:.main); onChange()
         DispatchQueue.main.asyncAfter(deadline:.now()+120) { [weak self,weak server] in
@@ -503,7 +571,8 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     }
     func windowWillClose(_ notification: Notification) { if notification.object as? NSWindow === invitation { stop() } }
     private func startControl(_ client:NWConnection,_ session:PhoneCipher) {
-        listener?.cancel(); listener=nil; invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
+        listener?.cancel(); listener=nil; reconnectListener?.cancel(); reconnectListener=nil
+        invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
         inlineCode=nil; inline=false
         cipher=session
         let pad = PhonePad(contentRect:.zero,styleMask:[.borderless],backing:.buffered,defer:false)
@@ -526,11 +595,34 @@ final class PhoneLink: NSObject, NSWindowDelegate {
             if error != nil { self.stop() }
         })
     }
-    func stop() {
+    func disconnectByUser() {
+        if let client = socket, cipher != nil, let bytes = try? cipher?.seal("bye") {
+            let disconnecting = client
+            cipher = nil; pending = 0; timer?.invalidate(); timer = nil
+            pad?.relinquish(); pad?.orderOut(nil); pad = nil
+            socket = nil
+            listener?.cancel(); listener = nil
+            invitation?.delegate = nil; invitation?.orderOut(nil); invitation = nil
+            disconnecting.send(content: bytes, completion: .contentProcessed { _ in
+                disconnecting.cancel()
+            })
+            onChange()
+            listenForSaved()
+            return
+        }
+        stop()
+    }
+    func suspend() {
+        suspended = true
+        stop(resumeSaved: false)
+        reconnectListener?.cancel(); reconnectListener = nil
+    }
+    func stop(resumeSaved: Bool = true) {
         inlineCode=nil; inline=false
         cipher=nil; pending=0; timer?.invalidate(); timer=nil
         pad?.relinquish(); pad?.orderOut(nil); pad=nil
         invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
         socket?.cancel(); socket=nil; listener?.cancel(); listener=nil; onChange()
+        if resumeSaved && !suspended { listenForSaved() }
     }
 }

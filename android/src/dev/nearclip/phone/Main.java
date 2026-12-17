@@ -35,7 +35,7 @@ public class Main extends Activity {
     FrameLayout previewBox;
     TextureView preview;
     TextView statusPill, updateBtn, accessTitle, accessBody, connectTitle, connectHint, connectedIpView;
-    Button accessBtn, scanBtn, disconnectBtn;
+    Button accessBtn, reconnectBtn, scanBtn, forgetBtn, disconnectBtn;
     LinearLayout accessCard, connectCard, disconnectedPanel, connectedPanel;
     boolean dark, ko;
     int cBg, cSurface, cSurfaceAlt, cBorder, cText, cMuted, cAccent, cAccentText, cAccentSoft, cGood, cGoodSoft, cDanger, cDangerSoft;
@@ -321,6 +321,19 @@ public class Main extends Activity {
         });
         disconnectedPanel.addView(previewBox, lp(-1, dp(260), 0, 0, 0, 14));
 
+        reconnectBtn = makeButton(
+            tr("저장된 Mac에 다시 연결", "Reconnect to Saved Mac"),
+            cAccent, cAccentText, 0,
+            v -> {
+                if (PhoneControl.instance != null) {
+                    PhoneControl.instance.reconnectSaved();
+                    refresh();
+                }
+            }
+        );
+        reconnectBtn.setVisibility(View.GONE);
+        disconnectedPanel.addView(reconnectBtn, lp(-1, dp(52), 0, 0, 0, 10));
+
         scanBtn = makeButton(
             tr("Mac QR 코드 스캔", "Scan Mac QR Code"),
             cAccent, cAccentText, 0,
@@ -342,6 +355,19 @@ public class Main extends Activity {
             }
         );
         disconnectedPanel.addView(scanBtn, lp(-1, dp(52), 0, 0, 0, 0));
+
+        forgetBtn = makeButton(
+            tr("저장된 Mac 삭제", "Forget Saved Mac"),
+            cSurfaceAlt, cDanger, cBorder,
+            v -> {
+                if (PhoneControl.instance != null) {
+                    PhoneControl.instance.forget();
+                    refresh();
+                }
+            }
+        );
+        forgetBtn.setVisibility(View.GONE);
+        disconnectedPanel.addView(forgetBtn, lp(-1, dp(44), 0, 10, 0, 0));
 
         // Connected state panel
         connectedPanel = new LinearLayout(this);
@@ -451,12 +477,28 @@ public class Main extends Activity {
             connectedPanel.setVisibility(View.VISIBLE);
             connectCard.setBackground(roundedBg(cSurface, cAccent, 1, 20));
         } else {
-            connectTitle.setText(svcOn ? tr("2. Mac QR 코드 스캔", "2. Scan Mac QR Code") : tr("2. Mac 연결", "2. Connect to Mac"));
+            boolean saved = svcOn && svc.hasSavedPairing();
+            connectTitle.setText(svcOn ? (saved ? tr("2. 저장된 Mac 연결", "2. Reconnect or Scan") : tr("2. Mac QR 코드 스캔", "2. Scan Mac QR Code")) : tr("2. Mac 연결", "2. Connect to Mac"));
             disconnectedPanel.setVisibility(View.VISIBLE);
             connectedPanel.setVisibility(View.GONE);
             connectCard.setBackground(roundedBg(cSurface, cBorder, 1, 20));
+            reconnectBtn.setVisibility(saved ? View.VISIBLE : View.GONE);
+            forgetBtn.setVisibility(saved ? View.VISIBLE : View.GONE);
+            if (saved) {
+                String sh = svc.savedHost();
+                reconnectBtn.setText(isConnecting
+                    ? tr("Mac(" + sh + ")에 연결 중…", "Connecting to " + sh + "…")
+                    : tr("저장된 Mac(" + sh + ")에 연결", "Reconnect to Mac (" + sh + ")"));
+                reconnectBtn.setEnabled(!isConnecting);
+                reconnectBtn.setAlpha(isConnecting ? 0.55f : 1f);
+                scanBtn.setBackground(roundedBg(cSurfaceAlt, cBorder, 1, 14));
+                scanBtn.setTextColor(cText);
+            } else {
+                scanBtn.setBackground(roundedBg(cAccent, 0, 0, 14));
+                scanBtn.setTextColor(cAccentText);
+            }
             boolean open = previewBox.getVisibility() == View.VISIBLE;
-            scanBtn.setText(open ? tr("카메라 닫기", "Close Camera") : tr("Mac QR 코드 스캔", "Scan Mac QR Code"));
+            scanBtn.setText(open ? tr("카메라 닫기", "Close Camera") : (saved ? tr("다른 Mac QR 스캔", "Scan Another Mac") : tr("Mac QR 코드 스캔", "Scan Mac QR Code")));
             scanBtn.setEnabled(!isConnecting);
             scanBtn.setAlpha(isConnecting ? 0.55f : 1f);
         }
@@ -578,6 +620,10 @@ public class Main extends Activity {
     @Override protected void onResume() {
         super.onResume();
         PhoneControl.onStateChange = () -> runOnUiThread(this::refresh);
+        PhoneControl svc = PhoneControl.instance;
+        if (svc != null && svc.hasSavedPairing() && !svc.isConnected() && !svc.isConnecting() && svc.isAutoReconnectEnabled()) {
+            svc.reconnectSaved();
+        }
         refresh();
     }
 

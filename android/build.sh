@@ -25,8 +25,12 @@ jar cf "$temp/classes.jar" -C "$temp/classes" .
 "$tools/d8" --min-api 33 --lib "$sdk" --output "$temp" "$temp/classes.jar" "$out/zxing.jar"
 (cd "$temp" && zip -q base.apk classes.dex)
 "$tools/zipalign" -f 4 "$temp/base.apk" "$temp/aligned.apk"
-if [[ ! -f "$out/debug.jks" ]]; then
-  keytool -genkeypair -alias debug -keyalg RSA -keysize 2048 -keystore "$out/debug.jks" -storepass android -validity 3650 -dname "CN=NearClip Local Debug"
+ks="${ANDROID_KEYSTORE:-$out/debug.jks}"
+ks_pass="${ANDROID_KEYSTORE_PASSWORD:-android}"
+ks_alias="${ANDROID_KEY_ALIAS:-debug}"
+key_pass="${ANDROID_PASSWORD:-${ANDROID_KEY_PASSWORD:-$ks_pass}}"
+if [[ ! -f "$ks" ]]; then
+  keytool -genkeypair -alias "$ks_alias" -keyalg RSA -keysize 2048 -keystore "$ks" -storepass "$ks_pass" -keypass "$key_pass" -validity 3650 -dname "CN=NearClip Local Debug"
 fi
-"$tools/apksigner" sign --ks "$out/debug.jks" --ks-pass pass:android --out "$out/NearClip-debug.apk" "$temp/aligned.apk"
+"$tools/apksigner" sign --ks "$ks" --ks-key-alias "$ks_alias" --ks-pass "pass:$ks_pass" --key-pass "pass:$key_pass" --out "$out/NearClip-debug.apk" "$temp/aligned.apk"
 "$tools/apksigner" verify --verbose "$out/NearClip-debug.apk"

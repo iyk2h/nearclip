@@ -101,15 +101,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var androidRow: NSStackView!
     private var previousQRSharing: NSWindow.SharingType?
     @objc private func connectPhone() {
+        if phone.connected { phone.disconnectByUser(); return }
         if phone.running { phone.stop(); return }
         guard enabled, !mouse.active, !updateWorkInProgress else { alert(ui("Return control and resume sharing first.")); return }
         guard let address = preview ? "127.0.0.1" : Self.localLANIPv4Address() else { alert(ui("Connect this Mac to a local network first.")); return }
-        phone.take = { [weak self] in
-            guard let self, self.enabled, !self.mouse.active, self.pairing?.busy != true, self.verificationAlert == nil, !self.awaitingWake,
-                  !self.updateWorkInProgress, !self.files.busy, !self.dragImages.busy else { return false }
-            self.setPhoneControl(true); return true
-        }
-        phone.releaseInput = { [weak self] in self?.setPhoneControl(false) }
         let inline = access.isOpen && window.isVisible
         if inline { renewInvitation() }
         do { try phone.open(address:address, inline:inline) } catch { alert(error.localizedDescription) }
@@ -690,6 +685,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             presentAtLaunch(afterIdleUpdate: (0...120).contains(sinceRestart))
             #endif
             restartTransport(); startPairing(); sync.start(); files.startTimer(); dragImages.startTimer()
+            phone.listenForSaved()
             #if NEARCLIP_DIAGNOSTICS
             if let index = CommandLine.arguments.firstIndex(of: "--pair-with"), CommandLine.arguments.count > index + 3,
                let port = UInt16(CommandLine.arguments[index + 2]) {
@@ -718,7 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     func applicationWillTerminate(_ notification: Notification) {
         terminating = true
-        phone.stop()
+        phone.suspend()
         idleInstallTimer?.invalidate(); idleInstaller.cancel(hostQuitting: true)
         progressDelay?.invalidate(); updateTimer?.invalidate(); updateChecker.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -754,6 +750,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phoneControlMenu = item(ui("Control Android"), #selector(controlAndroid), menu:menu)
         phoneControlMenu?.isHidden = true
         phoneItem = item(ui("Connect Android…"), #selector(connectPhone), menu:menu)
+        phone.persistPairing = !preview
+        phone.take = { [weak self] in
+            guard let self, self.enabled, !self.mouse.active, self.pairing?.busy != true, self.verificationAlert == nil, !self.awaitingWake,
+                  !self.updateWorkInProgress, !self.files.busy, !self.dragImages.busy else { return false }
+            self.setPhoneControl(true); return true
+        }
+        phone.releaseInput = { [weak self] in self?.setPhoneControl(false) }
         phone.onFailure = { [weak self] in self?.alert(ui("Could not start Android pairing. Check your network and try again.")) }
         phone.onChange = { [weak self] in
             guard let self else { return }
