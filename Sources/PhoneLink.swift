@@ -201,23 +201,140 @@ private final class PhonePad: NSPanel {
     private var trackpadAccX = 0.0, trackpadAccY = 0.0
     private var lastTrackpadSent: TimeInterval = 0
     private var keyMonitor: Any?
+    private var mouseTap: CFMachPort?
+    private var mouseTapSource: CFRunLoopSource?
     private let editor = PhoneEditor(frame:.zero)
     private var previous: NSRunningApplication?
     override var canBecomeKey: Bool { true }
-    private func positionPanel(on screen: NSScreen) {
-        let union = NSScreen.screens.reduce(screen.frame) { $0.union($1.frame) }
-        setFrame(union, display: true)
+    private func positionPanel(on screen: NSScreen, fullscreen: Bool) {
+        if fullscreen {
+            let union = NSScreen.screens.reduce(screen.frame) { $0.union($1.frame) }
+            setFrame(union, display: true)
+            backgroundColor = NSColor(white: 0, alpha: 0.005)
+            contentView?.layer?.backgroundColor = NSColor(white: 0, alpha: 0.005).cgColor
+        } else {
+            let vf = screen.visibleFrame
+            setFrame(CGRect(x: vf.midX - 2, y: vf.midY - 2, width: 4, height: 4), display: true)
+            backgroundColor = .clear
+            contentView?.layer?.backgroundColor = NSColor.clear.cgColor
+        }
         editor.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
+    }
+    private func installMouseTap() -> Bool {
+        if mouseTap != nil { return true }
+        let types: [CGEventType] = [
+            .mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+            .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged,
+            .otherMouseDragged, .scrollWheel
+        ]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .defaultTap,
+            eventsOfInterest: mask,
+            callback: { _, type, event, context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                return MainActor.assumeIsolated {
+                    Unmanaged<PhonePad>.fromOpaque(context).takeUnretainedValue().handleTapEvent(type, event)
+                }
+            },
+            userInfo: Unmanaged.passUnretained(self).toOpaque()
+        ) else {
+            return false
+        }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        mouseTap = tap
+        mouseTapSource = source
+        return true
+    }
+    private func removeMouseTap() {
+        if let mouseTap {
+            CGEvent.tapEnable(tap: mouseTap, enable: false)
+            CFMachPortInvalidate(mouseTap)
+        }
+        if let mouseTapSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), mouseTapSource, .commonModes)
+        }
+        mouseTap = nil
+        mouseTapSource = nil
+    }
+    private func handleTapEvent(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let mouseTap { CGEvent.tapEnable(tap: mouseTap, enable: true) }
+            return Unmanaged.passUnretained(event)
+        }
+        guard captured else { return Unmanaged.passUnretained(event) }
+        switch type {
+        case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            let dx = event.getDoubleValueField(.mouseEventDeltaX)
+            let dy = event.getDoubleValueField(.mouseEventDeltaY)
+            if let motion = movement.move(dx, dy, speed: speed) { send(motion) }
+            if let target = captureTarget { _ = CGWarpMouseCursorPosition(target) }
+            return nil
+        case .leftMouseDown:
+            editor.finish(); send("down")
+            return nil
+        case .leftMouseUp:
+            send("up")
+            return nil
+        case .rightMouseDown:
+            editor.finish(); send("back")
+            return nil
+        case .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            return nil
+        case .scrollWheel:
+            if let ns = NSEvent(cgEvent: event) { handleScroll(ns) }
+            return nil
+        default:
+            return Unmanaged.passUnretained(event)
+        }
+    }
+    private func handleScroll(_ event: NSEvent) {
+        if event.hasPreciseScrollingDeltas {
+            guard event.momentumPhase.isEmpty else { return }
+            if event.phase == .began {
+                trackpadScrolling = true; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
+                send("scroll_start")
+            }
+            trackpadAccX += event.scrollingDeltaX
+            trackpadAccY += event.scrollingDeltaY
+            let ended = event.phase == .ended || event.phase == .cancelled
+            if ended {
+                let dx = Int(trackpadAccX.rounded()), dy = Int(trackpadAccY.rounded())
+                if trackpadScrolling {
+                    if abs(dx) >= 1 || abs(dy) >= 1 { send("scroll_move \(dx) \(dy)") }
+                    send("scroll_end")
+                }
+                trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
+            } else {
+                if !trackpadScrolling && (abs(trackpadAccX) >= 2 || abs(trackpadAccY) >= 2) {
+                    trackpadScrolling = true
+                    send("scroll_start")
+                }
+                let now = event.timestamp
+                if trackpadScrolling && (abs(trackpadAccX) >= 2 || abs(trackpadAccY) >= 2) && now - lastTrackpadSent >= 0.028 {
+                    let dx = Int(trackpadAccX.rounded()), dy = Int(trackpadAccY.rounded())
+                    send("scroll_move \(dx) \(dy)")
+                    trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = now
+                }
+            }
+        } else {
+            let dy = Int((event.scrollingDeltaY * 12).rounded())
+            let dx = Int((event.scrollingDeltaX * 12).rounded())
+            if abs(dy) >= abs(dx), abs(dy) >= 4 { send("scroll \(dy)") }
+            else if abs(dx) >= 4 { send("hscroll \(dx)") }
+        }
     }
     func arm() {
         guard let screen = NSScreen.main, let view = contentView else { return }
-        positionPanel(on: screen)
         isOpaque = false
-        backgroundColor = NSColor(white: 0, alpha: 0.005)
         hasShadow = false
         ignoresMouseEvents = false
         view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(white: 0, alpha: 0.005).cgColor
+        positionPanel(on: screen, fullscreen: false)
         editor.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
         editor.isRichText = false; editor.drawsBackground = false
         editor.isAutomaticSpellingCorrectionEnabled = false
@@ -248,7 +365,8 @@ private final class PhonePad: NSPanel {
         guard NSEvent.pressedMouseButtons == 0, let main = NSScreen.screens.first, take() else { return false }
         editor.finish(discard: true)
         let activeScreen = NSScreen.main ?? main
-        positionPanel(on: activeScreen)
+        let hasTap = installMouseTap()
+        positionPanel(on: activeScreen, fullscreen: !hasTap)
         previous = NSWorkspace.shared.frontmostApplication
         orderFrontRegardless()
         makeKeyAndOrderFront(nil)
@@ -263,6 +381,7 @@ private final class PhonePad: NSPanel {
         NSApp.activate(ignoringOtherApps: true)
         guard isKeyWindow, makeFirstResponder(editor) else {
             NSLog("NearClip PhonePad.capture failed: isKeyWindow=\(isKeyWindow)")
+            removeMouseTap()
             orderOut(nil); releaseInput(); return false
         }
         editor.inputContext?.activate()
@@ -271,10 +390,11 @@ private final class PhonePad: NSPanel {
         let target = CGPoint(x: vf.midX, y: main.frame.maxY - vf.midY)
         captureTarget = target
         _ = CGWarpMouseCursorPosition(target)
-        guard CGAssociateMouseAndMouseCursorPosition(0) == .success else {
-            NSLog("NearClip PhonePad.capture failed: CGAssociateMouseAndMouseCursorPosition failed")
+        let associated = CGAssociateMouseAndMouseCursorPosition(0) == .success
+        if !associated && !hasTap {
+            NSLog("NearClip PhonePad.capture failed: CGAssociateMouseAndMouseCursorPosition failed and no tap")
             if explicit, let original { CGWarpMouseCursorPosition(original) }
-            captureTarget = nil; orderOut(nil); releaseInput(); return false
+            removeMouseTap(); captureTarget = nil; orderOut(nil); releaseInput(); return false
         }
         returnPoint = original
         movement = PhoneMovement()
@@ -291,6 +411,7 @@ private final class PhonePad: NSPanel {
     override func resignKey() { super.resignKey(); relinquish() }
     func relinquish(restore: Bool = false) {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
+        removeMouseTap()
         guard captured else { return }
         editor.finish(discard: !restore)
         if trackpadScrolling {
@@ -392,50 +513,25 @@ private final class PhonePad: NSPanel {
         guard captured else { super.sendEvent(event); return }
         switch event.type {
         case .mouseMoved,.leftMouseDragged:
+            guard mouseTap == nil else { return }
             if let motion = movement.move(event.deltaX, event.deltaY, speed:speed) { send(motion) }
             if let target = captureTarget, let loc = CGEvent(source: nil)?.location,
                abs(loc.x - target.x) > 1.5 || abs(loc.y - target.y) > 1.5 {
                 _ = CGWarpMouseCursorPosition(target)
                 _ = CGAssociateMouseAndMouseCursorPosition(0)
             }
-        case .leftMouseDown: editor.finish(); send("down")
-        case .leftMouseUp: send("up")
-        case .rightMouseDown: editor.finish(); send("back")
+        case .leftMouseDown:
+            guard mouseTap == nil else { return }
+            editor.finish(); send("down")
+        case .leftMouseUp:
+            guard mouseTap == nil else { return }
+            send("up")
+        case .rightMouseDown:
+            guard mouseTap == nil else { return }
+            editor.finish(); send("back")
         case .scrollWheel:
-            if event.hasPreciseScrollingDeltas {
-                guard event.momentumPhase.isEmpty else { return }
-                if event.phase == .began {
-                    trackpadScrolling = true; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
-                    send("scroll_start")
-                }
-                trackpadAccX += event.scrollingDeltaX
-                trackpadAccY += event.scrollingDeltaY
-                let ended = event.phase == .ended || event.phase == .cancelled
-                if ended {
-                    let dx = Int(trackpadAccX.rounded()), dy = Int(trackpadAccY.rounded())
-                    if trackpadScrolling {
-                        if abs(dx) >= 1 || abs(dy) >= 1 { send("scroll_move \(dx) \(dy)") }
-                        send("scroll_end")
-                    }
-                    trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
-                } else {
-                    if !trackpadScrolling && (abs(trackpadAccX) >= 2 || abs(trackpadAccY) >= 2) {
-                        trackpadScrolling = true
-                        send("scroll_start")
-                    }
-                    let now = event.timestamp
-                    if trackpadScrolling && (abs(trackpadAccX) >= 2 || abs(trackpadAccY) >= 2) && now - lastTrackpadSent >= 0.028 {
-                        let dx = Int(trackpadAccX.rounded()), dy = Int(trackpadAccY.rounded())
-                        send("scroll_move \(dx) \(dy)")
-                        trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = now
-                    }
-                }
-            } else {
-                let dy = Int((event.scrollingDeltaY * 12).rounded())
-                let dx = Int((event.scrollingDeltaX * 12).rounded())
-                if abs(dy) >= abs(dx), abs(dy) >= 4 { send("scroll \(dy)") }
-                else if abs(dx) >= 4 { send("hscroll \(dx)") }
-            }
+            guard mouseTap == nil else { return }
+            handleScroll(event)
         case .keyDown:
             if event.keyCode == 53 {
                 if event.modifierFlags.contains(.option) { relinquish(restore:true) }
