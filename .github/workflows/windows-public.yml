@@ -108,11 +108,11 @@ jobs:
           dotnet publish windows/NearClip.csproj -r win-x64 --self-contained true -p:Version=0.1.2.9 -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -c Release -o candidate
           if ($LASTEXITCODE) {throw "Publish failed"}
           ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE -Candidate candidate/NearClip.exe
-      - name: Upgrade the published Preview 10 to Preview 11
-        if: matrix.test == 'released-upgrade' && env.PREVIEW == '11'
+      - name: Upgrade the published Preview 11 to Preview 12
+        if: matrix.test == 'released-upgrade' && env.PREVIEW == '12'
         run: |
-          curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.9-preview10/NearClip.exe -o previous.exe
-          if ($LASTEXITCODE -or (Get-FileHash previous.exe).Hash -ne '6f859970d19a4a839636c8d326627fbf92334ab6648f09aed27cdd44ce02e331') { throw 'Preview 10 mismatch' }
+          curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.10-preview11/NearClip.exe -o previous.exe
+          if ($LASTEXITCODE -or (Get-FileHash previous.exe).Hash -ne 'dd9a103cd8d95f41c4638ce415ab1c4ba6408ae5f520342f3de1b92f03d63f1c') { throw 'Preview 11 mismatch' }
           ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE -Candidate previous.exe
       - name: Verify Preview 3 migration and documented manual fallback
         if: matrix.test == 'released-upgrade' && env.PREVIEW == '4'
