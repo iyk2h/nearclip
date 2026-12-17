@@ -452,7 +452,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private var preferencesForget: NSButton!
     private var unpairedView: NSView!
-    private var hideSetupAfterAuthentication = false
     private var confirmingForget = false
     private var sendButton: NSButton!
     private var menuSend: NSMenuItem!
@@ -1394,14 +1393,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func presentAtLaunch(afterIdleUpdate: Bool) {
         if access.needsInitialSetup && !afterIdleUpdate {
             showWindow()
-            hideSetupAfterAuthentication = true
         }
     }
 
     private func completedPairing() {
         access.didPair()
         discoveryDeadline?.invalidate()
-        hideSetupAfterAuthentication = true
     }
 
     private func updateConnectedMacs(_ names: [String]) {
@@ -1413,13 +1410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
 
             access.didAuthenticate()
             if !access.isOpen { pairing?.endDiscovery() }
-            if hideSetupAfterAuthentication {
-                hideSetupAfterAuthentication = false
-                if window.attachedSheet == nil {
-                    window.orderOut(nil)
-                    if !preferencesWindow.isVisible { NSApp.setActivationPolicy(.accessory) }
-                }
-            }
+
         }
         refresh()
     }
@@ -1486,7 +1477,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         statusItem?.button?.setAccessibilityLabel("NearClip · " + (transferTooltip ?? menuText))
     }
     @objc private func showWindow() {
-        hideSetupAfterAuthentication = false
         if headlessDiagnostics {
             NSApp.setActivationPolicy(.accessory)
             window?.setFrameOrigin(NSPoint(x: -10000, y: -10000)); window?.orderFront(nil)
@@ -1611,7 +1601,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             }
             clearTransfers(); mouse.stop(); code = incoming; pendingRoute = nil; pairedName = nil; pairedDevice = nil; pairedInputDevice = nil
             access = PairingAccess(hasTrustedPeer: false, previouslyPaired: true)
-            hideSetupAfterAuthentication = false
             discoveryDeadline?.invalidate()
             pairing?.stop(); pairing?.invitationDeadline = nil
             sync?.resetSession(); peers = []
@@ -2039,9 +2028,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             require(window.isVisible && access.needsInitialSetup, "first use opens pairing")
             completedPairing()
             updateConnectedMacs([])
-            require(window.isVisible, "setup waits for authenticated transport before hiding")
+            require(window.isVisible, "setup remains visible during authentication")
             updateConnectedMacs(["Desk Mac"])
-            require(!window.isVisible && !hideSetupAfterAuthentication, "successful pairing returns to the menu bar")
+            require(window.isVisible, "successful pairing keeps the device list visible")
+            access.open()
+            completedPairing()
+            updateConnectedMacs(["Second PC"])
+            require(window.isVisible && pairedName == "Second PC", "adding a PC keeps the same window open")
             showWindow()
             updateConnectedMacs([]); updateConnectedMacs(["Desk Mac"])
             require(window.isVisible, "ordinary reconnection preserves a manually opened window")
