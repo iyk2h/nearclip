@@ -51,6 +51,7 @@ struct PhoneMovement {
 // AppKit owns the marked range. Only commits cross the wire, never partial jamo.
 final class PhoneEditor: NSTextView {
     var emit: (String) -> Void = { _ in }
+    var emitCompose: (String) -> Void = { _ in }
     var composing: (Bool) -> Void = { _ in }
     private var clearing = false
     private func commit(_ value: String) {
@@ -60,7 +61,16 @@ final class PhoneEditor: NSTextView {
     }
     override func setMarkedText(_ value: Any, selectedRange: NSRange, replacementRange: NSRange) {
         super.setMarkedText(value, selectedRange:selectedRange, replacementRange:replacementRange)
-        composing(hasMarkedText())
+        let marked = hasMarkedText()
+        composing(marked)
+        if marked {
+            let normalized = string.precomposedStringWithCanonicalMapping
+            if normalized.utf8.count <= 1500 {
+                emitCompose("compose " + Data(normalized.utf8).base64EncodedString())
+            }
+        } else {
+            emitCompose("compose")
+        }
     }
     override func insertText(_ value: Any, replacementRange: NSRange) {
         guard !clearing else { return }
@@ -89,13 +99,25 @@ final class PhoneEditor: NSTextView {
         let pending = string
         clearBuffer()
         inputContext?.discardMarkedText()
-        if !discard { commit(pending) }
+        if discard { emitCompose("compose") }
+        else { commit(pending) }
     }
     override func doCommand(by selector: Selector) {
         switch selector {
         case #selector(deleteBackward(_:)):
-            if hasMarkedText() { super.deleteBackward(nil); composing(hasMarkedText()) }
-            else { emit("delete") }
+            if hasMarkedText() {
+                super.deleteBackward(nil)
+                let marked = hasMarkedText()
+                composing(marked)
+                if marked {
+                    let normalized = string.precomposedStringWithCanonicalMapping
+                    emitCompose("compose " + Data(normalized.utf8).base64EncodedString())
+                } else {
+                    emitCompose("compose")
+                }
+            } else {
+                emit("delete")
+            }
         case #selector(deleteForward(_:)):
             finish(); emit("key fdel")
         case #selector(insertNewline(_:)): finish(); emit("return")
@@ -210,7 +232,12 @@ private final class PhonePad: NSPanel {
             guard let self, self.captured else { return }
             self.send(event)
         }
+        editor.emitCompose = { [weak self] event in
+            guard let self, self.captured else { return }
+            self.send(event)
+        }
         view.addSubview(editor)
+        isFloatingPanel = true; becomesKeyOnlyIfNeeded = false
         level = .floating; hidesOnDeactivate = false; acceptsMouseMovedEvents = true
         collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
     }
@@ -220,15 +247,12 @@ private final class PhonePad: NSPanel {
         editor.finish(discard: true)
         positionPanel(on: NSScreen.main ?? main)
         previous = NSWorkspace.shared.frontmostApplication
-        NSRunningApplication.current.activate(options: .activateAllWindows)
-        NSApp.activate(ignoringOtherApps:true)
         orderFrontRegardless()
         makeKeyAndOrderFront(nil)
         if !isKeyWindow {
-            let deadline = Date().addingTimeInterval(0.30)
+            let deadline = Date().addingTimeInterval(0.10)
             while !isKeyWindow && Date() < deadline {
                 RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-                NSRunningApplication.current.activate(options: .activateAllWindows)
                 orderFrontRegardless()
                 makeKeyAndOrderFront(nil)
             }
@@ -277,7 +301,7 @@ private final class PhonePad: NSPanel {
             else if let frame = screen?.visibleFrame, let main = NSScreen.screens.first {
                 CGWarpMouseCursorPosition(CGPoint(x:frame.midX,y:main.frame.maxY-frame.maxY+65))
             }
-            previous?.activate(options:[])
+            if NSApp.isActive { previous?.activate(options:[]) }
         }
         returnPoint = nil; previous = nil
         orderOut(nil)
@@ -461,11 +485,18 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         guard persistPairing, let url = Self.pairingURL else { return }
         try? FileManager.default.removeItem(at: url)
     }
+    private static func tcpParameters(localEndpoint: NWEndpoint? = nil) -> NWParameters {
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let params = NWParameters(tls: nil, tcp: tcp)
+        if let localEndpoint { params.requiredLocalEndpoint = localEndpoint }
+        return params
+    }
     func listenForSaved() {
         guard persistPairing, !suspended, !connected, listener == nil, reconnectListener == nil,
               let secret = loadSavedSecret(),
               let fixedPort = NWEndpoint.Port(rawValue: Self.defaultPort) else { return }
-        guard let server = try? NWListener(using: .tcp, on: fixedPort) else { return }
+        guard let server = try? NWListener(using: Self.tcpParameters(), on: fixedPort) else { return }
         reconnectListener = server
         server.stateUpdateHandler = { [weak self, weak server] state in
             guard let self, let server, self.reconnectListener === server else { return }
@@ -505,18 +536,15 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         stop(resumeSaved: false)
         reconnectListener?.cancel(); reconnectListener = nil
         let secret = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
-        let preferred = NWParameters.tcp
-        if let fixedPort = NWEndpoint.Port(rawValue: Self.defaultPort) {
-            preferred.requiredLocalEndpoint = .hostPort(host:.init(address), port:fixedPort)
-        } else {
-            preferred.requiredLocalEndpoint = .hostPort(host:.init(address), port:.any)
-        }
+        let preferredEndpoint: NWEndpoint = NWEndpoint.Port(rawValue: Self.defaultPort)
+            .map { .hostPort(host: .init(address), port: $0) }
+            ?? .hostPort(host: .init(address), port: .any)
+        let preferred = Self.tcpParameters(localEndpoint: preferredEndpoint)
         let server: NWListener
         if let bound = try? NWListener(using: preferred) {
             server = bound
         } else {
-            let fallback = NWParameters.tcp
-            fallback.requiredLocalEndpoint = .hostPort(host:.init(address), port:.any)
+            let fallback = Self.tcpParameters(localEndpoint: .hostPort(host: .init(address), port: .any))
             server = try NWListener(using: fallback)
         }
         self.inline = inline
@@ -593,7 +621,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
         inlineCode=nil; inline=false
         cipher=session
-        let pad = PhonePad(contentRect:.zero,styleMask:[.borderless],backing:.buffered,defer:false)
+        let pad = PhonePad(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         pad.speed = speed; pad.isReleasedWhenClosed=false; pad.take=take; pad.releaseInput=releaseInput
         pad.send = { [weak self] in self?.send($0) }
         self.pad=pad; pad.arm(); send("ready")

@@ -625,7 +625,7 @@ public final class PhoneControl extends AccessibilityService {
             } catch (NumberFormatException ignored) {}
             break;
         }
-        case "delete": case "return": case "newline": case "text": case "edit": case "key": {
+        case "delete": case "return": case "newline": case "text": case "compose": case "edit": case "key": {
             if ("edit".equals(cmd) || "key".equals(cmd)) {
                 Log.d("NearClip", "cmd=" + cmd + " arg=" + arg);
             }
@@ -679,6 +679,15 @@ public final class PhoneControl extends AccessibilityService {
                     String decoded = new String(Base64.getDecoder().decode(arg), StandardCharsets.UTF_8);
                     connection.commitText(decoded, 1, null);
                 } catch (IllegalArgumentException ignored) {}
+            } else if ("compose".equals(cmd)) {
+                if (arg.isEmpty()) {
+                    connection.setComposingText("", 1, null);
+                } else {
+                    try {
+                        String decoded = new String(Base64.getDecoder().decode(arg), StandardCharsets.UTF_8);
+                        connection.setComposingText(decoded, 1, null);
+                    } catch (IllegalArgumentException ignored) {}
+                }
             } else if ("edit".equals(cmd)) {
                 switch (arg) {
                 case "selectAll": connection.performContextMenuAction(android.R.id.selectAll); break;
