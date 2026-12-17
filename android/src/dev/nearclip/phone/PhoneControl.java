@@ -34,7 +34,7 @@ public final class PhoneControl extends AccessibilityService {
     private Runnable scrollIdleEnd;
     private int reconnectAttempt;
     private Runnable reconnectTask;
-    private String connectedHost, composedText = "";
+    private String connectedHost, composedText = "", switchShortcut = "⌃⌥3";
     private float x, y, sx, sy;
     private long downAt, scrollAt, hscrollAt;
 
@@ -129,6 +129,7 @@ public final class PhoneControl extends AccessibilityService {
     boolean isConnected() { return connected; }
     boolean isConnecting() { return connecting; }
     String host() { return connectedHost; }
+    String switchShortcut() { return switchShortcut; }
 
     private void notifyUI() {
         Runnable cb = onStateChange;
@@ -201,6 +202,7 @@ public final class PhoneControl extends AccessibilityService {
         active = false;
         held = false;
         composedText = "";
+        switchShortcut = "⌃⌥3";
         resetScrollState();
         if (pointer != null) {
             try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
@@ -291,6 +293,7 @@ public final class PhoneControl extends AccessibilityService {
     private WindowManager.LayoutParams pointerParams() {
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
@@ -299,6 +302,8 @@ public final class PhoneControl extends AccessibilityService {
             flags, PixelFormat.TRANSLUCENT
         );
         p.gravity = Gravity.TOP | Gravity.LEFT;
+        p.setFitInsetsTypes(0);
+        p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         return p;
     }
 
@@ -520,6 +525,11 @@ public final class PhoneControl extends AccessibilityService {
             wm.addView(dot, p);
             pointer = dot;
             active = true;
+            return;
+        }
+        if ("shortcut".equals(event) || event.startsWith("shortcut ")) {
+            switchShortcut = event.length() > 9 ? event.substring(9).trim() : "";
+            notifyUI();
             return;
         }
         if (!active) return;

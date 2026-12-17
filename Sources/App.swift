@@ -66,15 +66,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var phoneItem: NSMenuItem?
     private var mainAndroidButton: NSButton!
     private var unpairedAndroidButton: NSButton!
+    private struct StoredPhoneShortcut: Codable { let chord: InputChord? }
+    private static let phoneShortcutKey = "androidSwitchShortcut.v1"
+    private static let defaultPhoneSwitchChord = InputChord(code: PhoneHotkey.default.code, flags: PhoneHotkey.default.flags)
     private let phoneShortcut = PhoneShortcut()
+    private var phoneSwitchChord: InputChord? = AppDelegate.defaultPhoneSwitchChord
+    private var phoneShortcutButton: NSButton!
+    private var phoneShortcutsSummary: NSTextField!
     private let phoneHint = NSTextField(labelWithString:"")
     private let phoneSpeedValue = NSTextField(labelWithString:"")
     private var phoneControlRow: NSView!
     private func syncPhoneShortcut() {
-        let conflict = ShortcutAction.allCases.contains { mouse.bindings[$0] == InputChord(code:20, flags:0xC0000) }
-        phoneShortcut.enable(phone.connected && !conflict && !preview)
-        phoneHint.stringValue = phoneShortcut.registered ? ui("Android · ⌃⌥3 to switch") : ui("Android · ⌥Esc to return")
-        phoneControlMenu?.title = ui("Control Android") + (phoneShortcut.registered ? "  ⌃⌥3" : "")
+        let conflict = phoneSwitchChord.map { c in ShortcutAction.allCases.contains { mouse.bindings[$0] == c } } ?? false
+        let effective = conflict ? nil : phoneSwitchChord
+        let hotkey = effective.map { PhoneHotkey(code: $0.code, flags: $0.flags, label: $0.label) }
+        phone.switchChord = hotkey
+        phoneShortcut.enable(phone.connected && hotkey != nil && !preview, chord: hotkey)
+        let activeLabel = effective?.label
+        phoneHint.stringValue = activeLabel.map { ui("Android · %1$@ to switch", $0) } ?? ui("Android · ⌥Esc to return")
+        phoneControlMenu?.title = ui("Control Android") + (activeLabel.map { "  " + $0 } ?? "")
+        phoneShortcutsSummary?.stringValue = activeLabel.map {
+            ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · %1$@/⌥Esc Return", $0)
+        } ?? ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · ⌥Esc Return")
     }
     @objc private func setPhoneSpeed(_ sender: NSSlider) {
         let speed = PhoneMovement.clamp((sender.doubleValue * 20).rounded() / 20)
@@ -1228,8 +1241,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phoneDisconnectBtn.controlSize = .small
         phoneHint.font = .systemFont(ofSize: 11)
         phoneHint.textColor = .secondaryLabelColor
-        let phoneShortcutsSummary = label(ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · ⌃⌥3/⌥Esc Return"), size: 11, color: .tertiaryLabelColor)
+        phoneShortcutsSummary = label("", size: 11, color: .tertiaryLabelColor)
         phoneShortcutsSummary.maximumNumberOfLines = 2
+        syncPhoneShortcut()
         phoneControlRow = panel(column([
             row([symbol("smartphone", size: 20), flexible(column([label("Android", size: 13, weight: .semibold), phoneHint], spacing: 2)),
                  phoneControlBtn, phoneDisconnectBtn]),
@@ -1269,7 +1283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         restoreShortcutsButton = button(ui("Restore Defaults"), action: #selector(resetShortcuts))
         restoreShortcutsButton.controlSize = .small
         restoreShortcutsButton.setAccessibilityLabel(ui("Restore default shortcuts"))
-        restoreShortcutsButton.isHidden = mouse.bindings == InputBindings()
+        restoreShortcutsButton.isHidden = mouse.bindings == InputBindings() && phoneSwitchChord == Self.defaultPhoneSwitchChord
         let heading = row([flexible(label(ui("Keyboard Shortcuts"), size: 14, weight: .semibold)), restoreShortcutsButton])
 
         var rows: [NSView] = []
@@ -1299,8 +1313,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mappingPicker.controlSize = .small
         mappingLabel.font = .systemFont(ofSize: 12, weight: .semibold)
         let mappingRow = row([flexible(mappingLabel), mappingPicker])
+        phoneShortcutButton = button(phoneSwitchChord?.label ?? ui("Off"), action: #selector(recordPhoneShortcut(_:)))
+        phoneShortcutButton.controlSize = .small
+        phoneShortcutButton.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        phoneShortcutButton.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+        phoneShortcutButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 78).isActive = true
+        phoneShortcutButton.setAccessibilityLabel(ui("Switch to Android"))
+        phoneShortcutButton.setAccessibilityValue(phoneSwitchChord?.spokenLabel ?? ui("Off"))
+        phoneShortcutButton.toolTip = ui("Click to change this shortcut.")
+        let androidSwitchRow = row([flexible(label(ui("Switch to Android"), size: 11)), phoneShortcutButton])
+        androidSwitchRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 22).isActive = true
         let androidPairs: [(String, String)] = [
-            (ui("Switch / Return"), "⌃⌥3 · ⌥Esc"),
             (ui("Nav & Clipboard"), "⌘1–4 · ⌘[ · ⌘A / ⌘C / ⌘X / ⌘V / ⌘Z"),
             (ui("Word & Line"), "⌥←→ / ⌥⌫ · ⌘←→ / ⌘⌫")
         ]
@@ -1313,7 +1336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             return line
         }
         let androidTitle = label(ui("Android Shortcuts"), size: 12, weight: .semibold)
-        let combinedCard = panel(column([mappingRow, separator(), androidTitle] + androidRows, spacing: 5))
+        let combinedCard = panel(column([mappingRow, separator(), androidTitle, androidSwitchRow] + androidRows, spacing: 5))
         return column([heading, panel(list), combinedCard], spacing: 8)
     }
 
@@ -1327,10 +1350,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             button.title = bindings[action]?.label ?? ui("Off")
             button.setAccessibilityValue(bindings[action]?.spokenLabel ?? ui("Off"))
         }
-        restoreShortcutsButton.isHidden = bindings == InputBindings()
+        restoreShortcutsButton.isHidden = bindings == InputBindings() && phoneSwitchChord == Self.defaultPhoneSwitchChord
         refresh()
     }
-    @objc private func resetShortcuts() { applyBindings(InputBindings()) }
+    private func applyPhoneShortcut(_ chord: InputChord?) {
+        phoneSwitchChord = chord
+        if !preview, let data = try? JSONEncoder().encode(StoredPhoneShortcut(chord: chord)) {
+            UserDefaults.standard.set(data, forKey: Self.phoneShortcutKey)
+        }
+        phoneShortcutButton?.title = chord?.label ?? ui("Off")
+        phoneShortcutButton?.setAccessibilityValue(chord?.spokenLabel ?? ui("Off"))
+        restoreShortcutsButton?.isHidden = mouse.bindings == InputBindings() && phoneSwitchChord == Self.defaultPhoneSwitchChord
+        syncPhoneShortcut()
+        refresh()
+    }
+    @objc private func resetShortcuts() {
+        applyBindings(InputBindings())
+        applyPhoneShortcut(Self.defaultPhoneSwitchChord)
+    }
 
     @objc private func recordShortcut(_ sender: NSButton) {
         guard let action = ShortcutAction(rawValue: sender.tag) else { return }
@@ -1364,7 +1401,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                                      userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
                 return nil
             }
-            guard let value = self.mouse.bindings.replacing(action, with: chord) else {
+            guard let value = self.mouse.bindings.replacing(action, with: chord),
+                  chord != self.phoneSwitchChord else {
                 let message = ui("Another NearClip action uses this shortcut. Press a different combination.")
                 dialog.informativeText = message
                 NSAccessibility.post(element: dialog.window, notification: .announcementRequested,
@@ -1379,6 +1417,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let response = dialog.runModal()
         if response == .alertSecondButtonReturn { updated = mouse.bindings.replacing(action, with: nil) }
         if let updated { applyBindings(updated) }
+    }
+    @objc private func recordPhoneShortcut(_ sender: NSButton) {
+        let dialog = NSAlert()
+        dialog.messageText = ui("Switch to Android")
+        dialog.informativeText = ui("Press a key with Control, Option, or Command. Press Esc to cancel.")
+        dialog.addButton(withTitle: ui("Cancel"))
+        dialog.addButton(withTitle: ui("Turn off this shortcut"))
+        phoneShortcut.enable(false)
+        mouse.suspend(.shortcutRecording)
+        defer { mouse.resume(.shortcutRecording); syncPhoneShortcut() }
+        var picked: InputChord?
+        var turnedOff = false
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, NSApp.modalWindow === dialog.window, event.window === dialog.window else { return event }
+            guard !event.isARepeat else { return nil }
+            let flags = event.modifierFlags
+            let modifiers = flags.intersection([.control, .option, .shift, .command])
+            if modifiers.isEmpty && [36, 48, 49, 76].contains(Int(event.keyCode)) {
+                return event
+            }
+            if event.keyCode == 53 && modifiers.isEmpty {
+                NSApp.stopModal(withCode: .cancel)
+                return nil
+            }
+            guard let chord = InputChord.fromEvent(code: Int(event.keyCode), flags: UInt64(flags.rawValue)) else {
+                let message = ui("Use a letter, number, arrow, or function key with Control, Option, or Command. Esc can also be combined with a modifier.")
+                dialog.informativeText = message
+                NSAccessibility.post(element: dialog.window, notification: .announcementRequested,
+                                     userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                return nil
+            }
+            if ShortcutAction.allCases.contains(where: { self.mouse.bindings[$0] == chord }) {
+                let message = ui("Another NearClip action uses this shortcut. Press a different combination.")
+                dialog.informativeText = message
+                NSAccessibility.post(element: dialog.window, notification: .announcementRequested,
+                                     userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                return nil
+            }
+            picked = chord
+            NSApp.stopModal(withCode: .OK)
+            return nil
+        }
+        defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+        let response = dialog.runModal()
+        if response == .alertSecondButtonReturn { turnedOff = true }
+        if turnedOff { applyPhoneShortcut(nil) }
+        else if let picked { applyPhoneShortcut(picked) }
     }
     @objc private func changeLanguage(_ sender: NSPopUpButton) {
         let language = sender.indexOfSelectedItem == 1 ? "ko" : "en"
@@ -2291,6 +2376,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 inputShortcuts.stringValue.contains(mouse.bindings.bringBack.label), "recording an AppKit key updates return control and its displayed shortcut")
         resetShortcuts()
         require(restoreShortcutsButton.isHidden && mouse.bindings == InputBindings(), "restoring defaults removes the redundant reset action")
+        applyPhoneShortcut(InputChord(code: 21, flags: 0xC0000))
+        require(phoneShortcutButton.title == "⌃⌥4" && !restoreShortcutsButton.isHidden && phone.switchChord?.label == "⌃⌥4",
+                "custom Android switch shortcut updates button, hint, and reset visibility")
+        resetShortcuts()
+        require(phoneSwitchChord == Self.defaultPhoneSwitchChord && phoneShortcutButton.title == "⌃⌥3" && restoreShortcutsButton.isHidden,
+                "restoring defaults resets the Android switch shortcut")
         updateFeaturePeer([])
         showSettings()
         require(preferencesWindow.isVisible && preferencesWindow !== window && !statusSummary.isHidden, "preferences opens independently of sharing")
@@ -2542,7 +2633,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func configureSharing() {
         permissions = preview ? MousePermissions(accessibility: true, posting: true, monitoring: true) : MouseSharing.permissions
         mouse = MouseSharing(local: device, native: !preview)
-        if !preview { mouse.bindings = InputBindings.load(from: .standard) }
+        if !preview {
+            mouse.bindings = InputBindings.load(from: .standard)
+            if let data = UserDefaults.standard.data(forKey: Self.phoneShortcutKey),
+               let stored = try? JSONDecoder().decode(StoredPhoneShortcut.self, from: data) {
+                phoneSwitchChord = stored.chord.flatMap { $0.valid ? $0 : nil }
+            }
+        }
+        phone.switchChord = phoneSwitchChord.map { PhoneHotkey(code: $0.code, flags: $0.flags, label: $0.label) }
         mouse.onConsentChange = { [weak self] peer in
             guard let self, !self.preview, !self.terminating, !self.switching else { return }
             let consent = peer.flatMap { peer in (try? PairCode.group(self.code)).map { InputConsent(peer: peer, group: $0) } }

@@ -494,12 +494,13 @@
 "Could not start Android pairing. Check your network and try again." = "Android 연결을 시작할 수 없어요. 네트워크를 확인한 뒤 다시 시도하세요.";
 "Control Android" = "Android 제어";
 "Return control to this Mac and finish any pending pairing or transfer, then try again." = "이 Mac으로 돌아와 진행 중인 페어링이나 전송을 마친 뒤 다시 시도하세요.";
-"Android · ⌃⌥3 to switch" = "Android · ⌃⌥3 전환";
+"Android · %1$@ to switch" = "Android · %1$@ 전환";
 "Android pointer speed" = "Android 포인터 속도";
 "Pointer speed" = "포인터 속도";
 "Disconnect" = "연결 해제";
-"⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · ⌃⌥3/⌥Esc Return" = "⌘1 홈 · ⌘2 최근 앱 · ⌘3 알림 · Esc/⌘[ 뒤로 · ⌃⌥3/⌥Esc 복귀";
+"⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · %1$@/⌥Esc Return" = "⌘1 홈 · ⌘2 최근 앱 · ⌘3 알림 · Esc/⌘[ 뒤로 · %1$@/⌥Esc 복귀";
+"⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · ⌥Esc Return" = "⌘1 홈 · ⌘2 최근 앱 · ⌘3 알림 · Esc/⌘[ 뒤로 · ⌥Esc 복귀";
 "Android Shortcuts" = "Android 제어 단축키";
-"Switch / Return" = "전환 · 복귀";
+"Switch to Android" = "Android 전환";
 "Nav & Clipboard" = "이동 · 클립보드 · 실행 취소";
 "Word & Line" = "단어 · 줄 단위 이동/삭제";

@@ -33,7 +33,7 @@ public class Main extends Activity {
     Camera camera;
     FrameLayout previewBox;
     TextureView preview;
-    TextView statusPill, updateBtn, accessTitle, accessBody, connectTitle, connectHint, connectedIpView;
+    TextView statusPill, updateBtn, accessTitle, accessBody, connectTitle, connectHint, connectedIpView, switchKeyView, returnKeyView;
     Button accessBtn, reconnectBtn, scanBtn, forgetBtn, disconnectBtn;
     LinearLayout accessCard, connectCard, disconnectedPanel, connectedPanel;
     boolean dark, ko;
@@ -384,11 +384,11 @@ public class Main extends Activity {
         connectedPanel.addView(guideBox, lp(-1, -2, 0, 0, 0, 16));
 
         guideBox.addView(makeText(tr("Mac 단축키 & 조작", "Mac Controls & Shortcuts"), 13, cText, true), lp(-1, -2, 0, 0, 0, 8));
-        addShortcutRow(guideBox, "⌃⌥3", tr("Mac ↔ Android 전환", "Switch Mac ↔ Android"));
+        switchKeyView = addShortcutRow(guideBox, "⌃⌥3", tr("Mac ↔ Android 전환", "Switch Mac ↔ Android"));
         addShortcutRow(guideBox, "⌘1 · ⌘2 · ⌘3", tr("홈 · 최근 앱 · 알림창", "Home · Recents · Notifications"));
         addShortcutRow(guideBox, "Esc · ⌘[ · " + tr("우클릭", "Right-click"), tr("뒤로 가기", "Back"));
         addShortcutRow(guideBox, "⌘V · ⌘A/C/X/Z", tr("Mac 클립보드 붙여넣기 · 편집", "Paste from Mac · Edit"));
-        addShortcutRow(guideBox, "⌃⌥3 · ⌥Esc", tr("Mac으로 복귀", "Return to Mac"));
+        returnKeyView = addShortcutRow(guideBox, "⌃⌥3 · ⌥Esc", tr("Mac으로 복귀", "Return to Mac"));
 
         disconnectBtn = makeButton(
             tr("연결 해제", "Disconnect"),
@@ -411,7 +411,7 @@ public class Main extends Activity {
         root.addView(foot, lp(-1, -2, 4, 4, 4, 0));
     }
 
-    private void addShortcutRow(LinearLayout parent, String keys, String desc) {
+    private TextView addShortcutRow(LinearLayout parent, String keys, String desc) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -421,6 +421,7 @@ public class Main extends Activity {
         row.addView(k, new LinearLayout.LayoutParams(0, -2, 1f));
         row.addView(d, new LinearLayout.LayoutParams(0, -2, 1.15f));
         parent.addView(row, lp(-1, -2, 0, 3, 0, 3));
+        return k;
     }
 
     private void refresh() {
@@ -468,10 +469,24 @@ public class Main extends Activity {
             closeCamera();
             connectTitle.setText(tr("무선 제어 연결됨", "Wireless Control Active"));
             String host = svc.host();
-            connectedIpView.setText(tr(
-                "Mac(" + (host == null ? "" : host) + ")이 연결되었습니다. Mac에서 ⌃⌥3 단축키나 'Android 제어' 버튼으로 제어할 수 있습니다.",
-                "Paired with Mac at " + (host == null ? "" : host) + ". Press ⌃⌥3 or click Control Android on your Mac to begin."
-            ));
+            String sk = svc.switchShortcut();
+            if (sk == null) sk = "";
+            if (switchKeyView != null) {
+                switchKeyView.setText(sk.isEmpty() ? tr("버튼 전환", "Mac button") : sk);
+            }
+            if (returnKeyView != null) {
+                returnKeyView.setText(sk.isEmpty() ? "⌥Esc" : sk + " · ⌥Esc");
+            }
+            String hostLabel = host == null ? "" : host;
+            connectedIpView.setText(sk.isEmpty()
+                ? tr(
+                    "Mac(" + hostLabel + ")이 연결되었습니다. Mac에서 'Android 제어' 버튼으로 제어할 수 있습니다.",
+                    "Paired with Mac at " + hostLabel + ". Click Control Android on your Mac to begin."
+                )
+                : tr(
+                    "Mac(" + hostLabel + ")이 연결되었습니다. Mac에서 " + sk + " 단축키나 'Android 제어' 버튼으로 제어할 수 있습니다.",
+                    "Paired with Mac at " + hostLabel + ". Press " + sk + " or click Control Android on your Mac to begin."
+                ));
             disconnectedPanel.setVisibility(View.GONE);
             connectedPanel.setVisibility(View.VISIBLE);
             connectCard.setBackground(roundedBg(cSurface, cAccent, 1, 20));
@@ -506,9 +521,9 @@ public class Main extends Activity {
     private String appVersionName() {
         try {
             String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return name != null && !name.isEmpty() ? name : "0.3";
+            return name != null && !name.isEmpty() ? name : "0.7";
         } catch (Exception ignored) {
-            return "0.3";
+            return "0.7";
         }
     }
 

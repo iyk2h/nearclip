@@ -148,21 +148,44 @@ final class PhoneEditor: NSTextView {
     }
 }
 
+struct PhoneHotkey: Equatable {
+    let code: Int
+    let flags: UInt64
+    let label: String
+    static let `default` = PhoneHotkey(code: 20, flags: 0xC0000, label: "⌃⌥3")
+    private static let keypad = [82:29, 83:18, 84:19, 85:20, 86:21, 87:23, 88:22, 89:26, 91:28, 92:25]
+    private static let mask: UInt64 = CGEventFlags.maskControl.rawValue | CGEventFlags.maskAlternate.rawValue | CGEventFlags.maskShift.rawValue | CGEventFlags.maskCommand.rawValue
+    func matches(keyCode: Int, modifierFlags: NSEvent.ModifierFlags) -> Bool {
+        let normalized = Self.keypad[keyCode] ?? keyCode
+        let mods = UInt64(modifierFlags.rawValue) & Self.mask
+        return normalized == code && mods == (flags & Self.mask)
+    }
+}
+
 // Register only the specific chord and only for a live phone session.
 final class PhoneShortcut {
     private var hotKey: EventHotKeyRef?
     private var handler: EventHandlerRef?
     private var lastToggle: TimeInterval = 0
+    private(set) var activeChord: PhoneHotkey?
     var toggle: () -> Void = {}
     var registered: Bool { hotKey != nil }
-    func enable(_ value: Bool) {
-        guard value != registered else { return }
-        if !value {
-            if let hotKey { UnregisterEventHotKey(hotKey) }
-            if let handler { RemoveEventHandler(handler) }
-            hotKey = nil; handler = nil; lastToggle = 0
-            return
-        }
+    static func carbonModifiers(for flags: UInt64) -> UInt32 {
+        let mods = CGEventFlags(rawValue: flags)
+        var result: UInt32 = 0
+        if mods.contains(.maskCommand) { result |= UInt32(cmdKey) }
+        if mods.contains(.maskAlternate) { result |= UInt32(optionKey) }
+        if mods.contains(.maskControl) { result |= UInt32(controlKey) }
+        if mods.contains(.maskShift) { result |= UInt32(shiftKey) }
+        return result
+    }
+    func enable(_ value: Bool, chord: PhoneHotkey? = .default) {
+        let desired = value ? chord : nil
+        if desired == activeChord && (desired != nil) == registered { return }
+        if let hotKey { UnregisterEventHotKey(hotKey) }
+        if let handler { RemoveEventHandler(handler) }
+        hotKey = nil; handler = nil; activeChord = nil; lastToggle = 0
+        guard let desired else { return }
         var events = [EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))]
         let target = GetApplicationEventTarget()
         guard InstallEventHandler(target, { _,event,data in
@@ -178,8 +201,10 @@ final class PhoneShortcut {
             DispatchQueue.main.async { owner.toggle() }
             return noErr
         }, 1, &events, Unmanaged.passUnretained(self).toOpaque(), &handler) == noErr else { return }
-        if RegisterEventHotKey(20, UInt32(controlKey | optionKey), EventHotKeyID(signature:0x4e435048,id:3),
-                               target, 0, &hotKey) != noErr {
+        if RegisterEventHotKey(UInt32(desired.code), Self.carbonModifiers(for: desired.flags),
+                               EventHotKeyID(signature: 0x4e435048, id: 3), target, 0, &hotKey) == noErr {
+            activeChord = desired
+        } else {
             if let handler { RemoveEventHandler(handler) }
             handler = nil; hotKey = nil
         }
@@ -194,7 +219,10 @@ private final class PhonePad: NSPanel {
     private(set) var captured = false
     private var returnPoint: CGPoint?
     private var captureTarget: CGPoint?
+    private var captureIgnoreUntil: TimeInterval = 0
+    private var cursorPinPending = false
     private var displayCursorHidden = false
+    var switchChord: PhoneHotkey? = .default
     var speed = 1.0
     private var movement = PhoneMovement()
     private var trackpadScrolling = false
@@ -261,6 +289,16 @@ private final class PhonePad: NSPanel {
         mouseTap = nil
         mouseTapSource = nil
     }
+    private func scheduleCursorPin() {
+        guard !cursorPinPending, captureTarget != nil else { return }
+        cursorPinPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.cursorPinPending = false
+            guard self.captured, let target = self.captureTarget else { return }
+            _ = CGWarpMouseCursorPosition(target)
+        }
+    }
     private func handleTapEvent(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let mouseTap { CGEvent.tapEnable(tap: mouseTap, enable: true) }
@@ -269,10 +307,14 @@ private final class PhonePad: NSPanel {
         guard captured else { return Unmanaged.passUnretained(event) }
         switch type {
         case .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged:
+            if ProcessInfo.processInfo.systemUptime < captureIgnoreUntil {
+                scheduleCursorPin()
+                return nil
+            }
             let dx = event.getDoubleValueField(.mouseEventDeltaX)
             let dy = event.getDoubleValueField(.mouseEventDeltaY)
             if let motion = movement.move(dx, dy, speed: speed) { send(motion) }
-            if let target = captureTarget { _ = CGWarpMouseCursorPosition(target) }
+            scheduleCursorPin()
             return nil
         case .leftMouseDown:
             editor.finish(); send("down")
@@ -397,6 +439,8 @@ private final class PhonePad: NSPanel {
             removeMouseTap(); captureTarget = nil; orderOut(nil); releaseInput(); return false
         }
         returnPoint = original
+        captureIgnoreUntil = ProcessInfo.processInfo.systemUptime + 0.04
+        cursorPinPending = false
         movement = PhoneMovement()
         trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -420,6 +464,8 @@ private final class PhonePad: NSPanel {
         }
         captured = false
         captureTarget = nil
+        captureIgnoreUntil = 0
+        cursorPinPending = false
         CGAssociateMouseAndMouseCursorPosition(1)
         if displayCursorHidden { CGDisplayShowCursor(CGMainDisplayID()); displayCursorHidden = false }
         NSCursor.unhide()
@@ -460,7 +506,8 @@ private final class PhonePad: NSPanel {
     private func interceptKeyDown(_ event: NSEvent) -> NSEvent? {
         guard captured else { return event }
         let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        if event.keyCode == 20 && mods.contains(.control) && mods.contains(.option) {
+        if let switchChord,
+           switchChord.matches(keyCode: Int(event.keyCode), modifierFlags: event.modifierFlags) {
             relinquish(restore: true); return nil
         }
         if event.keyCode == 53 {
@@ -566,7 +613,14 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     private var timer: Timer?
     private var pending = 0
     private var suspended = false
+    var switchChord: PhoneHotkey? = .default {
+        didSet {
+            pad?.switchChord = switchChord
+            if connected && switchChord != oldValue { sendShortcutLabel() }
+        }
+    }
     var speed = 1.0 { didSet { pad?.speed = speed } }
+    private func sendShortcutLabel() { send("shortcut " + (switchChord?.label ?? "")) }
     func returnToMac() { pad?.relinquish(restore:true) }
     func control() -> Bool { connected && pad?.capture(explicit:true) == true }
     var running: Bool { listener != nil || socket != nil }
@@ -715,7 +769,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         let rep = NSCIImageRep(ciImage:image); let icon = NSImage(size:rep.size); icon.addRepresentation(rep)
         view.image = icon
         card.addSubview(view)
-        let footer = NSTextField(labelWithString: ui("Android · ⌃⌥3 to switch"))
+        let footer = NSTextField(labelWithString: switchChord.map { String(format: ui("Android · %1$@ to switch"), $0.label) } ?? ui("Android · ⌥Esc to return"))
         footer.font = .systemFont(ofSize: 11)
         footer.textColor = .tertiaryLabelColor
         footer.alignment = .center
@@ -730,9 +784,10 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         inlineCode=nil; inline=false
         cipher=session
         let pad = PhonePad(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
+        pad.switchChord = switchChord
         pad.speed = speed; pad.isReleasedWhenClosed=false; pad.take=take; pad.releaseInput=releaseInput
         pad.send = { [weak self] in self?.send($0) }
-        self.pad=pad; pad.arm(); send("ready")
+        self.pad=pad; pad.arm(); send("ready"); sendShortcutLabel()
         client.receive(minimumIncompleteLength:1,maximumLength:1) { [weak self,weak client] _,_,_,_ in
             if let client, self?.socket === client { self?.stop() }
         }
