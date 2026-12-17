@@ -37,7 +37,9 @@ private final class PhonePad: NSPanel {
     var send: (String)->Void = { _ in }
     var take: ()->Bool = { false }
     var releaseInput: ()->Void = {}
-    private var captured = false
+    private(set) var captured = false
+    private var returnPoint: CGPoint?
+    private var dx = 0.0, dy = 0.0
     private var previous: NSRunningApplication?
     private var tracking: NSTrackingArea?
     override var canBecomeKey: Bool { true }
@@ -56,12 +58,29 @@ private final class PhonePad: NSPanel {
         orderFrontRegardless()
     }
     override func mouseEntered(with event: NSEvent) {
-        guard !captured, NSEvent.pressedMouseButtons == 0, take() else { return }
+        _ = capture(explicit: false)
+    }
+    @discardableResult func capture(explicit: Bool) -> Bool {
+        if captured { return true }
+        guard NSEvent.pressedMouseButtons == 0, let main = NSScreen.screens.first, take() else { return false }
         previous = NSWorkspace.shared.frontmostApplication
-        NSApp.activate(ignoringOtherApps:true); makeKeyAndOrderFront(nil)
-        guard isKeyWindow, CGAssociateMouseAndMouseCursorPosition(0) == .success else { releaseInput(); return }
-        captured = true; NSCursor.hide(); send("enter")
+        NSApp.activate(ignoringOtherApps:true)
+        makeKeyAndOrderFront(nil)
+        guard isKeyWindow else { releaseInput(); return false }
+        // Route clicks to this panel even when entered from the device list.
+        let original = CGEvent(source:nil)?.location
+        let target = CGPoint(x:frame.midX,y:main.frame.maxY-frame.midY)
+        if explicit && CGWarpMouseCursorPosition(target) != .success { releaseInput(); return false }
+        guard CGAssociateMouseAndMouseCursorPosition(0) == .success else {
+            if explicit, let original { CGWarpMouseCursorPosition(original) }
+            releaseInput(); return false
+        }
+        returnPoint = explicit ? original : nil
+        dx = 0; dy = 0
+        captured = true; NSCursor.hide()
         hint.stringValue = ui("Android · Esc to return")
+        send("enter")
+        return captured
     }
     override func resignKey() { super.resignKey(); relinquish() }
     func relinquish(restore: Bool = false) {
@@ -71,18 +90,22 @@ private final class PhonePad: NSPanel {
         hint.stringValue = ui("Move here to control Android")
         releaseInput(); send("exit")
         if restore {
-            if let frame = screen?.visibleFrame, let main = NSScreen.screens.first {
+            if let returnPoint { CGWarpMouseCursorPosition(returnPoint) }
+            else if let frame = screen?.visibleFrame, let main = NSScreen.screens.first {
                 CGWarpMouseCursorPosition(CGPoint(x:frame.midX,y:main.frame.maxY-frame.maxY+65))
             }
             previous?.activate(options:[])
         }
-        previous = nil
+        returnPoint = nil; previous = nil
     }
     override func sendEvent(_ event: NSEvent) {
         guard captured else { super.sendEvent(event); return }
         switch event.type {
         case .mouseMoved,.leftMouseDragged:
-            send("move \(Int(event.deltaX)) \(Int(event.deltaY))")
+            dx += event.deltaX; dy += event.deltaY
+            let x = Int(dx), y = Int(dy)
+            dx -= Double(x); dy -= Double(y)
+            if x != 0 || y != 0 { send("move \(x) \(y)") }
         case .leftMouseDown: send("down")
         case .leftMouseUp: send("up")
         case .rightMouseDown: send("back")
@@ -115,6 +138,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     private var cipher: PhoneCipher?
     private var timer: Timer?
     private var pending = 0
+    func control() -> Bool { connected && pad?.capture(explicit:true) == true }
     var running: Bool { listener != nil || socket != nil }
     var connected: Bool { cipher != nil }
     func open(address: String, inline: Bool = false) throws {

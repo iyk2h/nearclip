@@ -493,3 +493,5 @@
 "Android QR Code" = "Android QR 코드";
 "Cancel Android pairing" = "Android 연결 취소";
 "Could not start Android pairing. Check your network and try again." = "Android 연결을 시작할 수 없어요. 네트워크를 확인한 뒤 다시 시도하세요.";
+"Control Android" = "Android 제어";
+"Return control to this Mac and finish any pending pairing or transfer, then try again." = "이 Mac으로 돌아와 진행 중인 페어링이나 전송을 마친 뒤 다시 시도하세요.";

@@ -291,7 +291,7 @@ final class DeviceOverview: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: 84) }
     func show(_ topology: DeviceTopology, local: DeviceTopology.Node, selected: String) {
-        isHidden = topology.neighbors.count < 2
+        isHidden = topology.neighbors.count < 2 && !topology.neighbors.contains { $0.platform == .android }
         guard !isHidden else { return }
         nodes = topology.ordered(.left) + [local] + topology.ordered(.right) + topology.ordered(.top)
         self.selected = selected
@@ -299,7 +299,8 @@ final class DeviceOverview: NSView {
         setAccessibilityLabel(nodes.map(\.name).joined(separator: " · "))
         needsDisplay = true
     }
-    override func mouseDown(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if let id = targets.first(where: { $0.0.contains(point) })?.1, !id.isEmpty, id != selected { choose?(id) }
     }
@@ -310,7 +311,7 @@ final class DeviceOverview: NSView {
         for (index, node) in nodes.enumerated() {
             let slot = CGRect(x: CGFloat(index)*w,y: 0,width:w,height:84)
             if node.connected { targets.append((slot,node.id)) }
-            let frames = node.displays.isEmpty ? [CGRect(x:0,y:0,width:16,height:10)] : node.displays
+            let frames = node.platform == .android ? [CGRect(x:0,y:0,width:9,height:18)] : node.displays.isEmpty ? [CGRect(x:0,y:0,width:16,height:10)] : node.displays
             let all = frames.reduce(CGRect.null) { $0.union($1) }
             let scale = min(48/all.height,max(1,w-18)/all.width)
             let color: NSColor = !node.connected ? .tertiaryLabelColor : node.id == selected ? .controlAccentColor : .secondaryLabelColor
