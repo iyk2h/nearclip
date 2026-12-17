@@ -23,11 +23,11 @@ sealed partial class Home
     string lastFoundKey="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 8";
+        Text="NearClip   /   Windows preview 9";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
-        ClientSize=new(576,535);
+        ClientSize=new(640,620);
         MinimumSize=new(548,420);
         StartPosition=FormStartPosition.CenterScreen;
         Controls.Add(new ElementHost{Dock=DockStyle.Fill,Child=ui});
@@ -123,7 +123,7 @@ sealed partial class Home
                 if(Environment.TickCount64-ping>5000)other.Link?.Send(new(){["kind"]="ping"});
             }
             sharing?.Tick();RefreshUI();
-            if(peer==null && running==null && !discovering && Visible && !Open(ui.Settings) && Environment.TickCount64-lastDiscoverAt>=1600)
+            if(CanSearch() && !discovering && Environment.TickCount64-lastDiscoverAt>=1600)
                 _=Discover(false);
             if(Environment.TickCount64-ping>5000){wire?.Send(new(){["kind"]="ping"});ping=Environment.TickCount64;}
             if(wire!=null && ui.ClipboardSwitch.IsChecked==true && seq!=GetClipboardSequenceNumber())Publish();
@@ -204,6 +204,8 @@ sealed partial class Home
     }
     void RefreshUI(){
         DisplayMacs();
+        if(peer==null && ui.Invitations.Children.Count>0){ui.Invitations.Children.Clear();lastFoundKey="";}
+        ui.Invitations.IsEnabled=!AnyControl && !switching && transfer?.Busy!=true;
         bool online=wire!=null;
         if(Open(ui.Main))ui.Status.Text=state;
         ui.Mark.Text=online?"\uE73E":"\uE774";
@@ -249,13 +251,22 @@ sealed partial class Home
         }
         if(Open(ui.LogPanel))ui.History.ScrollToEnd();
     }
+    internal static bool SearchEligible(bool dashboard,bool paired,bool busy,bool session) =>
+        dashboard && !busy && (paired || !session);
+    bool CanSearch()=>SearchEligible(Visible && WindowState!=FormWindowState.Minimized && Open(ui.Main),
+        peer!=null,AnyControl || switching || transfer?.Busy==true,running!=null);
+    bool ConnectedTo(Guid id)=> (wire!=null && Guid.TryParse(peer?.Remote,out var active) && active==id)
+        || companions.Any(c=>c.Value.Link!=null && Guid.TryParse(c.Key,out var other) && other==id);
     async Task Discover(bool manual=true){
-        if(discovering || peer!=null)return;
+        if(discovering || (manual && peer!=null))return;
+        var existing=peer;
+        if(manual)lastFoundKey="";
+        var results=existing==null ? ui.Results : ui.Invitations;
         discovering=true;
         lastDiscoverAt=Environment.TickCount64;
         if(manual){
             ui.Find.IsEnabled=false;
-            ui.Results.Children.Clear();
+            results.Children.Clear();
             ui.SearchNote.Text="Looking for Macs…";
         }
         try{
@@ -273,9 +284,10 @@ sealed partial class Home
                 catch{ zcOk=false; return Array.Empty<Zeroconf.IZeroconfHost>(); }
             });
 
-            var lanTask=LanSearch.Find(lifetime.Token);
+            var known=saved.Where(m=>!Guid.TryParse(m.Remote,out var id) || !ConnectedTo(id)).Select(m=>m.Host).ToArray();
+            var lanTask=Task.Run(()=>LanSearch.Find(lifetime.Token,known));
             await Task.WhenAll(mdnsTask,zcTask,lanTask);
-            if(IsDisposed || peer!=null)return;
+            if(IsDisposed || existing!=peer || (!manual && !CanSearch()))return;
 
             foreach(var mac in await mdnsTask)
                 merged[mac.Device]=mac;
@@ -298,24 +310,25 @@ sealed partial class Home
 
             // Prefer the responding interface over a VPN hostname or stale DNS record.
             foreach(var mac in await lanTask)merged[mac.Device]=mac;
-            var found=merged.Values
+            var found=merged.Values.Where(m=>!ConnectedTo(m.Device))
                 .OrderBy(m=>m.Name,StringComparer.CurrentCultureIgnoreCase)
                 .Take(6)
                 .ToList();
 
-            var key=string.Join("|",found.Select(m=>$"{m.Device}:{m.Host}:{m.Port}:{m.Name}"));
-            if(manual || key!=lastFoundKey){
+            var key=existing?.Remote+"|"+string.Join("|",found.Select(m=>$"{m.Device}:{m.Host}:{m.Port}:{m.Name}"));
+            if(manual || key!=lastFoundKey || results.Children.Count!=found.Count){
                 lastFoundKey=key;
-                ui.Results.Children.Clear();
+                results.Children.Clear();
                 foreach(var mac in found){
                     string endpoint=MdnsBrowser.FormatEndpoint(mac.Host,mac.Port);
                     var button=new W.Controls.Button{Content="Pair with "+mac.Name,ToolTip=endpoint,Margin=new W.Thickness(0,8,0,0)};
                     button.Click+=async(_,_)=>{
-                        if(running!=null || peer!=null)return;
+                        if(existing!=peer || ConnectedTo(mac.Device) || !CanSearch())return;
+                        if(existing!=null){await SelectMac(null,mac);return;}
                         ui.Address.Text=endpoint;
                         await Start(mac.Device);
                     };
-                    ui.Results.Children.Add(button);
+                    results.Children.Add(button);
                 }
                 if(found.Count>0)
                     Log($"Found {found.Count} Mac(s) on LAN.");

@@ -23,12 +23,14 @@ Put your computers on the same trusted network. Wi-Fi and Ethernet work together
 
 **Clipboard.** By default, a copy goes to the selected computer. To share with the entire group, open **Preferences → Privacy** on the middle Mac and enable **Share the clipboard with all connected devices**. This also forwards new copies received from one device to the others. On Windows, enable Clipboard for each participating Mac. Choose **Share clipboard with all enabled Macs** in Preferences only if you want the PC to relay copies too.
 
-**Keyboard.** Set incoming keys on the receiving computer. On Mac, select the device and open **Settings → Shortcuts → Keyboard mapping**. On Windows, select the Mac and open **Preferences → Keyboard mapping**. Mac-to-Mac keys stay the same by default. With Mac build 97 and Windows Preview 8, Mac Command maps to Ctrl, Option to Alt, and Control to Windows. In the other direction, Ctrl maps to Command, Alt to Option, and Windows to Control. The operating system can reserve some key combinations.
+**Keyboard.** Set incoming keys on the receiving computer. On Mac, select the device and open **Settings → Shortcuts → Keyboard mapping**. On Windows, select the Mac and open **Preferences → Keyboard mapping**. Mac-to-Mac keys stay the same by default. With Mac build 97 and Windows Preview 9, Mac Command maps to Ctrl, Option to Alt, and Control to Windows. In the other direction, Ctrl maps to Command, Alt to Option, and Windows to Control. The operating system can reserve some key combinations.
+
+With the default keyboard mapping, press **⌘⇧3** on the controlling Mac to save a full-screen capture on Windows. **⌘⇧4** and **⌘⇧5** open the Windows snipping overlay. Windows controls where captures are saved.
 
 ### Mac + Windows
 
 1. On the Mac, open the NearClip menu and choose **Pair a Device…** or **Add Device…**.
-2. Keep the Windows pairing screen open. When the PC appears on the Mac, select the Mac on Windows. If it does not appear, click **Can’t see your Mac?** on the Mac. Enter the Mac’s local IPv4 address and the displayed port on Windows, then click **Pair**. The invitation expires after two minutes.
+2. Keep the Windows main window open. Preview 9 also searches while reconnecting to a saved Mac. When the PC appears on the Mac, select the Mac on Windows. If it does not appear, click **Can’t see your Mac?** on the Mac. Enter the Mac’s local IPv4 address and the displayed port on Windows, then click **Pair**. The invitation expires after two minutes.
 3. Check that the six digits match and confirm on both screens. Enable **Clipboard** on Windows and try copying text in either direction.
 4. For pointer control, turn on **Mouse & Keyboard** on both computers. Move through the shared edge from the Mac. From Windows, click **Control Mac** and keep the control window in focus. Press **Esc** to return to Windows.
 

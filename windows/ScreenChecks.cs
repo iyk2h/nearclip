@@ -6,11 +6,11 @@ static class ScreenChecks
     public static void Render(){
         var page=new Dashboard();
         var folder=Directory.CreateDirectory("screens").FullName;
-        void Save(string state,int height=535){
-            var size=new W.Size(576,height);
+        void Save(string state,int height=620){
+            var size=new W.Size(640,height);
             page.Width=size.Width;page.Height=size.Height;
             page.Measure(size);page.Arrange(new W.Rect(size));page.UpdateLayout();
-            var frame=new RenderTargetBitmap(576,height,96,96,W.Media.PixelFormats.Pbgra32);
+            var frame=new RenderTargetBitmap(640,height,96,96,W.Media.PixelFormats.Pbgra32);
             frame.Render(page);
             var png=new PngBitmapEncoder();
             png.Frames.Add(BitmapFrame.Create(frame));

@@ -19,6 +19,7 @@ foreach ($attempt in 1..2) {
         $p.Refresh()
         if ($p.MainWindowTitle -notlike "*Windows preview $Preview*" -or !$p.Responding) { throw "No responsive main window" }
         $root = [Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+        if ($Preview -ge 9 -and ($root.Current.BoundingRectangle.Width -lt 640 -or $root.Current.BoundingRectangle.Height -lt 620)) { throw "Unexpected initial window size" }
         if (!(Find-Control $root 'Pair')) { throw 'Missing Pair' }
         Invoke-Control $root 'Preferences'
         Invoke-Control $root 'Check for Updates'

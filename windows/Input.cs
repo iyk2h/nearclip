@@ -97,6 +97,17 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     // Incoming Command, Option and Control. Keep each destination unique.
     public static readonly int[][] Maps=[[17,18,91],[91,18,17],[17,91,18],[91,17,18],[18,91,17],[18,17,91]];
     public static int[] Map(int index)=>Maps[index>=0 && index<Maps.Length?index:0];
+    readonly HashSet<int> captureKeys=new();
+    internal static int CaptureKey(int mapping,int code,int modifiers) =>
+        mapping==0 && (modifiers & 0x1e0000)==0x120000
+            ? code switch {20=>44,21 or 23=>'S',_=>0} : 0;
+    void Capture(int vk){
+        // Command is already held as Ctrl. Restore the actual held state after the Windows chord.
+        bool ctrl=held.Contains(17),shift=held.Contains(16);
+        Set(17,false);Set(16,vk=='S');
+        Set(91,true);Set(vk,true);Set(vk,false);Set(91,false);
+        Set(16,shift);Set(17,ctrl);
+    }
     string? token,placing;
     public Action<string,string>? OnDrop;
     bool waitingDrop,fromMac;
@@ -150,7 +161,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         scrollX=scrollY=0;
         foreach(int k in held) Desktop.Press(k,false);
         foreach(int b in buttons) Desktop.MouseEvent(4<<(2*b));
-        held.Clear();buttons.Clear();outKeys.Clear();flags=0;
+        held.Clear();captureKeys.Clear();buttons.Clear();outKeys.Clear();flags=0;
         var p=pad;pad=null;
         if(p?.Visible==true)p.Close();
         log("Control returned.");
@@ -234,6 +245,15 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(!receiving)return;
         if(key){
             int c=p.Int("keyCode"),f=p.Int("flags");
+            if(captureKeys.Contains(c)){
+                if(p.Str("action")=="up")captureKeys.Remove(c);
+                return;
+            }
+            int capture=CaptureKey(Mapping,c,f);
+            if(capture!=0 && p.Str("action")=="down" && !p.Yes("isRepeat") && !held.Contains(capture)
+                && !held.Contains(91) && !held.Contains(18)){
+                captureKeys.Add(c);Capture(capture);return;
+            }
             if(p.Str("action")=="modifiers"){
                 var map=Map(Mapping);
                 Set(16,(f&0x20000)!=0);Set(map[0],(f&0x100000)!=0);Set(map[1],(f&0x80000)!=0);
