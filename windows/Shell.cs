@@ -23,7 +23,7 @@ sealed partial class Home
     string lastFoundKey="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 9";
+        Text="NearClip   /   Windows preview 10";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);

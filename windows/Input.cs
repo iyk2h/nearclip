@@ -74,7 +74,7 @@ sealed class ControlPad : Form
     void Button(MouseEventArgs e,string action){FlushMotion();Motion?.Invoke(action,0,0,e.Button==MouseButtons.Left?0:e.Button==MouseButtons.Right?1:2);}
     Point Center=>PointToScreen(new(ClientSize.Width/2,ClientSize.Height/2));
     protected override void OnPaint(PaintEventArgs e)=>TextRenderer.DrawText(e.Graphics,
-        Placing?"Click once to drop on the Mac. Esc cancels.":"Mouse and keyboard → Mac\r\nPress Esc to return to Windows",Font,ClientRectangle,ForeColor,
+        Placing?"Click once to drop on the Mac. Esc cancels.":"Controlling your Mac\r\nCtrl+Shift+3 / 4 / 5 captures the Mac screen with default keys.\r\nEsc returns to Windows.",Font,ClientRectangle,ForeColor,
         TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
     protected override bool ProcessKeyPreview(ref Message m)=>ForwardKey(ref m)||base.ProcessKeyPreview(ref m);
     bool ForwardKey(ref Message m)
@@ -101,12 +101,11 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
     internal static int CaptureKey(int mapping,int code,int modifiers) =>
         mapping==0 && (modifiers & 0x1e0000)==0x120000
             ? code switch {20=>44,21 or 23=>'S',_=>0} : 0;
-    void Capture(int vk){
+    internal static void Capture(int vk,bool ctrl,bool shift,Action<int,bool> set){
         // Command is already held as Ctrl. Restore the actual held state after the Windows chord.
-        bool ctrl=held.Contains(17),shift=held.Contains(16);
-        Set(17,false);Set(16,vk=='S');
-        Set(91,true);Set(vk,true);Set(vk,false);Set(91,false);
-        Set(16,shift);Set(17,ctrl);
+        set(17,false);set(16,vk=='S');
+        set(91,true);set(vk,true);set(vk,false);set(91,false);
+        set(16,shift);set(17,ctrl);
     }
     string? token,placing;
     public Action<string,string>? OnDrop;
@@ -174,7 +173,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
         if(now-heard>2400){log("Input heartbeat timed out.");Stop();}
         else if(now-beat>400){beat=now;Mouse("heartbeat");}
     }
-    void Key(int code,bool down)
+    internal void Key(int code,bool down)
     {
         if(!Active || receiving || secure || placing!=null)return;
         var repeat=down && !outKeys.Add(code);
@@ -252,7 +251,7 @@ sealed class Sharing(Form owner,Peer peer,Action<object> send,Action<string> log
             int capture=CaptureKey(Mapping,c,f);
             if(capture!=0 && p.Str("action")=="down" && !p.Yes("isRepeat") && !held.Contains(capture)
                 && !held.Contains(91) && !held.Contains(18)){
-                captureKeys.Add(c);Capture(capture);return;
+                captureKeys.Add(c);Capture(capture,held.Contains(17),held.Contains(16),Set);return;
             }
             if(p.Str("action")=="modifiers"){
                 var map=Map(Mapping);

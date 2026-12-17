@@ -53,6 +53,27 @@ func keyboardSharingTests() throws {
     try Check.that(keys.map(\.action) == [.down, .down, .up, .modifiers, .down, .up, .modifiers] && keys[1].isRepeat,
                    "key up/down, autorepeat, and Command shortcuts cross the authenticated feature codec")
     try Check.that(a.mode == .controlling, "typing no longer ends a keyboard-enabled handoff")
+    // Control Mac sends physical Ctrl and Shift. Exercise the native event builder without taking a screenshot.
+    let windowsMap = ModifierMap.index(nil, windows: true)
+    for code in [20, 21, 23] {
+        let start = keys.count
+        let sequence: [(KeyboardPacket.Action, Int, UInt64)] = [
+            (.modifiers, 59, 0x40000), (.modifiers, 56, 0x60000), (.down, code, 0x60000),
+            (.up, code, 0x60000), (.modifiers, 56, 0x40000), (.modifiers, 59, 0)
+        ]
+        for (action, key, flags) in sequence {
+            let packet = KeyboardPacket(token: keys[0].token, action: action, keyCode: key, flags: flags)
+            let decoded = try FeaturePacket.decode(FeaturePacket(keyboard: packet).encoded())
+            if let keyboard = decoded.keyboard {
+                b.receiveKeyboard(ModifierMap.apply(keyboard, index: windowsMap), from: "A", now: now)
+            }
+        }
+        try Check.that(keys.count == start + 6 && keys.last?.flags == 0, "Windows capture shortcut releases both modifiers")
+        let event = MouseSharing.makeKeyboardEvent(keys[start + 2])
+        try Check.that(event?.type == .keyDown && event?.getIntegerValueField(.keyboardEventKeycode) == Int64(code)
+                       && event?.flags.rawValue == 0x120000, "Windows Ctrl-Shift reaches Mac as Command-Shift for capture")
+        keys.removeSubrange(start...)
+    }
     let token = keys[0].token, count = keys.count
     b.receiveKeyboard(KeyboardPacket(token: UUID(), action: .down, keyCode: 1), from: "A", now: now)
     b.receiveKeyboard(KeyboardPacket(token: token, action: .down, keyCode: 1), from: "stranger", now: now)
