@@ -33,6 +33,18 @@ static class Checks
                 && Sharing.CaptureKey(0,23,0x130000)=='S');
             Require(Sharing.CaptureKey(0,20,0x160000)==0 && Sharing.CaptureKey(1,20,0x120000)==0
                 && Sharing.CaptureKey(0,20,0x100000)==0 && Sharing.CaptureKey(0,22,0x120000)==0);
+            foreach(int vk in new[]{44,(int)'S'}){
+                var pressed=new HashSet<int>{17,16};
+                int captures=0;
+                Sharing.Capture(vk,true,true,(k,down)=>{
+                    if(down && k==vk){
+                        Require(pressed.SetEquals(vk==44 ? new[]{91} : new[]{16,91}));
+                        captures++;
+                    }
+                    if(down)pressed.Add(k);else pressed.Remove(k);
+                });
+                Require(captures==1 && pressed.SetEquals(new[]{17,16}));
+            }
             Require(Sharing.Map(0).SequenceEqual(new[]{17,18,91}));
             Require(Sharing.Map(-1)==Sharing.Map(0) && Sharing.Map(6)==Sharing.Map(0));
             Require(Sharing.Maps.Select(m=>string.Join(",",m)).Distinct().Count()==6);
@@ -148,6 +160,23 @@ static class Checks
             Require(LanSearch.Parse([1,2,3],sender,nonce)==null);
 
             var firstMac=new Peer("localhost",1234,Codec.Id(),Codec.Id(),"Mac",RandomNumberGenerator.GetBytes(32));
+            using(var owner=new Form()){
+                var packets=new List<JsonNode>();
+                var control=new Sharing(owner,firstMac,frame=>packets.Add(JsonNode.Parse(Codec.Json(frame))!),_=>{});
+                control.Enable(true);
+                control.Receive(new JsonObject{["kind"]="availability",["enabled"]=true,["keyboardEnabled"]=true},false);
+                control.Request();
+                foreach(var digit in "345"){
+                    packets.Clear();
+                    foreach(int vk in new int[]{17,16,digit})control.Key(Desktop.CodeByKey[vk],true);
+                    foreach(int vk in new int[]{digit,16,17})control.Key(Desktop.CodeByKey[vk],false);
+                    Require(packets.Count==6 && packets[0]["keyboard"]!.Int("keyCode")==59
+                        && packets[1]["keyboard"]!.Int("keyCode")==56 && packets[2]["keyboard"]!.Int("flags")==0x60000
+                        && packets[2]["keyboard"]!.Int("keyCode")== (digit=='3'?20:digit=='4'?21:23)
+                        && packets[3]["keyboard"]!.Str("action")=="up" && packets[5]["keyboard"]!.Int("flags")==0);
+                }
+                control.Stop();
+            }
             var secondMac=firstMac with { Remote=Codec.Id(),Local=Codec.Id(),Key=RandomNumberGenerator.GetBytes(32) };
             var multiple=Home.ReadPeers(Home.ProtectPeers([secondMac,firstMac]));
             Require(multiple.Length==2 && multiple[0].Remote==secondMac.Remote && multiple[1].Key.SequenceEqual(firstMac.Key));
