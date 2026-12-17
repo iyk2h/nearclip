@@ -245,6 +245,16 @@ final class NearbyPairing {
         beacon = nil; macs = []; pcs = [:]
         candidates = []; onCandidates?([])
     }
+    var listeningPort: UInt16? { listener?.port?.rawValue }
+    func refreshDiscovery() {
+        guard running, !busy else { return }
+        browser?.stateUpdateHandler = nil
+        browser?.cancel()
+        browser = nil
+        macs = []
+        refreshList()
+        openServices()
+    }
     private func openServices() {
         guard running else { return }
         if listener == nil {
@@ -275,10 +285,14 @@ final class NearbyPairing {
                 guard self.pcs.count < 12 || self.pcs[id] != nil else { return nil }
                 let changed = self.pcs[id]?.name != probe.name
                 self.pcs[id] = (probe.name, ProcessInfo.processInfo.systemUptime)
-                if changed { self.refreshList() }
+                if changed {
+                    self.logger.info("windows_discovery_received")
+                    self.refreshList()
+                }
                 return .init(nearclip: "pair-mac-v1", nonce: probe.nonce, device: self.device, name: self.name, port: port.rawValue)
             }
         }
+        if discovery && beacon == nil { logger.error("windows_discovery_bind_failed") }
         if pcs.values.contains(where: { ProcessInfo.processInfo.systemUptime - $0.seen >= 15 }) { refreshList() }
         if discovery && browser == nil {
             let finder = NWBrowser(for: .bonjour(type: Self.serviceType, domain: "local."), using: LocalTransport.parameters())

@@ -431,6 +431,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return id
     }
     private var discoveryDeadline: Timer?
+    private var invitationEnds: Date?
     private var verificationAlert: NSAlert?
     private var toggle: NSButton!
     private var menuStatus: NSMenuItem!
@@ -815,18 +816,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             deviceList.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
             scroll.heightAnchor.constraint(equalToConstant: 116)
         ])
-        advancedButton = button(ui("Can't see your Mac?"), action: #selector(toggleAdvanced))
+        advancedButton = button(ui("Connection Help"), action: #selector(toggleAdvanced))
         advancedButton.controlSize = .small
         advancedView = column([
             label(ui("Allow Local Network access on both Macs.\nCompare the codes even when connecting by address."), size: 11, color: .secondaryLabelColor),
-            row([localAddress, copyAddressButton]),
             row([addressButton, button(ui("Network Permissions"), action: #selector(networkSettings)), flexible(NSView())])
         ], spacing: 8)
         advancedView.isHidden = true
         pairingHint.font = .systemFont(ofSize: 11); pairingHint.textColor = .secondaryLabelColor
         discoveryView = column([
-            row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, button(ui("Search Again"), action: #selector(retry))]),
+            row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, button(ui("Search Again"), action: #selector(searchAgain))]),
             scroll,
+            row([localAddress, copyAddressButton]),
             pairingHint,
             row([advancedButton, flexible(NSView())]), advancedView
         ], spacing: 10)
@@ -1196,7 +1197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 let lan = AppDelegate.localLANIPv4Address()
                 let bonjour = cachedHost ?? Host.current().name
                 DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.access.isOpen, self.pairing?.listeningPort == port else { return }
                     if self.cachedBonjourHostName == nil, let bonjour { self.cachedBonjourHostName = bonjour }
                     if let lan {
                         self.localAddress.stringValue = "\(lan):\(port)"
@@ -1441,12 +1442,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inlineNetworkSettings?.isHidden = connectionHint.isHidden || networkNote != NetworkNotice.localNetworkDenied.message
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
         sharingContent?.isHidden = (!access.hasTrustedPeer && peers.isEmpty)
-        pairingHint.stringValue = access.hasTrustedPeer ? ui("Pairing is open for two minutes. Confirm on both devices to add and select the new computer.") : ui("Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar.")
+        updateInvitationHint()
         discoveryView?.isHidden = !access.isOpen
         trustedView?.isHidden = access.isOpen || !access.hasTrustedPeer
         unpairedView?.isHidden = access.isOpen || access.hasTrustedPeer
         advancedView?.isHidden = !advanced
-        advancedButton?.title = advanced ? ui("Hide Connection Help ▴") : ui("Can't see your Mac? ▾")
+        advancedButton?.title = advanced ? ui("Hide Connection Help ▴") : ui("Connection Help ▾")
         cancelButton?.isHidden = access.needsInitialSetup && !busy
         cancelButton?.title = busy ? ui("Cancel Connection") : ui("Stop Searching")
         copyAddressButton?.isEnabled = hasLocalAddress && access.isOpen
@@ -1492,7 +1493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if candidates.isEmpty {
             let empty = column([
                 label(ui("Open NearClip on the other computer"), size: 13, weight: .medium),
-                label(ui("On Windows, choose this Mac in NearClip.\nOn a paired Mac, choose Add Device."), size: 11, color: .secondaryLabelColor)
+                label(ui("Windows: Open NearClip and select this Mac. If it’s missing, enter the address below on the PC.\nMac: Choose Add Device on the other Mac."), size: 11, color: .secondaryLabelColor)
             ], spacing: 6)
             deviceList.addArrangedSubview(empty)
             empty.widthAnchor.constraint(equalTo: deviceList.widthAnchor).isActive = true
@@ -1544,12 +1545,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         access.open(); advanced = false; networkNote = nil; hasLocalAddress = false
         pendingDevice = nil; pendingRoute = nil
         localAddress.stringValue = ui("Getting address…")
-        discoveryDeadline?.invalidate()
-        pairing?.invitationDeadline = Date().addingTimeInterval(120)
-        let timer = Timer(timeInterval: 120, repeats: false) { [weak self] _ in self?.cancelDiscovery() }
-        discoveryDeadline = timer; RunLoop.main.add(timer, forMode: .common)
+        renewInvitation()
         if !preview { pairing?.start() }
         refresh()
+    }
+    private func updateInvitationHint() {
+        if let end = invitationEnds, access.isOpen {
+            let seconds = max(0, Int(ceil(end.timeIntervalSinceNow)))
+            pairingHint.stringValue = ui("%1$@ left · Confirm only if the six digits match.", String(format: "%d:%02d", seconds / 60, seconds % 60))
+        } else {
+            pairingHint.stringValue = ui("Confirm only if the six digits match on both devices.")
+        }
+    }
+    private func renewInvitation() {
+        discoveryDeadline?.invalidate()
+        invitationEnds = access.needsInitialSetup ? nil : Date().addingTimeInterval(120)
+        pairing?.invitationDeadline = invitationEnds
+        guard invitationEnds != nil else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self, self.access.isOpen, let end = self.invitationEnds else { timer.invalidate(); return }
+            if Date() >= end { self.cancelDiscovery() } else { self.updateInvitationHint() }
+        }
+        discoveryDeadline = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+    @objc private func searchAgain() {
+        guard access.isOpen, pairing?.busy != true else { return }
+        renewInvitation()
+        pairing?.start()
+        pairing?.refreshDiscovery()
+        updateInvitationHint()
     }
     @objc private func cancelDiscovery() {
         // A first-time user can cancel a handshake and keep discovering.
@@ -1635,7 +1660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func retry() {
         if resumeAfterSleepIfNeeded() { refresh(); return }
         if sessions.isEmpty { restartTransport() } else { for session in sessions.values { session.reconnectNow(refreshDiscovery: true) } }
-        if access.isOpen { pairing?.stop(); hasLocalAddress = false; pairing?.start() }
+        if access.isOpen { searchAgain() }
         refresh()
     }
     @objc private func willSleep() {
@@ -1973,6 +1998,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             access = PairingAccess(hasTrustedPeer: true); refresh()
             require(!access.isOpen && discoveryView.isHidden, "trusted peer hides new pairing controls")
             openDiscovery(); require(access.isOpen && !discoveryView.isHidden, "explicit action opens new pairing")
+            let previousEnd = invitationEnds
+            let previousAddress = localAddress.stringValue
+            searchAgain()
+            require(previousEnd != nil && (invitationEnds ?? .distantPast) >= previousEnd! && localAddress.stringValue == previousAddress, "search again renews the invitation without changing its address")
+            require(!localAddress.isHiddenOrHasHiddenAncestor && !pairingHint.stringValue.isEmpty, "address and countdown visible without opening help")
             cancelDiscovery(); require(!access.isOpen && discoveryView.isHidden, "cancel closes new pairing")
             window.orderOut(nil)
             presentAtLaunch(afterIdleUpdate: false)
