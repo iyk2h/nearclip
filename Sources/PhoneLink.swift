@@ -102,6 +102,9 @@ private final class PhonePad: NSPanel {
 }
 
 final class PhoneLink: NSObject, NSWindowDelegate {
+    private(set) var inlineCode: NSImage?
+    private(set) var inline = false
+    var onFailure: ()->Void = {}
     var onChange: ()->Void = {}
     var take: ()->Bool = { false }
     var releaseInput: ()->Void = {}
@@ -114,12 +117,13 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     private var pending = 0
     var running: Bool { listener != nil || socket != nil }
     var connected: Bool { cipher != nil }
-    func open(address: String) throws {
+    func open(address: String, inline: Bool = false) throws {
         stop()
         let secret = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
         let params = NWParameters.tcp
         params.requiredLocalEndpoint = .hostPort(host:.init(address),port:.any)
         let server = try NWListener(using:params)
+        self.inline = inline
         listener = server
         server.stateUpdateHandler = { [weak self,weak server] state in
             guard let self, let server, self.listener === server else { return }
@@ -127,7 +131,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
             case .ready:
                 guard let port = server.port else { self.stop(); return }
                 self.showQR("NC1|\(address)|\(port.rawValue)|\(secret.base64EncodedString())")
-            case .failed: self.stop()
+            case .failed: self.stop(); self.onFailure()
             default: break
             }
         }
@@ -157,6 +161,19 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         guard let qr = CIFilter(name:"CIQRCodeGenerator") else { stop(); return }
         qr.setValue(Data(invitationText.utf8),forKey:"inputMessage")
         guard let image = qr.outputImage?.transformed(by:.init(scaleX:6,y:6)) else { stop(); return }
+        if inline {
+            // Leave a white quiet zone around the modules in dark mode.
+            let rep = NSCIImageRep(ciImage:image)
+            let icon = NSImage(size:NSSize(width:rep.size.width+48,height:rep.size.height+48))
+            icon.lockFocus()
+            NSColor.white.setFill()
+            NSRect(origin:.zero,size:icon.size).fill()
+            rep.draw(at:NSPoint(x:24,y:24))
+            icon.unlockFocus()
+            inlineCode = icon
+            onChange()
+            return
+        }
         let w = NSWindow(contentRect:.init(x:0,y:0,width:420,height:442),styleMask:[.titled,.closable],backing:.buffered,defer:false)
         w.title = ui("Connect Android"); w.isReleasedWhenClosed=false; w.sharingType = .none
         let label = NSTextField(wrappingLabelWithString:ui("Scan with NearClip on your phone. This code expires in two minutes."))
@@ -171,6 +188,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { if notification.object as? NSWindow === invitation { stop() } }
     private func startControl(_ client:NWConnection,_ session:PhoneCipher) {
         listener?.cancel(); listener=nil; invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
+        inlineCode=nil; inline=false
         cipher=session
         let pad = PhonePad(contentRect:.zero,styleMask:[.borderless],backing:.buffered,defer:false)
         pad.isReleasedWhenClosed=false; pad.take=take; pad.releaseInput=releaseInput
@@ -193,6 +211,7 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         })
     }
     func stop() {
+        inlineCode=nil; inline=false
         cipher=nil; pending=0; timer?.invalidate(); timer=nil
         pad?.relinquish(); pad?.orderOut(nil); pad=nil
         invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil

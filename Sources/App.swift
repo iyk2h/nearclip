@@ -64,17 +64,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
     private let phone = PhoneLink()
     private var phoneItem: NSMenuItem?
+    private var androidButton: NSButton!
+    private let androidCode = NSImageView()
+    private var androidRow: NSStackView!
+    private var previousQRSharing: NSWindow.SharingType?
     @objc private func connectPhone() {
         if phone.running { phone.stop(); return }
-        guard enabled, !mouse.active, !access.isOpen, !updateWorkInProgress else { alert(ui("Return control and resume sharing first.")); return }
-        guard let address = Self.localLANIPv4Address() else { alert(ui("Connect this Mac to a local network first.")); return }
+        guard enabled, !mouse.active, !updateWorkInProgress else { alert(ui("Return control and resume sharing first.")); return }
+        guard let address = preview ? "127.0.0.1" : Self.localLANIPv4Address() else { alert(ui("Connect this Mac to a local network first.")); return }
         phone.take = { [weak self] in
-            guard let self, self.enabled, !self.mouse.active, !self.access.isOpen, !self.awaitingWake,
+            guard let self, self.enabled, !self.mouse.active, self.pairing?.busy != true, self.verificationAlert == nil, !self.awaitingWake,
                   !self.updateWorkInProgress, !self.files.busy, !self.dragImages.busy else { return false }
             self.mouse.suspend(.phone); return true
         }
         phone.releaseInput = { [weak self] in self?.mouse.resume(.phone) }
-        do { try phone.open(address:address) } catch { alert(error.localizedDescription) }
+        let inline = access.isOpen && window.isVisible
+        if inline { renewInvitation() }
+        do { try phone.open(address:address, inline:inline) } catch { alert(error.localizedDescription) }
     }
     private let overview = DeviceOverview()
     private let arrangement = ScreenArrangementView(frame: .zero)
@@ -707,9 +713,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
         menu.addItem(computerMenu)
         phoneItem = item(ui("Connect Android…"), #selector(connectPhone), menu:menu)
+        phone.onFailure = { [weak self] in self?.alert(ui("Could not start Android pairing. Check your network and try again.")) }
         phone.onChange = { [weak self] in
             guard let self else { return }
-            self.phoneItem?.title = self.phone.running ? ui("Disconnect Android") : ui("Connect Android…")
+            let action = self.phone.connected ? ui("Disconnect Android") : ui("Cancel Android pairing")
+            self.phoneItem?.title = self.phone.running ? action : ui("Connect Android…")
+            self.androidButton?.title = self.phone.running ? action : ui("Android QR Code")
+            if let image = self.phone.inlineCode {
+                if self.previousQRSharing == nil { self.previousQRSharing = self.window.sharingType }
+                self.window.sharingType = .none
+                self.androidCode.image = image
+                self.androidRow.isHidden = false
+                self.updateWindowSize()
+                self.androidCode.scrollToVisible(self.androidCode.bounds)
+            } else if let previous = self.previousQRSharing {
+                self.androidCode.image = nil
+                self.androidRow.isHidden = true
+                self.window.sharingType = previous
+                self.previousQRSharing = nil
+                self.updateWindowSize()
+            }
             self.updateSharingUI()
         }
         relayMenu = item("", #selector(toggleRelay(_:)), menu: menu)
@@ -905,12 +928,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         ], spacing: 8)
         advancedView.isHidden = true
         pairingHint.font = .systemFont(ofSize: 11); pairingHint.textColor = .secondaryLabelColor
+        androidButton = button(ui("Android QR Code"), action: #selector(connectPhone))
+        androidCode.imageScaling = .scaleProportionallyUpOrDown
+        androidCode.setAccessibilityLabel(ui("Android QR Code"))
+        androidCode.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        androidCode.heightAnchor.constraint(equalToConstant: 180).isActive = true
+        let scanHint = NSTextField(wrappingLabelWithString: ui("Scan with NearClip on your phone. This code expires in two minutes."))
+        scanHint.preferredMaxLayoutWidth = 240
+        androidRow = row([androidCode, flexible(scanHint)])
+        androidRow.isHidden = true
         discoveryView = column([
             row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, button(ui("Search Again"), action: #selector(searchAgain))]),
             scroll,
             row([localAddress, copyAddressButton]),
             pairingHint,
-            row([advancedButton, flexible(NSView())]), advancedView
+            row([advancedButton, flexible(NSView()), androidButton]), androidRow, advancedView
         ], spacing: 10)
         peerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         peerLabel.lineBreakMode = .byTruncatingTail
@@ -1554,6 +1586,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
         sharingContent?.isHidden = (!access.hasTrustedPeer && peers.isEmpty)
         updateInvitationHint()
+        if !access.isOpen && phone.inline { phone.stop() }
         discoveryView?.isHidden = !access.isOpen
         trustedView?.isHidden = access.isOpen || !access.hasTrustedPeer
         unpairedView?.isHidden = access.isOpen || access.hasTrustedPeer
@@ -1696,6 +1729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         updateInvitationHint()
     }
     @objc private func cancelDiscovery() {
+        if phone.inline { phone.stop() }
         // A first-time user can cancel a handshake and keep discovering.
         if access.needsInitialSetup { pairing?.cancel(); pendingRoute = nil; refresh(); return }
         access.close(); discoveryDeadline?.invalidate(); pairing?.stop(); reservation = nil
@@ -2130,6 +2164,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             access = PairingAccess(hasTrustedPeer: true); refresh()
             require(!access.isOpen && discoveryView.isHidden, "trusted peer hides new pairing controls")
             openDiscovery(); require(access.isOpen && !discoveryView.isHidden, "explicit action opens new pairing")
+            showWindow()
+            require(!androidButton.isHiddenOrHasHiddenAncestor, "Add Device offers an Android QR code during computer discovery")
+            androidButton.performClick(nil)
+            let qrDeadline = Date().addingTimeInterval(4)
+            while androidCode.image == nil && Date() < qrDeadline { try? await Task.sleep(nanoseconds: 30_000_000) }
+            require(access.isOpen && androidCode.image != nil && !androidRow.isHidden, "Android QR renders inline while computer search stays open")
+            androidButton.performClick(nil)
+            require(!phone.running && androidCode.image == nil && access.isOpen, "cancel clears QR and keeps computer search")
             let previousEnd = invitationEnds
             let previousAddress = localAddress.stringValue
             searchAgain()
@@ -2286,6 +2328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             if !window.isVisible { NSApp.setActivationPolicy(.accessory) }
             return true
         }
+        if phone.inline { phone.stop() }
         if closeBehavior == .quit { quit(); return false }
         if closeBehavior == .keepRunning {
             if !preferencesWindow.isVisible { NSApp.setActivationPolicy(.accessory) }
