@@ -10,13 +10,17 @@ mkdir -p "$out"
 if [[ ! -f "$out/zxing.jar" ]]; then
   curl -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o "$out/zxing.jar"
 fi
-echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $out/zxing.jar" | shasum -a 256 -c -
+if command -v shasum >/dev/null 2>&1; then
+  echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $out/zxing.jar" | shasum -a 256 -c -
+else
+  echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $out/zxing.jar" | sha256sum -c -
+fi
 temp=$(mktemp -d "$out/compile.XXXXXX")
 trap 'rm -rf "$temp"' EXIT
-mkdir "$temp/classes"
+mkdir -p "$temp/classes" "$temp/gen"
 "$tools/aapt2" compile --dir android/res -o "$temp/res.zip"
-"$tools/aapt2" link -A android/assets -I "$sdk" --manifest android/AndroidManifest.xml -o "$temp/base.apk" "$temp/res.zip"
-javac --release 17 -classpath "$sdk:$out/zxing.jar" -d "$temp/classes" android/src/dev/nearclip/phone/*.java
+"$tools/aapt2" link -A android/assets -I "$sdk" --manifest android/AndroidManifest.xml --java "$temp/gen" -o "$temp/base.apk" "$temp/res.zip"
+javac --release 17 -classpath "$sdk:$out/zxing.jar" -d "$temp/classes" "$temp/gen/dev/nearclip/phone/R.java" android/src/dev/nearclip/phone/*.java
 jar cf "$temp/classes.jar" -C "$temp/classes" .
 "$tools/d8" --min-api 33 --lib "$sdk" --output "$temp" "$temp/classes.jar" "$out/zxing.jar"
 (cd "$temp" && zip -q base.apk classes.dex)

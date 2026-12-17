@@ -6,10 +6,11 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 ## Download
 
-| Computer | Download | Requirements |
+| Computer / Device | Download | Requirements |
 | --- | --- | --- |
-| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build100/NearClip-0.4.4-build100-macOS.dmg) · [Build 100 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build100) | macOS 13 or later · Apple silicon or Intel |
-| Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip-releases/releases/download/v0.4.4-build104/NearClip-0.4.4-build104-macOS.dmg) · [Build 104 notes](https://github.com/iyk2h/nearclip-releases/releases/tag/v0.4.4-build104) | macOS 13 or later · Apple silicon or Intel |
+| Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip-releases/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip-releases/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
+| Android (experimental) | [**NearClip for Android (.apk)**](https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk) · [Android setup guide](android/README.md) | Android 13 or later |
 
 **Mac:** Open the DMG, drag NearClip to **Applications**, then open it there. The beta is self-signed. See the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch) if macOS blocks it.
 
@@ -96,4 +97,4 @@ To report a crash, open **Preferences → Privacy → Review Crash Report**. Rev
 
 ## Help and feedback
 
-[Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a problem in English or Korean](https://github.com/iyk2h/nearclip/issues/new?template=beta-feedback.yml) · [Security](SECURITY.md) · [Test results](docs/VALIDATION.md) · [Build from source](docs/DEVELOPMENT.md) · [MIT license](LICENSE)
+[Troubleshooting](docs/TROUBLESHOOTING.md) · [Report a problem in English or Korean](https://github.com/iyk2h/nearclip-releases/issues/new?template=beta-feedback.yml) · [Security](SECURITY.md) · [Test results](docs/VALIDATION.md) · [Build from source](docs/DEVELOPMENT.md) · [MIT license](LICENSE)

@@ -6,7 +6,7 @@ struct CrashReport {
     let summary: String
 
     var issueDraft: URL {
-        var url = URLComponents(string: "https://github.com/iyk2h/nearclip/issues/new")!
+        var url = URLComponents(string: "https://github.com/iyk2h/nearclip-releases/issues/new")!
         url.queryItems = [URLQueryItem(name: "title", value: "NearClip crash"),
                           URLQueryItem(name: "body", value: summary)]
         return url.url!

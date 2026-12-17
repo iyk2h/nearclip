@@ -20,7 +20,7 @@ final class ChannelTest {
         byte[] proof = System.in.readNBytes(32), frames = System.in.readAllBytes();
         var channel = session(proof);
         var input = stream(frames);
-        for(String event:List.of("ready","enter","move 17 -4","down","move -1 7","up","scroll 16","back","text 7ZWc","text 6riA","delete","return","exit","ping","enter","exit"))
+        for(String event:List.of("ready","enter","move 17 -4","down","move -1 7","up","scroll 16","hscroll -12","back","nav home","nav recents","text 7ZWc","text 6riA","delete","return","newline","edit selectAll","key left","key sright","key wdel","key lhome","key wright","exit","ping","enter","exit"))
             if(!channel.read(input).equals(event)) throw new AssertionError(event);
         var korean = new StringBuilder();
         var repeat = session(proof);

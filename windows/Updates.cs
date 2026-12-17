@@ -6,13 +6,13 @@ namespace NearClip;
 
 record ReleaseInfo(string platform,string version,int preview,long size,string sha256)
 {
-    public string Url=>$"https://github.com/iyk2h/nearclip/releases/download/windows-v{version}-preview{preview}/NearClip.exe";
+    public string Url=>$"https://github.com/iyk2h/nearclip-releases/releases/download/windows-v{version}-preview{preview}/NearClip.exe";
     public Version Number=>Version.Parse(version);
 }
 
 static class Updates
 {
-    const string Feed="https://raw.githubusercontent.com/iyk2h/nearclip/main/updates/windows.json";
+    const string Feed="https://raw.githubusercontent.com/iyk2h/nearclip-releases/main/updates/windows.json";
     const string PublicKey="5g0cyfm7/x6KC1mG9WvthMaH1oBQtcbH4G4G1nTrOdw=";
     static readonly HttpClient client=new(){Timeout=TimeSpan.FromMinutes(5)};
     public static readonly Version Current=typeof(Updates).Assembly.GetName().Version!;

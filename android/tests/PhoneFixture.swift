@@ -14,7 +14,7 @@ func ui(_ text: String) -> String { text }
         precondition(session.accepts(session.proof))
         precondition(!session.accepts(Data(repeating: 0, count: 32)))
         var bytes = session.proof
-        for event in ["ready", "enter", "move 17 -4", "down", "move -1 7", "up", "scroll 16", "back", "text 7ZWc", "text 6riA", "delete", "return", "exit", "ping", "enter", "exit"] {
+        for event in ["ready", "enter", "move 17 -4", "down", "move -1 7", "up", "scroll 16", "hscroll -12", "back", "nav home", "nav recents", "text 7ZWc", "text 6riA", "delete", "return", "newline", "edit selectAll", "key left", "key sright", "key wdel", "key lhome", "key wright", "exit", "ping", "enter", "exit"] {
             bytes.append(try session.seal(event))
         }
         FileHandle.standardOutput.write(bytes)

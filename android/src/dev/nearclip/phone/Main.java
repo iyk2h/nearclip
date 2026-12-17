@@ -1,98 +1,543 @@
 package dev.nearclip.phone;
 
+import android.Manifest;
 import android.app.*;
 import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.res.*;
 import android.graphics.*;
+import android.graphics.drawable.*;
 import android.hardware.Camera;
-import android.os.Bundle;
+import android.os.*;
+import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import com.google.zxing.*;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
+import java.util.Locale;
 
 @SuppressWarnings("deprecation")
 public class Main extends Activity {
+    private static final int REQ_CAMERA = 1;
+    private static final int REQ_NOTIFY = 2;
+
     Camera camera;
+    FrameLayout previewBox;
     TextureView preview;
-    TextView status;
-    Button scan;
-    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
-    private TextView label(LinearLayout col,String text,int size){
-        TextView t=new TextView(this);t.setTextSize(size);t.setText(text);t.setTextColor(0xff19262c);
-        t.setPadding(0,dp(10),0,dp(10));col.addView(t);return t;
+    TextView statusPill, accessTitle, accessBody, connectTitle, connectHint, connectedIpView;
+    Button accessBtn, scanBtn, disconnectBtn;
+    LinearLayout accessCard, connectCard, disconnectedPanel, connectedPanel;
+    boolean dark, ko;
+    int cBg, cSurface, cSurfaceAlt, cBorder, cText, cMuted, cAccent, cAccentText, cAccentSoft, cGood, cGoodSoft, cDanger, cDangerSoft;
+
+    private static String tr(String koText, String enText) {
+        return "ko".equalsIgnoreCase(Locale.getDefault().getLanguage()) ? koText : enText;
     }
-    private Button button(LinearLayout col,String name,View.OnClickListener action){
-        Button b=new Button(this);b.setText(name);b.setAllCaps(false);b.setOnClickListener(action);
-        col.addView(b,-1,dp(56));return b;
+
+    private int dp(int n) {
+        return Math.round(n * getResources().getDisplayMetrics().density);
     }
-    @Override public void onCreate(Bundle state){
+
+    private void initPalette() {
+        ko = "ko".equalsIgnoreCase(Locale.getDefault().getLanguage());
+        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        if (dark) {
+            cBg = 0xFF0B1117;
+            cSurface = 0xFF131C25;
+            cSurfaceAlt = 0xFF1A2530;
+            cBorder = 0xFF233240;
+            cText = 0xFFF1F5F9;
+            cMuted = 0xFF94A3B8;
+            cAccent = 0xFF14B8A6;
+            cAccentText = 0xFF042F2E;
+            cAccentSoft = 0xFF112A2E;
+            cGood = 0xFF34D399;
+            cGoodSoft = 0xFF0F2D27;
+            cDanger = 0xFFF87171;
+            cDangerSoft = 0xFF2F191C;
+        } else {
+            cBg = 0xFFF3F6F9;
+            cSurface = 0xFFFFFFFF;
+            cSurfaceAlt = 0xFFF8FAFC;
+            cBorder = 0xFFE2E8F0;
+            cText = 0xFF0F172A;
+            cMuted = 0xFF64748B;
+            cAccent = 0xFF0D9488;
+            cAccentText = 0xFFFFFFFF;
+            cAccentSoft = 0xFFE6FFFA;
+            cGood = 0xFF059669;
+            cGoodSoft = 0xFFECFDF5;
+            cDanger = 0xFFDC2626;
+            cDangerSoft = 0xFFFEF2F2;
+        }
+    }
+
+    private Drawable roundedBg(int fill, int stroke, int strokeDp, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(radiusDp));
+        if (strokeDp > 0) d.setStroke(dp(strokeDp), stroke);
+        return d;
+    }
+
+    private Drawable pillButtonBg(int fill, int stroke, int radiusDp) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(radiusDp));
+        if (stroke != 0) d.setStroke(dp(1), stroke);
+        int ripple = dark ? 0x33FFFFFF : 0x22000000;
+        return new RippleDrawable(ColorStateList.valueOf(ripple), d, null);
+    }
+
+    private LinearLayout.LayoutParams lp(int w, int h, int left, int top, int right, int bottom) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
+        p.setMargins(dp(left), dp(top), dp(right), dp(bottom));
+        return p;
+    }
+
+    private TextView makeText(String text, float sizeSp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(sizeSp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setLineSpacing(dp(2), 1.15f);
+        return t;
+    }
+
+    private Button makeButton(String text, int bg, int fg, int stroke, View.OnClickListener onClick) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTextColor(fg);
+        b.setBackground(pillButtonBg(bg, stroke, 14));
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setPadding(dp(18), dp(12), dp(18), dp(12));
+        b.setOnClickListener(onClick);
+        return b;
+    }
+
+    private LinearLayout makeCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundedBg(cSurface, cBorder, 1, 20));
+        card.setPadding(dp(20), dp(18), dp(20), dp(20));
+        return card;
+    }
+
+    @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        ScrollView scroll=new ScrollView(this);
-        LinearLayout col=new LinearLayout(this);col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(24),dp(36),dp(24),dp(52));scroll.addView(col);setContentView(scroll);
-        label(col,"NearClip",32).setTypeface(Typeface.DEFAULT_BOLD);
-        label(col,"Control this phone from your Mac",20);
-        label(col,"Accessibility lets the connected Mac tap, scroll, go back and type in ordinary text fields. NearClip does not request access to screen contents. Only scan a code from your own Mac. Tap Stop at any time.",15);
-        status=label(col,"",15);
-        button(col,"Open accessibility settings",v->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        label(col,"On your Mac, open the NearClip menu and choose Connect Android. Keep both devices on the same private network.",15);
-        scan=button(col,"Scan Mac code",v->{
-            if(PhoneControl.instance==null){status.setText("Enable NearClip in Accessibility first.");return;}
-            if(checkSelfPermission(android.Manifest.permission.CAMERA)!=0){requestPermissions(new String[]{android.Manifest.permission.CAMERA},1);return;}
-            startCamera();
+        initPalette();
+        buildLayout();
+        refresh();
+    }
+
+    @Override public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        closeCamera();
+        initPalette();
+        buildLayout();
+        refresh();
+    }
+
+    private void applySystemBars() {
+        Window win = getWindow();
+        win.setStatusBarColor(cBg);
+        win.setNavigationBarColor(cBg);
+        WindowInsetsController ctrl = win.getInsetsController();
+        if (ctrl != null) {
+            int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            ctrl.setSystemBarsAppearance(dark ? 0 : mask, mask);
+        }
+    }
+
+    private void buildLayout() {
+        applySystemBars();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(cBg);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(24), dp(20), dp(32));
+        scroll.addView(root);
+        setContentView(scroll);
+
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+            root.setPadding(dp(20) + bars.left, dp(22) + bars.top, dp(20) + bars.right, dp(28) + bars.bottom);
+            return insets;
         });
-        preview=new TextureView(this);preview.setVisibility(View.GONE);
-        col.addView(preview,-1,dp(260));
-        preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
-            public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){open(t);}
-            public void onSurfaceTextureUpdated(SurfaceTexture t){}
-            public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
-            public boolean onSurfaceTextureDestroyed(SurfaceTexture t){closeCamera();return true;}
+
+        // Header
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        root.addView(header, lp(-1, -2, 0, 0, 0, 14));
+
+        View badge = new View(this) {
+            @Override protected void onDraw(Canvas c) {
+                float w = getWidth(), h = getHeight();
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setColor(cAccent);
+                c.drawRoundRect(0, 0, w, h, dp(13), dp(13), p);
+                p.setColor(Color.WHITE);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(2));
+                p.setStrokeCap(Paint.Cap.ROUND);
+                c.drawRoundRect(w * 0.22f, h * 0.26f, w * 0.60f, h * 0.62f, dp(3), dp(3), p);
+                c.drawLine(w * 0.34f, h * 0.72f, w * 0.50f, h * 0.72f, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(cAccent);
+                c.drawRoundRect(w * 0.52f, h * 0.36f, w * 0.80f, h * 0.80f, dp(3), dp(3), p);
+                p.setColor(Color.WHITE);
+                p.setStyle(Paint.Style.STROKE);
+                c.drawRoundRect(w * 0.54f, h * 0.38f, w * 0.78f, h * 0.78f, dp(3), dp(3), p);
+            }
+        };
+        header.addView(badge, lp(dp(44), dp(44), 0, 0, 14, 0));
+
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.addView(makeText("NearClip", 24, cText, true));
+        TextView sub = makeText(tr("Mac으로 Android 무선 제어", "Control Android from your Mac"), 13, cMuted, false);
+        titleCol.addView(sub);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        // Status Pill
+        statusPill = new TextView(this);
+        statusPill.setTextSize(13);
+        statusPill.setTypeface(Typeface.DEFAULT_BOLD);
+        statusPill.setPadding(dp(14), dp(10), dp(14), dp(10));
+        root.addView(statusPill, lp(-1, -2, 0, 0, 0, 16));
+
+        // Card 1: Accessibility
+        accessCard = makeCard();
+        root.addView(accessCard, lp(-1, -2, 0, 0, 0, 14));
+
+        LinearLayout accessTop = new LinearLayout(this);
+        accessTop.setOrientation(LinearLayout.HORIZONTAL);
+        accessTop.setGravity(Gravity.CENTER_VERTICAL);
+        accessTitle = makeText("", 16, cText, true);
+        accessTop.addView(accessTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+        accessCard.addView(accessTop);
+
+        accessBody = makeText(
+            tr("Mac에서 보낸 터치·스크롤·텍스트 입력과 단축키를 실행하려면 접근성 권한이 필요합니다. 화면 내용은 읽어가지 않습니다.",
+               "Accessibility lets your Mac tap, scroll, type, and run navigation shortcuts. Screen contents are never read."),
+            13, cMuted, false
+        );
+        accessCard.addView(accessBody, lp(-1, -2, 0, 8, 0, 14));
+
+        accessBtn = makeButton(
+            tr("접근성 설정 열기", "Open Accessibility Settings"),
+            cSurfaceAlt, cText, cBorder,
+            v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        );
+        accessCard.addView(accessBtn, lp(-1, dp(48), 0, 0, 0, 0));
+
+        // Card 2: Connect / Session
+        connectCard = makeCard();
+        root.addView(connectCard, lp(-1, -2, 0, 0, 0, 14));
+
+        connectTitle = makeText(tr("Mac 연결", "Connect to Mac"), 17, cText, true);
+        connectCard.addView(connectTitle, lp(-1, -2, 0, 0, 0, 6));
+
+        // Disconnected state panel
+        disconnectedPanel = new LinearLayout(this);
+        disconnectedPanel.setOrientation(LinearLayout.VERTICAL);
+        connectCard.addView(disconnectedPanel);
+
+        connectHint = makeText(
+            tr("Mac 메뉴 막대에서 'Android 연결…'을 눌러 띄운 QR 코드를 스캔하세요. 같은 Wi-Fi 네트워크여야 합니다.",
+               "Choose 'Connect Android…' in your Mac menu bar and scan the QR code on the same local network."),
+            13, cMuted, false
+        );
+        disconnectedPanel.addView(connectHint, lp(-1, -2, 0, 0, 0, 14));
+
+        previewBox = new FrameLayout(this);
+        previewBox.setVisibility(View.GONE);
+        previewBox.setBackgroundColor(Color.BLACK);
+        previewBox.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(16));
+            }
         });
-        button(col,"Stop",v->{closeCamera(); if(PhoneControl.instance!=null)PhoneControl.instance.stop();refresh();});
-    }
-    private void refresh(){status.setText(PhoneControl.instance==null?"Accessibility is off.":PhoneControl.instance.status);}
-    @Override protected void onResume(){super.onResume();refresh();}
-    @Override protected void onPause(){closeCamera();super.onPause();}
-    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
-        super.onRequestPermissionsResult(code,permissions,results);
-        if(code==1 && results.length>0 && results[0]==0)startCamera();
-    }
-    private void startCamera(){
-        preview.setVisibility(View.VISIBLE);preview.requestRectangleOnScreen(new Rect(0,0,100,dp(260)));
-        if(preview.isAvailable())open(preview.getSurfaceTexture());
-    }
-    private void closeCamera(){
-        if(camera!=null){camera.setPreviewCallback(null);camera.stopPreview();camera.release();camera=null;}
-        preview.setVisibility(View.GONE);
-    }
-    private void open(SurfaceTexture surface){
-        if(camera!=null)return;
-        try{
-            camera=Camera.open(); Camera.Parameters params=camera.getParameters();
-            if(params.getSupportedFocusModes().contains("continuous-picture"))params.setFocusMode("continuous-picture");
-            camera.setParameters(params);camera.setDisplayOrientation(90);camera.setPreviewTexture(surface);
-            camera.setPreviewCallback(new Camera.PreviewCallback(){
-                long next;
-                public void onPreviewFrame(byte[] data,Camera c){
-                    long now=android.os.SystemClock.elapsedRealtime();if(c!=camera || now<next)return;next=now+250;
-                    Camera.Size s=c.getParameters().getPreviewSize();
-                    String invite;
-                    try{
-                        LuminanceSource src=new PlanarYUVLuminanceSource(data,s.width,s.height,0,0,s.width,s.height,false);
-                        invite=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(src))).getText();
-                        Channel.address(invite);
-                    }catch(Exception ignored){return;}
+        previewBox.setClipToOutline(true);
+
+        preview = new TextureView(this);
+        previewBox.addView(preview, new FrameLayout.LayoutParams(-1, -1));
+
+        View reticle = new View(this) {
+            @Override protected void onDraw(Canvas c) {
+                float w = getWidth(), h = getHeight();
+                float box = Math.min(w, h) * 0.66f;
+                float l = (w - box) / 2f, t = (h - box) / 2f, r = l + box, b = t + box;
+                float len = dp(24);
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setColor(0xFF14B8A6);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(3));
+                p.setStrokeCap(Paint.Cap.ROUND);
+                c.drawLine(l, t + len, l, t, p); c.drawLine(l, t, l + len, t, p);
+                c.drawLine(r - len, t, r, t, p); c.drawLine(r, t, r, t + len, p);
+                c.drawLine(l, b - len, l, b, p); c.drawLine(l, b, l + len, b, p);
+                c.drawLine(r - len, b, r, b, p); c.drawLine(r, b, r, b - len, p);
+            }
+        };
+        previewBox.addView(reticle, new FrameLayout.LayoutParams(-1, -1));
+        preview.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) { openCamera(t); }
+            public void onSurfaceTextureUpdated(SurfaceTexture t) {}
+            public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {}
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture t) { closeCamera(); return true; }
+        });
+        disconnectedPanel.addView(previewBox, lp(-1, dp(260), 0, 0, 0, 14));
+
+        scanBtn = makeButton(
+            tr("Mac QR 코드 스캔", "Scan Mac QR Code"),
+            cAccent, cAccentText, 0,
+            v -> {
+                if (previewBox.getVisibility() == View.VISIBLE) {
                     closeCamera();
-                    new AlertDialog.Builder(Main.this).setTitle("Allow this Mac to control your phone?")
-                        .setMessage("Mac at "+invite.split("[|]")[1]+" can tap, scroll and type until you stop or lock the phone.")
-                        .setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,i)->{
-                            if(PhoneControl.instance!=null){PhoneControl.instance.connect(invite);refresh();}
-                        }).show();
+                    return;
+                }
+                if (PhoneControl.instance == null) {
+                    refresh();
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+                    return;
+                }
+                startCamera();
+            }
+        );
+        disconnectedPanel.addView(scanBtn, lp(-1, dp(52), 0, 0, 0, 0));
+
+        // Connected state panel
+        connectedPanel = new LinearLayout(this);
+        connectedPanel.setOrientation(LinearLayout.VERTICAL);
+        connectedPanel.setVisibility(View.GONE);
+        connectCard.addView(connectedPanel);
+
+        connectedIpView = makeText("", 14, cMuted, false);
+        connectedPanel.addView(connectedIpView, lp(-1, -2, 0, 0, 0, 14));
+
+        LinearLayout guideBox = new LinearLayout(this);
+        guideBox.setOrientation(LinearLayout.VERTICAL);
+        guideBox.setBackground(roundedBg(cSurfaceAlt, cBorder, 1, 14));
+        guideBox.setPadding(dp(14), dp(12), dp(14), dp(12));
+        connectedPanel.addView(guideBox, lp(-1, -2, 0, 0, 0, 16));
+
+        guideBox.addView(makeText(tr("Mac 단축키 & 조작", "Mac Controls & Shortcuts"), 13, cText, true), lp(-1, -2, 0, 0, 0, 8));
+        addShortcutRow(guideBox, "⌃⌥3 · " + tr("화면 가장자리", "Edge push"), tr("Mac ↔ Android 전환", "Switch Mac ↔ Android"));
+        addShortcutRow(guideBox, "⌘1 · ⌘2 · ⌘3", tr("홈 · 최근 앱 · 알림창", "Home · Recents · Notifications"));
+        addShortcutRow(guideBox, "⌘[ · " + tr("우클릭", "Right-click"), tr("뒤로 가기", "Back"));
+        addShortcutRow(guideBox, "⌘V · ⌘A/C/X/Z", tr("Mac 클립보드 붙여넣기 · 편집", "Paste from Mac · Edit"));
+        addShortcutRow(guideBox, "Esc", tr("Mac으로 복귀", "Return to Mac"));
+
+        disconnectBtn = makeButton(
+            tr("연결 해제", "Disconnect"),
+            cDangerSoft, cDanger, cDanger,
+            v -> {
+                closeCamera();
+                if (PhoneControl.instance != null) PhoneControl.instance.stop();
+                refresh();
+            }
+        );
+        connectedPanel.addView(disconnectBtn, lp(-1, dp(50), 0, 0, 0, 0));
+
+        // Footer tip
+        TextView foot = makeText(
+            tr("화면이 잠기거나 알림의 '연결 해제'를 누르면 세션이 즉시 종료됩니다.",
+               "Locking your phone or tapping Disconnect in the notification ends the session immediately."),
+            12, cMuted, false
+        );
+        foot.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.addView(foot, lp(-1, -2, 4, 4, 4, 0));
+    }
+
+    private void addShortcutRow(LinearLayout parent, String keys, String desc) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView k = makeText(keys, 12, cAccent, true);
+        TextView d = makeText(desc, 12, cMuted, false);
+        d.setGravity(Gravity.END);
+        row.addView(k, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(d, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        parent.addView(row, lp(-1, -2, 0, 3, 0, 3));
+    }
+
+    private void refresh() {
+        PhoneControl svc = PhoneControl.instance;
+        boolean svcOn = svc != null;
+        boolean isConn = svcOn && svc.isConnected();
+        boolean isConnecting = svcOn && svc.isConnecting();
+
+        if (!svcOn) {
+            statusPill.setText("●  " + tr("접근성 설정이 꺼져 있습니다", "Accessibility service is off"));
+            statusPill.setTextColor(cDanger);
+            statusPill.setBackground(roundedBg(cDangerSoft, cDanger, 1, 12));
+        } else if (isConn) {
+            String host = svc.host();
+            String suffix = (host != null && !host.isEmpty()) ? " · " + host : "";
+            statusPill.setText("●  " + tr("Mac과 연결됨", "Connected to Mac") + suffix);
+            statusPill.setTextColor(cGood);
+            statusPill.setBackground(roundedBg(cGoodSoft, cGood, 1, 12));
+        } else if (isConnecting) {
+            statusPill.setText("●  " + tr("Mac에 연결 중…", "Connecting to Mac…"));
+            statusPill.setTextColor(cAccent);
+            statusPill.setBackground(roundedBg(cAccentSoft, cAccent, 1, 12));
+        } else {
+            String msg = svc.status != null && !svc.status.isEmpty() ? svc.status : tr("QR 스캔 준비됨", "Ready to scan");
+            statusPill.setText("●  " + msg);
+            statusPill.setTextColor(cAccent);
+            statusPill.setBackground(roundedBg(cSurface, cBorder, 1, 12));
+        }
+
+        if (svcOn) {
+            accessTitle.setText("✓  " + tr("접근성 서비스 활성화됨", "Accessibility Active"));
+            accessTitle.setTextColor(cGood);
+            accessBody.setVisibility(View.GONE);
+            accessBtn.setVisibility(View.GONE);
+            accessCard.setBackground(roundedBg(cGoodSoft, cGood, 1, 16));
+        } else {
+            accessTitle.setText(tr("1. 접근성 서비스 켜기", "1. Enable Accessibility"));
+            accessTitle.setTextColor(cText);
+            accessBody.setVisibility(View.VISIBLE);
+            accessBtn.setVisibility(View.VISIBLE);
+            accessCard.setBackground(roundedBg(cSurface, cBorder, 1, 20));
+        }
+
+        if (isConn) {
+            closeCamera();
+            connectTitle.setText(tr("무선 제어 연결됨", "Wireless Control Active"));
+            String host = svc.host();
+            connectedIpView.setText(tr(
+                "Mac(" + (host == null ? "" : host) + ")이 연결되었습니다. 화면 가장자리 또는 단축키로 제어할 수 있습니다.",
+                "Paired with Mac at " + (host == null ? "" : host) + ". Push the screen edge or press the shortcut to begin."
+            ));
+            disconnectedPanel.setVisibility(View.GONE);
+            connectedPanel.setVisibility(View.VISIBLE);
+            connectCard.setBackground(roundedBg(cSurface, cAccent, 1, 20));
+        } else {
+            connectTitle.setText(svcOn ? tr("2. Mac QR 코드 스캔", "2. Scan Mac QR Code") : tr("2. Mac 연결", "2. Connect to Mac"));
+            disconnectedPanel.setVisibility(View.VISIBLE);
+            connectedPanel.setVisibility(View.GONE);
+            connectCard.setBackground(roundedBg(cSurface, cBorder, 1, 20));
+            boolean open = previewBox.getVisibility() == View.VISIBLE;
+            scanBtn.setText(open ? tr("카메라 닫기", "Close Camera") : tr("Mac QR 코드 스캔", "Scan Mac QR Code"));
+            scanBtn.setEnabled(!isConnecting);
+            scanBtn.setAlpha(isConnecting ? 0.55f : 1f);
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        PhoneControl.onStateChange = () -> runOnUiThread(this::refresh);
+        refresh();
+    }
+
+    @Override protected void onPause() {
+        PhoneControl.onStateChange = null;
+        closeCamera();
+        super.onPause();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQ_CAMERA && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            startCamera();
+        }
+    }
+
+    private void maybeAskNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            !getPreferences(MODE_PRIVATE).getBoolean("askedNotify", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("askedNotify", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+        }
+    }
+
+    private void startCamera() {
+        previewBox.setVisibility(View.VISIBLE);
+        scanBtn.setText(tr("카메라 닫기", "Close Camera"));
+        previewBox.requestRectangleOnScreen(new Rect(0, 0, 100, dp(260)));
+        if (preview.isAvailable()) openCamera(preview.getSurfaceTexture());
+    }
+
+    private void closeCamera() {
+        if (camera != null) {
+            try {
+                camera.setPreviewCallback(null);
+                camera.stopPreview();
+                camera.release();
+            } catch (RuntimeException ignored) {}
+            camera = null;
+        }
+        if (previewBox != null) previewBox.setVisibility(View.GONE);
+        if (scanBtn != null) scanBtn.setText(tr("Mac QR 코드 스캔", "Scan Mac QR Code"));
+    }
+
+    private void openCamera(SurfaceTexture surface) {
+        if (camera != null) return;
+        try {
+            camera = Camera.open();
+            Camera.Parameters params = camera.getParameters();
+            if (params.getSupportedFocusModes() != null && params.getSupportedFocusModes().contains("continuous-picture")) {
+                params.setFocusMode("continuous-picture");
+            }
+            camera.setParameters(params);
+            camera.setDisplayOrientation(90);
+            camera.setPreviewTexture(surface);
+            camera.setPreviewCallback(new Camera.PreviewCallback() {
+                long next;
+                @Override public void onPreviewFrame(byte[] data, Camera c) {
+                    long now = SystemClock.elapsedRealtime();
+                    if (c != camera || now < next) return;
+                    next = now + 220;
+                    Camera.Size s = c.getParameters().getPreviewSize();
+                    String invite;
+                    try {
+                        LuminanceSource src = new PlanarYUVLuminanceSource(data, s.width, s.height, 0, 0, s.width, s.height, false);
+                        invite = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(src))).getText();
+                        Channel.address(invite);
+                    } catch (Exception ignored) { return; }
+                    closeCamera();
+                    String host = invite.split("[|]")[1];
+                    new AlertDialog.Builder(Main.this)
+                        .setTitle(tr("이 Mac의 제어를 허용할까요?", "Allow this Mac to control your phone?"))
+                        .setMessage(tr(
+                            "Mac(" + host + ")에서 터치, 스크롤, 키보드 입력과 단축키를 보낼 수 있습니다. 화면을 잠그면 즉시 종료됩니다.",
+                            "Mac at " + host + " can tap, scroll, type, and trigger navigation shortcuts until you disconnect or lock your phone."
+                        ))
+                        .setNegativeButton(tr("취소", "Cancel"), null)
+                        .setPositiveButton(tr("연결", "Connect"), (d, i) -> {
+                            maybeAskNotificationPermission();
+                            if (PhoneControl.instance != null) {
+                                PhoneControl.instance.connect(invite);
+                                refresh();
+                            }
+                        })
+                        .show();
                 }
             });
             camera.startPreview();
-        }catch(Exception e){closeCamera();status.setText("Camera unavailable. Check camera permission and try again.");}
+        } catch (Exception e) {
+            closeCamera();
+            statusPill.setText("●  " + tr("카메라를 사용할 수 없습니다. 권한을 확인하세요.", "Camera unavailable. Check camera permission."));
+            statusPill.setTextColor(cDanger);
+            statusPill.setBackground(roundedBg(cDangerSoft, cDanger, 1, 12));
+        }
     }
 }
