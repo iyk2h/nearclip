@@ -7,22 +7,21 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed NearClip beta updates for macOS.</description>
     <sparkle:bundleIdentifier>dev.nearclip.mac</sparkle:bundleIdentifier>
     <item>
-      <title>NearClip 0.4.4 · build 93 beta</title>
-      <pubDate>Wed, 16 Dec 2026 08:57:21 +0000</pubDate>
-      <sparkle:version>93</sparkle:version>
-      <sparkle:shortVersionString>0.4.4 (build 93)</sparkle:shortVersionString>
+      <title>NearClip 0.4.4 · build 94 beta</title>
+      <pubDate>Thu, 17 Dec 2026 01:20:02 +0000</pubDate>
+      <sparkle:version>94</sparkle:version>
+      <sparkle:shortVersionString>0.4.4 (build 94)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description>NearClip 0.4.4 · Mac build 93
+      <description>NearClip 0.4.4 · Mac build 94
 
-• Pair with a Windows PC using the Mac’s local IPv4 address and current pairing port.
-• Find settings with the updated toolbar, keyboard navigation and VoiceOver labels. Includes revised Korean text and a sharper app icon.
-• Improve connection reliability and update verification. Two Macs running build 93 can negotiate fresh session keys while retaining support for earlier versions.
+• See nearby Windows PCs while pairing. Open NearClip on Windows Preview 6, choose this Mac on the PC and compare the six digits on both screens.
+• Find a Mac on a trusted local network even when Bonjour discovery is unavailable. The Mac responds with its name, device ID and port only while pairing is open. If broadcasts are blocked, use the address and port.
 
-Choose Check for Updates on each computer. Sharing pauses during restart. Your saved pairing is kept.</description>
-      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build93/NearClip-0.4.4-build93-macOS.zip" sparkle:edSignature="6TUhD0OF7F5TfQiMP0kqTqrPJINhHyDEI6az8GRVkt3pPk+0dG+oguaAdSdvTRxSLJ48ZEr6bkizbkHnjGp/BA==" length="4092433" type="application/octet-stream"></enclosure>
+Update each computer separately. Your existing pairing stays saved.</description>
+      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build94/NearClip-0.4.4-build94-macOS.zip" sparkle:edSignature="EUTMt+NYmNYNyosP9KdDLRD8CIYxvil9JuCOfosgIzc8p/YR8pngbE4cSUFtSlZl0wKc6YycDXn8Na2a07DlCw==" length="4126242" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: G5Iq76O3N2r47nqSBagMhoHt/AAblMvxJFetZdB6BLLa8Datjw8h36dnRkp+Kgk2GINDABDv+XPCFXdosdDCCQ==
-length: 1838
+edSignature: wX63VqKwUEo5HT0Cjq5P6Ays3mFae4cZV+wJOD7bRhB/vK4ZlTwTQslM8EYQvgH9FsHvCBrGG/5WjyMQyGDBBA==
+length: 1776
 -->
