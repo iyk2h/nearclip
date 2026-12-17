@@ -7,18 +7,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed NearClip beta updates for macOS.</description>
     <sparkle:bundleIdentifier>dev.nearclip.mac</sparkle:bundleIdentifier>
     <item>
-      <title>NearClip 0.4.4 · build 99 beta</title>
-      <pubDate>Thu, 17 Dec 2026 04:23:03 +0000</pubDate>
-      <sparkle:version>99</sparkle:version>
-      <sparkle:shortVersionString>0.4.4 (build 99)</sparkle:shortVersionString>
+      <title>NearClip 0.4.4 · build 100 beta</title>
+      <pubDate>Thu, 17 Dec 2026 04:45:03 +0000</pubDate>
+      <sparkle:version>100</sparkle:version>
+      <sparkle:shortVersionString>0.4.4 (build 100)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description>When you add a PC while another Mac controls the pointer, NearClip now returns control to this Mac and shows the six-digit code here. Compare both codes and confirm locally on each computer. If a file transfer or dialog blocks pairing, NearClip explains what to finish first.
+      <description>Control a Windows PC from a second Mac through the Mac between them. Pair both neighbors with the middle Mac and place them on opposite sides. On the middle Mac, open the NearClip menu and choose “Allow … to control … through this Mac” for the two devices you trust. Turn on mouse and keyboard sharing for both connections.
 
-An active code comparison now keeps its own timeout when the two-minute discovery window closes.</description>
-      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build99/NearClip-0.4.4-build99-macOS.zip" sparkle:edSignature="pOCrZfURCjxcDpSl2iVPzZVKkZ6PXmh+GJEHqWKEcmPctT4ViToDZNTtYwifdxy8K1ktmsD6FednIF2yVywlCQ==" length="4276701" type="application/octet-stream"></enclosure>
+Push through the far edge to enter Windows. Move back through the entry edge to return to the middle Mac. Option-Esc returns to the original Mac with the default shortcuts. Windows applies its keyboard mapping once. Files and clipboard settings are unchanged.
+
+Control-Option-1 and Control-Option-2 now support a selected Windows peer using edge entry.</description>
+      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build100/NearClip-0.4.4-build100-macOS.zip" sparkle:edSignature="AMJhUUbPJM0gllOAsHimq/js4yS8iLD1SbLurYSMfutUDCgDhh4Vd29xct0DiDIfhiTDNmS4FXUtIE//iddwCA==" length="4308384" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: oneZBn+3rYJe0Ag7mMEelA82lf+tfkuVQvG0GLvg1B4nivOXg83YJL+2bYsDTFFuQagWVK5omrOH04xfDp6EBw==
-length: 1683
+edSignature: xxlh2vQTGuFroXvn3XiET5hFfLBWO7cW9GOY0WscwwMo5n5jQFvD31mu739iVBb0SQwoj99ylYqljI7jVPEGCQ==
+length: 2000
 -->
