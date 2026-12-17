@@ -375,7 +375,7 @@ public final class PhoneControl extends AccessibilityService {
                 int sign = Integer.signum(dy);
                 if (sign == 0) return;
                 scrollAt = now;
-                float dist = Math.max(h * 0.08f, Math.min(h * 0.42f, Math.abs(dy) * dp(3.2f)));
+                float dist = Math.max(h * 0.08f, Math.min(h * 0.42f, Math.abs(dy) * 3.2f * getResources().getDisplayMetrics().density));
                 float start = Math.max(h * 0.2f, Math.min(y, h * 0.8f));
                 float end = Math.max(dp(16), Math.min(h - dp(16), start + sign * dist));
                 Log.d("NearClip", "cmd=scroll dy=" + dy + " dist=" + (int) dist);
@@ -391,7 +391,7 @@ public final class PhoneControl extends AccessibilityService {
                 int sign = Integer.signum(dx);
                 if (sign == 0) return;
                 hscrollAt = now;
-                float dist = Math.max(w * 0.14f, Math.min(w * 0.48f, Math.abs(dx) * dp(3.5f)));
+                float dist = Math.max(w * 0.14f, Math.min(w * 0.48f, Math.abs(dx) * 3.5f * getResources().getDisplayMetrics().density));
                 float start = Math.max(w * 0.15f, Math.min(x, w * 0.85f));
                 float end = Math.max(dp(16), Math.min(w - dp(16), start + sign * dist));
                 Log.d("NearClip", "cmd=hscroll dx=" + dx + " dist=" + (int) dist);
