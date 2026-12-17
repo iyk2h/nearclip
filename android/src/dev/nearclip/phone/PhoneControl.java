@@ -681,11 +681,11 @@ public final class PhoneControl extends AccessibilityService {
                 } catch (IllegalArgumentException ignored) {}
             } else if ("compose".equals(cmd)) {
                 if (arg.isEmpty()) {
-                    connection.setComposingText("", 1, null);
+                    connection.setComposingText("", 1);
                 } else {
                     try {
                         String decoded = new String(Base64.getDecoder().decode(arg), StandardCharsets.UTF_8);
-                        connection.setComposingText(decoded, 1, null);
+                        connection.setComposingText(decoded, 1);
                     } catch (IllegalArgumentException ignored) {}
                 }
             } else if ("edit".equals(cmd)) {
