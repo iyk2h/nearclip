@@ -51,7 +51,7 @@ final class PeerLink {
     private var helloSent = false
     private var listenerRetryWork: DispatchWorkItem?
     private var listenerRetry = 0
-    var inputHandshakeTimeout: TimeInterval = 12
+    var inputHandshakeTimeout: TimeInterval = 3
     var inputConnectionFactory: ((NWEndpoint.Host, NWEndpoint.Port) -> NWConnection)?
     private var lastAuthenticatedInputAt = ProcessInfo.processInfo.systemUptime
     private var lastProbeAt: TimeInterval?
@@ -98,6 +98,28 @@ final class PeerLink {
     private var retryInputWork: DispatchWorkItem?
     private var inputRetry = 0
     private var peerHandshakeFailures = 0
+    private var failedDials = 0
+    var legacyFallback: (() -> Void)?
+    private func useParentForInput() {
+        guard ready, !closed, features.contains(SharingFeature.inputChannel) else { return }
+        features.subtract([SharingFeature.inputChannel, SharingFeature.inputMetrics, SharingFeature.motionUDP])
+        retryInputWork?.cancel(); retryInputWork = nil
+        listenerRetryWork?.cancel(); listenerRetryWork = nil
+        inputListener?.stateUpdateHandler = nil; inputListener?.cancel(); inputListener = nil
+        inputLink?.onClose = nil; inputLink?.close(.stopped); inputLink = nil
+        logger.notice("input_fallback authenticated_parent=true")
+        onInputChange?(self)
+    }
+    private func failedInputDial() -> Bool {
+        guard ready, local.device < (remote?.device ?? "") else { return false }
+        failedDials += 1
+        guard failedDials >= 2 else { return false }
+        guard features.contains(SharingFeature.inlineInput) else { legacyFallback?(); return closed }
+        // TCP preserves ordering. Queue the transition before any new input frames.
+        enqueue(kind: "inline-input", data: Data()) { [weak self] ok in if !ok { self?.close(.networkFailure) } }
+        useParentForInput()
+        return true
+    }
     private(set) var lastInputClosure: InputClosureReport?
     private var lastFailureFromPeer = false
     private var metricsTimer: Timer?
@@ -357,7 +379,7 @@ final class PeerLink {
                     self.inputListener?.cancel(); self.inputListener = nil
                 }
                 self.retryInputWork?.cancel(); self.retryInputWork = nil; self.inputRetry = 0
-                self.peerHandshakeFailures = 0
+                self.peerHandshakeFailures = 0; self.failedDials = 0
                 let wasReady = self.ready; self.ready = true
                 self.logger.notice("input_channel_ready elapsed_ms=\(Int((ProcessInfo.processInfo.systemUptime - self.createdAt) * 1000), privacy: .public)")
                 if wasReady { self.onInputChange?(self) } else { self.onReady?(self) }
@@ -389,6 +411,7 @@ final class PeerLink {
                 if self.canRecoverInput {
                     self.logger.notice("input_channel_lost bulk_preserved=true")
                     self.onInputChange?(self)
+                    if child.handshakeStage != .ready && self.failedInputDial() { return }
                     self.scheduleInputRetry()
                 } else if self.ready || self.local.device < remote.device { self.close(.networkFailure) }
             }
@@ -396,7 +419,7 @@ final class PeerLink {
         } catch { connection.cancel(); close(.invalidFrame) }
     }
     private func dialInput() {
-        guard !closed, authenticated, inputLink == nil, local.device < (remote?.device ?? ""),
+        guard !closed, authenticated, features.contains(SharingFeature.inputChannel), inputLink == nil, local.device < (remote?.device ?? ""),
               let raw = remoteInputPort, let port = NWEndpoint.Port(rawValue: raw) else { return }
         let host: NWEndpoint.Host?
         if let inputHostProvider { host = inputHostProvider() }
@@ -405,7 +428,7 @@ final class PeerLink {
         else { host = nil }
         // Bonjour can authenticate before its resolved path is available.
         // Do not leave an authenticated parent waiting forever for input.
-        guard let host else { scheduleInputRetry(); return }
+        guard let host else { if !failedInputDial() { scheduleInputRetry() }; return }
         startInput(inputConnectionFactory?(host, port) ?? NWConnection(host: host, port: port, using: LocalTransport.parameters(interactive: true)))
     }
     private func recordNetworkError(_ error: NWError) {
@@ -628,6 +651,7 @@ final class PeerLink {
             }
             if let clock = message.clock { onClock?(clock) }
             features = Set((message.features ?? []).prefix(32)).intersection(advertisedFeatures)
+            if message.features?.contains("windows-keys-v1") == true { features.insert("windows-keys-v1") }
             logger.notice("peer_input_build build=\(self.appVersion?.build ?? 0, privacy: .public) browser_keyboard=\(self.features.contains(SharingFeature.browserKeyboard), privacy: .public) remote_secure_keyboard=\(self.features.contains(SharingFeature.remoteSecureKeyboard), privacy: .public) pfs=\(cipher.hasForwardSecrecy, privacy: .public)")
             logger.notice("input_capabilities input_only=\(self.inputOnly, privacy: .public) gesture_local=\(self.advertisedFeatures.contains(SharingFeature.gestures), privacy: .public) gesture_peer=\((message.features ?? []).contains(SharingFeature.gestures), privacy: .public) gesture_ready=\(self.features.contains(SharingFeature.gestures), privacy: .public) os_major=\(DockSwipeAdapter.systemMajor, privacy: .public) reported_major=\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion, privacy: .public) peer_os_major=\(message.osMajor ?? 0, privacy: .public)")
             authenticated = true
@@ -703,6 +727,12 @@ final class PeerLink {
             }
             if message.kind == "probe" { enqueue(kind: "probe-reply", data: data) { _ in } }
             else if measurements.receive(id, now: ProcessInfo.processInfo.systemUptime) { publishMeasurements() }
+        case "inline-input":
+            guard !inputOnly, ready, canRecoverInput, features.contains(SharingFeature.inlineInput),
+                  features.contains(SharingFeature.inputChannel), local.device > (remote?.device ?? "") else {
+                throw ClipError.invalid(ui("Unsupported message."))
+            }
+            useParentForInput()
         case "input-closed":
             guard let data = message.data else { throw ClipError.invalid(ui("Missing input diagnostics.")) }
             let report = try InputClosureReport.decode(data, negotiated: features.contains(SharingFeature.inputDiagnostics), inputOnly: inputOnly)
@@ -715,7 +745,8 @@ final class PeerLink {
                 peerHandshakeFailures += 1
                 if peerHandshakeFailures >= 2 {
                     peerHandshakeFailures = 0
-                    recoverInputListener()
+                    if !features.contains(SharingFeature.inlineInput) { legacyFallback?() }
+                    if !closed { recoverInputListener() }
                 }
             }
         case "ping": break
@@ -959,6 +990,14 @@ final class LocalTransport {
     private(set) var availability: MousePacket?
     private(set) var remoteLayout: MousePacket?
     var selected = true
+    var groupClipboard = false
+    var mayRestartLegacy: () -> Bool = { false }
+    private var inlineUntil: TimeInterval = 0
+    var onEntry: (() -> Void)?
+    func advertiseStandby(_ packet: MousePacket) {
+        guard !selected, packet.kind == .availability, let link = links.values.first(where: { $0.inputReady }) else { return }
+        link.sendFeature(FeaturePacket(mouse: packet)) { _ in }
+    }
     func replayPeerState() {
         guard selected else { return }
         onPeers?(currentPeers.map(\.name)); onPeerDetails?(currentPeers)
@@ -1280,7 +1319,15 @@ final class LocalTransport {
             guard outboundOrAuthenticatedCount < 8 else { connection.cancel(); return }
         }
         let link = PeerLink(connection: connection, secret: secret, device: device, name: name,
-                            endpointKey: key, expectedDevice: expected, pinnedDevice: expectedPeerDevice)
+                            endpointKey: key, expectedDevice: expected, pinnedDevice: expectedPeerDevice,
+                            advertisedFeatures: ProcessInfo.processInfo.systemUptime < inlineUntil
+                                ? SharingFeature.supported.filter { ![SharingFeature.inputChannel, SharingFeature.inputMetrics, SharingFeature.motionUDP].contains($0) }
+                                : SharingFeature.supported)
+        link.legacyFallback = { [weak self, weak link] in
+            guard let self, let link, self.mayRestartLegacy(), !self.transferringClipboard else { return }
+            self.inlineUntil = ProcessInfo.processInfo.systemUptime + 300
+            link.close(.networkFailure)
+        }
         links[link.id] = link
         link.syncPortProvider = { [weak self] in
             guard let listener = self?.listener, case .ready = listener.state else { return nil }
@@ -1336,6 +1383,7 @@ final class LocalTransport {
             guard let self, let peer = link.remote?.device, self.currentPeers.first?.connection == link.id else { return }
             if packet.mouse?.kind == .availability { self.availability = packet.mouse }
             if packet.mouse?.kind == .layout { self.remoteLayout = packet.mouse }
+            if !self.selected && packet.mouse?.kind == .enter && packet.mouse?.draggedFileName == nil { self.onEntry?() }
             if self.selected { self.onFeature?(peer, packet); return }
             // Standby peers retain control metadata only. Never queue content for later delivery.
             if let file = packet.file, file.kind == .offer {
@@ -1345,7 +1393,7 @@ final class LocalTransport {
                 link.sendFeature(FeaturePacket(mouse: MousePacket(kind: .deny, token: mouse.token))) { _ in }
             }
         }
-        link.onClip = { [weak self] link, clip in if self?.selected == true && self?.currentPeers.first?.connection == link.id { self?.onClip?(clip) } }
+        link.onClip = { [weak self] link, clip in if (self?.selected == true || self?.groupClipboard == true) && self?.currentPeers.first?.connection == link.id { self?.onClip?(clip) } }
         link.onClose = { [weak self] link in
             guard let self else { return }
             self.links.removeValue(forKey: link.id)
@@ -1375,5 +1423,5 @@ final class LocalTransport {
         link.sendFeature(packet, completion: completion)
     }
     func cancelClipboard() { for link in links.values { link.cancelClipboard() } }
-    func send(_ message: ClipMessage) { guard selected else { return }; for link in links.values where link.ready { link.send(message) } }
+    func send(_ message: ClipMessage) { guard selected || groupClipboard else { return }; for link in links.values where link.ready { link.send(message) } }
 }

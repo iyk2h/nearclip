@@ -37,7 +37,8 @@ enum SharingFeature {
     static let inputDiagnostics = "input-diagnostics-v1"
     static let idleUpdate = "idle-update-v1"
     static let dropReceipt = "drop-receipt-v1"
-    static let supported = [files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt, bulk, resume, compressedFiles, motionUDP]
+    static let inlineInput = "inline-input-v1"
+    static let supported = [inlineInput, files, mouse, keyboard, inputChannel, inputRecovery, inputMetrics, inputDiagnostics, keyboardResume, securePointerEntry] + (DockSwipeAdapter.available ? [gestures, secureDockSwipe] : []) + [fileDrag, dragImage, returnFileDrag, browserKeyboard, remoteSecureKeyboard, idleUpdate, dropReceipt, bulk, resume, compressedFiles, motionUDP]
     static let maxPacket = 128 * 1024
 }
 
@@ -503,5 +504,34 @@ final class BulkReceiver {
             try payload.validate()
             return .clipboard(ClipMessage(id: id, stamp: stamp, payload: payload))
         }
+    }
+}
+
+// Input is mapped once, by the receiver. Preserve right-hand keys and unrelated flags.
+enum ModifierMap {
+    static let choices = [[55,58,59],[59,58,55],[55,59,58],[59,55,58],[58,55,59],[58,59,55]]
+    static let right = [55:54,58:61,59:62]
+    static func index(_ saved: Int?, windows: Bool) -> Int {
+        if let saved, choices.indices.contains(saved) { return saved }
+        return windows ? 1 : 0
+    }
+    static func flags(_ flags: UInt64, index: Int) -> UInt64 {
+        guard choices.indices.contains(index), index != 0 else { return flags }
+        var value = flags & ~UInt64(0x1C0000)
+        for (source, target) in zip(choices[0], choices[index]) where flags & KeyboardPacket.modifierMasks[source]! != 0 {
+            value |= KeyboardPacket.modifierMasks[target]!
+        }
+        return value
+    }
+    static func apply(_ packet: KeyboardPacket, index: Int) -> KeyboardPacket {
+        guard choices.indices.contains(index), index != 0 else { return packet }
+        var key = packet.keyCode
+        for (source, target) in zip(choices[0], choices[index]) {
+            if packet.keyCode == source { key = target }
+            if packet.keyCode == right[source] { key = right[target]! }
+        }
+        let value = flags(packet.flags, index: index)
+        return KeyboardPacket(token: packet.token, action: packet.action, keyCode: key, flags: value, isRepeat: packet.isRepeat,
+            allowsDesktopFallback: KeyboardPacket.desktopDirection(keyCode: key, flags: value) == nil ? nil : packet.allowsDesktopFallback)
     }
 }

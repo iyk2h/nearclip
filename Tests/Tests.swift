@@ -422,6 +422,18 @@ struct TestMain {
 }
 
 func multiComputerTests() throws {
+    try Check.that(ModifierMap.index(nil, windows: true) == 1 && ModifierMap.index(nil, windows: false) == 0, "default modifier mapping follows the remote platform")
+    for index in ModifierMap.choices.indices {
+        for source in [54,55,58,59,61,62] {
+            let key = KeyboardPacket(token: UUID(), action: .modifiers, keyCode: source, flags: KeyboardPacket.modifierMasks[source]! | 0x20000)
+            let mapped = ModifierMap.apply(key,index:index)
+            try mapped.validate()
+            try Check.that(mapped.flags == KeyboardPacket.modifierMasks[mapped.keyCode]! | 0x20000, "mapped modifier key and flags agree, Shift is preserved")
+        }
+    }
+    let ctrl = KeyboardPacket(token: UUID(), action: .down, keyCode: 8, flags: 0x40000)
+    try Check.that(ModifierMap.apply(ctrl,index:1).flags == 0x100000, "Windows Ctrl+C becomes Mac Command+C")
+
     let codes = try (0..<3).map { _ in try PairCode.create() }
     try Check.that(try PairingKeys.decode(Data(PairCode.normalize(codes[0]).utf8)) == [codes[0]], "legacy single pairing is retained")
     try Check.that(try PairingKeys.decode(PairingKeys.encode(codes)) == codes, "three independent keys survive a restart")
@@ -484,5 +496,12 @@ func multiComputerTests() throws {
         RunLoop.main.run(until: Date().addingTimeInterval(0.25))
         try Check.that(incoming == Array(0...selected) && outgoing == incoming, "only selected computer exchanges clipboard data in either direction")
     }
+    outgoing.removeAll()
+    for session in locals {
+        session.groupClipboard = true
+        session.send(ClipMessage(id: UUID(), stamp: ClipStamp(counter: 10, device: hub), payload: ClipPayload(type: "public.utf8-plain-text", data: Data("all".utf8))))
+    }
+    waitFor({ outgoing.count == 3 })
+    try Check.that(outgoing.sorted() == [0,1,2], "explicit clipboard group reaches all three authenticated computers")
     try Check.that(locals.compactMap { $0.currentPeers.first?.connection } == connections, "switches preserve all authenticated sockets")
 }

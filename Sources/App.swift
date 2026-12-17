@@ -172,6 +172,100 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var transport: LocalTransport?
     private var sessions: [String: LocalTransport] = [:]
     private var computers: [String: SavedComputer] = [:]
+    private var groupClipboard = false
+    private var recentCopies: [UUID] = []
+    private var extraDevices = DeviceList()
+    private var deviceRows: [String] = []
+    private var mappingLabel = NSTextField(labelWithString: "")
+    private var mappingPicker = NSPopUpButton()
+    private var pairInput = false
+    private var incomingMap: Int {
+        ModifierMap.index(computers[code]?.mapping, windows: computers[code]?.windows == true)
+    }
+    private func refreshMapping() {
+        let windows = computers[code]?.windows == true
+        mappingLabel.stringValue = ui("Keyboard mapping") + " · " + (pairedName ?? ui("Offline"))
+        mappingLabel.lineBreakMode = .byTruncatingTail
+        let labels = windows ? "Win · Alt · Ctrl" : "⌘ · ⌥ · ⌃"
+        let symbols = [55:"⌘",58:"⌥",59:"⌃"]
+        let items = [ui("Automatic") + (windows ? "  (Ctrl → ⌘)" : "  (⌘ → ⌘)")] + ModifierMap.choices.map { keys in
+            labels + "   →   " + keys.map { symbols[$0]! }.joined(separator:" · ")
+        }
+        if mappingPicker.itemTitles != items { mappingPicker.removeAllItems(); mappingPicker.addItems(withTitles: items) }
+        mappingPicker.selectItem(at: computers[code]?.mapping == nil ? 0 : incomingMap+1)
+        mappingPicker.isEnabled = computers[code] != nil && mouse?.active != true
+    }
+    @objc private func changeMapping() {
+        guard !mouse.active, computers[code] != nil else { refreshMapping(); return }
+        let index = mappingPicker.indexOfSelectedItem - 1
+        computers[code]?.mapping = ModifierMap.choices.indices.contains(index) ? index : nil
+        storeProfile(code); refreshMapping()
+    }
+    private func remember(_ id: UUID) -> Bool {
+        if recentCopies.contains(id) { return false }
+        if recentCopies.count >= 256 { recentCopies.removeFirst() }
+        recentCopies.append(id); return true
+    }
+    private func distribute(_ clip: ClipMessage) {
+        guard enabled else { return }
+        if clip.stamp.device == device { guard remember(clip.id) else { return } }
+        else if !groupClipboard { return }
+        let outgoing = ClipMessage(id: clip.id, stamp: ClipStamp(counter: clip.stamp.counter, device: device), payload: clip.payload)
+        for session in sessions.values where session.peerCount == 1 && (groupClipboard || session.selected)
+            && session.currentPeers.first?.device != clip.stamp.device { session.send(outgoing) }
+    }
+    @objc private func toggleGroup(_ button: NSButton) {
+        groupClipboard = button.state == .on
+        if !preview { UserDefaults.standard.set(groupClipboard, forKey: "groupClipboard") }
+        for session in sessions.values {
+            session.groupClipboard = groupClipboard
+            if !groupClipboard && !session.selected { session.cancelClipboard() }
+        }
+        sync?.connected = groupClipboard ? sessions.values.contains { $0.peerCount > 0 } : !peers.isEmpty
+    }
+    private func hasConsent(_ key: String) -> Bool {
+        guard enabled, let profile = computers[key], let id = profile.device, let data = profile.consent,
+              let consent = try? JSONDecoder().decode(InputConsent.self, from: data) else { return false }
+        return consent.peer(for: key) == id
+    }
+    private func standby(_ key: String) {
+        guard let session = sessions[key], !session.selected else { return }
+        let allowed = hasConsent(key) && !awaitingWake && !terminating
+        session.advertiseStandby(MousePacket(kind: .availability, enabled: allowed, keyboardEnabled: allowed))
+    }
+    private func routeInput(_ key: String) {
+        guard key != code, !switching, !preview, !awaitingWake, !terminating, !access.isOpen,
+              !updateWorkInProgress, hasConsent(key), let session = sessions[key],
+              session.currentPeers.first?.inputReady == true, session.availability?.enabled == true else { return }
+        selectComputer(key)
+        mouse.prepareForDeviceHandoff()
+    }
+    private func sideFor(_ key: String) -> ScreenSide {
+        let stored = computers[key]?.layout.flatMap { try? JSONDecoder().decode(ScreenLayout.self, from: $0) }
+        let live = sessions[key]?.remoteLayout?.layout
+        let best = [stored,live].compactMap { $0 }.filter { $0.isValid(local: device, peer: computers[key]?.device ?? "") }
+            .sorted { $0.isNewer(than: $1) }.first
+        return best?.peerSide(for: device) ?? .right
+    }
+    private func showSavedDevices() {
+        refreshMapping()
+        let entries = computerMenu.submenu?.items.filter { $0.state == .off } ?? []
+        let names = entries.map { $0.title + ($0.representedObject as? String ?? "") }
+        guard names != deviceRows else { return }
+        deviceRows = names
+        extraDevices.arrangedSubviews.forEach { extraDevices.removeArrangedSubview($0); $0.removeFromSuperview() }
+        extraDevices.isHidden = entries.isEmpty
+        for entry in entries {
+            let b = button(entry.title, action: #selector(pickDevice(_:)))
+            b.identifier = (entry.representedObject as? String).map { NSUserInterfaceItemIdentifier($0) }
+            b.lineBreakMode = .byTruncatingTail
+            extraDevices.addArrangedSubview(b)
+        }
+    }
+    @objc private func pickDevice(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let entry = computerMenu.submenu?.items.first(where: { $0.representedObject as? String == id }), entry.isEnabled else { return }
+        switchComputer(entry)
+    }
     private var computerMenu: NSMenuItem!
     private var pendingDevice: String?
     private var reservation: SyncPortReservation?
@@ -224,6 +318,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
            let peer = choice.peer(for: code), peer == pairedDevice { mouse.restoreConsent(for: peer) }
     }
     private func selectComputer(_ key: String) {
+        let previousKey = code
         switching = true
         clearTransfers(); mouse.setPeer(nil); mouse.stop()
         mouse.setInputBatch(false); transport?.cancelClipboard(); transport?.selected = false
@@ -231,7 +326,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         networkNote = nil; lastActivity = ui("Anything you copy after connecting is shared.")
         code = key; loadSelection(); restoreInputChoice()
         transport = sessions[key]; transport?.selected = true
+        if groupClipboard { sync.connected = sessions.values.contains { $0.peerCount > 0 } }
         switching = false
+        standby(previousKey)
         transport?.replayPeerState()
         if peers.isEmpty { transport?.reconnectNow(refreshDiscovery: true) }
         refresh()
@@ -240,6 +337,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         guard let computerMenu, let menu = computerMenu.submenu else { return }
         computerMenu.isHidden = computers.isEmpty
         menu.removeAllItems()
+        defer { showSavedDevices() }
         for (key, profile) in computers.sorted(by: { $0.value.name.localizedStandardCompare($1.value.name) == .orderedAscending }) {
             let online = sessions[key]?.peerCount == 1
             let duplicate = computers.values.filter { $0.name == profile.name }.count > 1
@@ -435,6 +533,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 UserDefaults.standard.set(device, forKey: "deviceID")
                 enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true
                 preventAppleRelay = UserDefaults.standard.object(forKey: "preventAppleRelay") as? Bool ?? true
+                groupClipboard = UserDefaults.standard.bool(forKey: "groupClipboard")
                 try loadProfiles()
                 AppFileDrop.pruneExpiredDropCache()
                 let clock = UInt64(UserDefaults.standard.string(forKey: "logicalClock") ?? "0") ?? 0
@@ -442,7 +541,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                     UserDefaults.standard.set(String($0), forKey: "logicalClock")
                 })
                 sync.enabled = enabled
-                sync.onLocal = { [weak self] clip in self?.transport?.send(clip) }
+                sync.onLocal = { [weak self] clip in self?.distribute(clip) }
+                sync.onCommitted = { [weak self] clip in self?.distribute(clip) }
                 sync.onActivity = { [weak self] text in self?.lastActivity = text; self?.refresh() }
             }
             sync?.preventAppleRelay = preventAppleRelay
@@ -734,10 +834,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         peerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         peerLabel.lineBreakMode = .byTruncatingTail
         peerDetail.font = .systemFont(ofSize: 11); peerDetail.textColor = .secondaryLabelColor
-        trustedView = panel(row([
+        extraDevices.orientation = .vertical; extraDevices.alignment = .leading; extraDevices.isHidden = true
+        trustedView = panel(column([row([
             symbol("laptopcomputer", size: 26), flexible(column([peerLabel, peerDetail], spacing: 4)),
             button(ui("Add Device…"), action: #selector(openDiscovery))
-        ]))
+        ]), extraDevices], spacing: 6))
         unpairedView = row([button(ui("Pair a Device…"), action: #selector(pairMac)), flexible(NSView())])
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
         arrangement.onAlign = { [weak self] in self?.mouse.setVerticalOffset($0) }
@@ -826,6 +927,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         loginToggle.state = !preview && SMAppService.mainApp.status == .enabled ? .on : .off
         relayToggle = NSButton(checkboxWithTitle: ui("Keep received clipboard items on this Mac"), target: self, action: #selector(toggleAppleRelay))
         relayToggle.state = preventAppleRelay ? .on : .off
+        let all = NSButton(checkboxWithTitle: ui("Share the clipboard with all connected devices"), target: self, action: #selector(toggleGroup(_:)))
+        all.state = groupClipboard ? .on : .off
         updateButton = button(ui("Check for Updates"), action: #selector(checkUpdates))
         autoUpdateToggle = NSButton(checkboxWithTitle: ui("Check for updates daily"), target: self, action: #selector(toggleAutomaticUpdates))
         autoUpdateToggle.state = (UserDefaults.standard.object(forKey: "automaticUpdateChecks") as? Bool ?? true) ? .on : .off
@@ -855,7 +958,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             row([updateButton, button(ui("View Releases"), action: #selector(openReleases)), flexible(NSView())]), updateLabel
         ], spacing: 8)
         let clipboard = column([
-            label(ui("Clipboard Privacy"), size: 14, weight: .semibold), relayToggle,
+            label(ui("Clipboard Privacy"), size: 14, weight: .semibold), all, relayToggle,
             label(ui("Stops Apple’s Universal Clipboard from sharing new items you receive through NearClip."), size: 11, color: .secondaryLabelColor),
             row([button(ui("Apple Clipboard Settings"), action: #selector(appleClipboardHelp)), flexible(NSView())])
         ], spacing: 8)
@@ -948,7 +1051,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             first.widthAnchor.constraint(greaterThanOrEqualToConstant: 78).isActive = true
             NSLayoutConstraint.activate(buttons.dropFirst().map { $0.widthAnchor.constraint(equalTo: first.widthAnchor) })
         }
-        return column([heading, panel(list)], spacing: 6)
+        mappingPicker.target = self; mappingPicker.action = #selector(changeMapping)
+        mappingLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        return column([heading, panel(list), mappingLabel, mappingPicker], spacing: 6)
     }
 
     private func applyBindings(_ bindings: InputBindings) {
@@ -1126,6 +1231,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 let previous = self.computers.filter { $0.value.device == id }.map(\.key)
                 var next = self.computers.filter { $0.value.device != id }
                 next[code] = SavedComputer(name: name, device: id, route: self.pendingRoute, port: self.reservation?.port ?? 0)
+                if self.pairInput {
+                    next[code]?.consent = try JSONEncoder().encode(InputConsent(peer: id, group: PairCode.group(code)))
+                }
+                if next.count > 1, self.mouse.side == .right {
+                    next[code]?.layout = try JSONEncoder().encode(ScreenLayout(revision: 1, author: self.device, left: id, right: self.device))
+                }
                 try KeyStore.saveCodes(Array(next.keys))
                 let obsolete = self.computers.isEmpty ? [self.code] : previous
                 self.computers = next; self.storeProfile(code)
@@ -1159,12 +1270,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let number = NSTextField(labelWithString: String(digits.prefix(3)) + "  " + String(digits.suffix(3)))
         number.font = .monospacedDigitSystemFont(ofSize: 42, weight: .semibold)
         number.alignment = .center; number.frame = NSRect(x: 0, y: 0, width: 280, height: 65)
-        dialog.accessoryView = number
+        let checkbox = NSButton(checkboxWithTitle: ui("Share Mouse & Keyboard"), target: nil, action: nil)
+        checkbox.state = .on
+        dialog.accessoryView = column([number, checkbox], spacing: 4)
+        dialog.accessoryView?.frame.size = NSSize(width: 290, height: 94)
         dialog.addButton(withTitle: ui("Codes Match · Connect"))
         dialog.addButton(withTitle: ui("Cancel"))
         verificationAlert = dialog
         dialog.beginSheetModal(for: window) { [weak self] response in
             self?.verificationAlert = nil
+            self?.pairInput = checkbox.state == .on
             if response == .alertFirstButtonReturn {
                 self?.networkNote = ui("Compare the code and confirm on the other Mac.")
             }
@@ -1186,6 +1301,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let transport = try LocalTransport(code: key, device: device, name: deviceName, port: profile?.port ?? 0)
             transport.expectedPeerDevice = profile?.device
             transport.selected = key == code
+            transport.groupClipboard = groupClipboard
+            transport.mayRestartLegacy = { [weak self] in self?.updateWorkInProgress == false }
+            transport.onEntry = { [weak self] in self?.routeInput(key) }
             sessions[key] = transport
             if transport.selected { self.transport = transport }
             transport.onListening = { [weak self, weak transport] port in
@@ -1208,8 +1326,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 }
                 self.rebuildComputerMenu()
                 if self.transport === transport { self.updateConnectedMacs(names) }
+                else if self.groupClipboard { self.sync.connected = self.sessions.values.contains { $0.peerCount > 0 } }
+                if self.sessions.count > 1 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                        guard let self, self.peers.isEmpty, self.enabled, !self.awaitingWake, !self.terminating,
+                              !self.access.isOpen, !self.switching, !self.updateWorkInProgress else { return }
+                        let online = self.sessions.filter { $0.value.peerCount == 1 }
+                        if online.count == 1, let only = online.first?.key, only != self.code { self.selectComputer(only) }
+                    }
+                }
             }
-            transport.onPeerDetails = { [weak self, weak transport] peers in if let transport, self?.transport === transport { self?.updateFeaturePeer(peers) } }
+            transport.onPeerDetails = { [weak self, weak transport] peers in
+                guard let self, let transport, self.sessions[key] === transport else { return }
+                if let peer = peers.first, peer.features.contains("windows-keys-v1"), self.computers[key]?.windows != true {
+                    self.computers[key]?.windows = true; self.storeProfile(key); self.refreshMapping()
+                }
+                if self.transport === transport { self.updateFeaturePeer(peers) }
+                else if peers.first?.inputReady == true { self.standby(key) }
+            }
             transport.onMetrics = { [weak self] peer, health in
                 guard let self, self.featurePeer?.device == peer else { return }
                 self.inputHealth = health; self.files.observeInput(health.rttMS); self.updateHealthUI()
@@ -1240,11 +1374,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                     if self.enabled { self.files.receive(file, from: peer) }
                     else if file.kind == .offer { self.transport?.sendFeature(FeaturePacket(file: FilePacket(kind: .cancel, id: file.id)), to: peer) }
                 }
-                if let mouse = packet.mouse { self.mouse.receive(mouse, from: peer) }
-                if let keyboard = packet.keyboard { self.mouse.receiveKeyboard(keyboard, from: peer) }
+                if var mouse = packet.mouse {
+                    mouse.flags = ModifierMap.flags(mouse.flags, index: self.incomingMap)
+                    self.mouse.receive(mouse, from: peer)
+                }
+                if let keyboard = packet.keyboard { self.mouse.receiveKeyboard(ModifierMap.apply(keyboard, index: self.incomingMap), from: peer) }
                 if let gesture = packet.gesture { self.mouse.receiveGesture(gesture, from: peer) }
             }
-            transport.onClip = { [weak self] clip in self?.sync.receive(clip) }
+            transport.onClip = { [weak self, weak transport] clip in
+                guard let self, let transport, self.sessions[key] === transport, self.enabled, self.remember(clip.id) else { return }
+                self.sync.receive(clip)
+            }
             transport.onStatus = { [weak self, weak transport] note in
                 guard let self, let transport, self.transport === transport, self.verificationAlert == nil, self.pairing?.busy != true else { return }
                 self.networkNote = note; self.refresh()
@@ -1266,7 +1406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
 
     private func updateConnectedMacs(_ names: [String]) {
         peers = names
-        sync?.connected = !names.isEmpty
+        sync?.connected = !names.isEmpty || (groupClipboard && sessions.values.contains { $0.peerCount > 0 })
         if let name = names.first {
             networkNote = nil
             pairedName = name
@@ -1488,19 +1628,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         enabled.toggle();
         sync?.enabled = enabled
         if !enabled {
-            transport?.cancelClipboard()
-            mouse?.stop()
+            for session in sessions.values { session.cancelClipboard() }
+            switching = true; mouse?.stop(); switching = false
             discardPreparedDrop()
             dragImages.cancel()
             appDrop = nil; approvedDropDirectory = nil; fileDestination = nil
             clearTransfers()
         }
+        if enabled, hasConsent(code) {
+            if featurePeer?.inputReady != true { restoreInputChoice() }
+            else if !mouse.enabled { try? mouse.setEnabled(true) }
+        }
+        for key in sessions.keys { standby(key) }
         if !preview { UserDefaults.standard.set(enabled, forKey: "enabled") }
         refresh()
     }
     @objc private func retry() {
         if resumeAfterSleepIfNeeded() { refresh(); return }
-        if let transport { transport.reconnectNow(refreshDiscovery: true) } else { restartTransport() }
+        if sessions.isEmpty { restartTransport() } else { for session in sessions.values { session.reconnectNow(refreshDiscovery: true) } }
         if access.isOpen { pairing?.stop(); hasLocalAddress = false; pairing?.start() }
         refresh()
     }
@@ -1546,9 +1691,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         sync = ClipboardSync(board: board, device: device)
         computers[original] = SavedComputer(name: "Desk Mac", device: UUID().uuidString, port: 0)
         computers[pcCode] = SavedComputer(name: "Windows PC", device: UUID().uuidString, port: 0)
+        computers[pcCode]?.windows = true
         selectComputer(pcCode)
+        require(incomingMap == 1 && extraDevices.arrangedSubviews.count == 1, "Windows mapping is automatic and the second device is visible")
+        mappingPicker.selectItem(at: 4); changeMapping()
+        require(incomingMap == 3, "the mapping picker updates the active peer")
         require(computerMenu.submenu?.items.count == 2 && computerMenu.submenu?.items.first(where: { $0.state == .on })?.title.hasPrefix("Windows PC") == true, "only the selected Windows PC has a checkmark")
         selectComputer(original)
+        require(incomingMap == 0 && computers[pcCode]?.mapping == 3, "custom mapping stays with its computer")
         require(pairedName == "Desk Mac" && computers.count == 2 && computerMenu.submenu?.items.first(where: { $0.state == .on })?.title.hasPrefix("Desk Mac") == true, "switching back preserves both devices")
         computers = [:]; pairedName = nil; pairedDevice = nil; pairedInputDevice = nil; sync = nil
         board.releaseGlobally(); refresh()
@@ -2036,6 +2186,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             }
             if session?["CGSSessionScreenIsLocked"] as? Bool == true { mouse.suspend(.screenLock) }
             restoreInputChoice()
+        }
+        mouse.onOtherEdge = { [weak self] side in
+            guard let self, self.sessions.count > 1 else { return }
+            let matches = self.sessions.filter { !$0.value.selected && $0.value.availability?.enabled == true && self.hasConsent($0.key) && self.sideFor($0.key) == side }
+            guard matches.count == 1, let target = matches.first?.key else { return }
+            DispatchQueue.main.async { [weak self] in self?.routeInput(target) }
         }
         mouse.send = { [weak self] peer, packet, reply in
             guard let self, let transport = self.transport else { reply(false); return }
@@ -2621,7 +2777,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         heldDrop != nil || preparedDrop != nil || preparingImageID != nil || receivePanel != nil ||
         sendPanel != nil || confirmingForget || verificationAlert != nil || pairing?.busy == true || NSApp.modalWindow != nil ||
         window?.attachedSheet != nil || preferencesWindow?.attachedSheet != nil ||
-        sync?.isIdle == false || transport?.transferringClipboard == true
+        sync?.isIdle == false || sessions.values.contains { $0.transferringClipboard }
     }
     private func locallyIdle(at now: TimeInterval) -> Bool {
         let seconds = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: UInt32.max)!)

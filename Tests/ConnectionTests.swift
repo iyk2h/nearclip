@@ -692,6 +692,18 @@ func inputHandshakeRecoveryTests() throws {
     waitFor({ server?.inputListener?.port == advertisedPort && client?.hasSeparateInput == true && server?.hasSeparateInput == true }, seconds: 5)
     try Check.that(server?.inputListener?.port == advertisedPort && client?.hasSeparateInput == true && client?.id == parent,
         "cancelled input listener rebinds its advertised port and recovers without replacing the bulk session")
+    var receivedKey = false
+    server?.onFeature = { _, packet in receivedKey = packet.keyboard?.keyCode == 9 }
+    client?.inputConnectionFactory = { host, _ in
+        NWConnection(host: host, port: stalledPort, using: LocalTransport.parameters(interactive: true))
+    }
+    client?.inputLink?.close()
+    waitFor({ client?.inputReady == true && server?.inputReady == true && client?.inputLink == nil && server?.inputLink == nil }, seconds: 6)
+    try Check.that(client?.id == parent && client?.inputReady == true && server?.inputReady == true && client?.inputLink == nil,
+        "two failed input handshakes restore input on the same authenticated parent")
+    client?.sendFeature(FeaturePacket(keyboard: KeyboardPacket(token: UUID(), action: .up, keyCode: 9))) { _ in }
+    waitFor({ receivedKey })
+    try Check.that(receivedKey, "fallback actually delivers keyboard events on the encrypted connection")
     server?.inputListener?.cancel(); server?.close(); client?.close()
     RunLoop.main.run(until: Date().addingTimeInterval(0.7))
     try Check.that(server?.inputListener == nil && server?.closed == true, "shutdown cancels queued listener recreation")
