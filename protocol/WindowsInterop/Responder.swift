@@ -12,8 +12,13 @@ import Network
         var pair: PairingLink?
         var transport: LocalTransport?
         func line(_ text: String) { print(text); fflush(stdout) }
+        let beacon = PairingBeacon(loopback: true) { probe in
+            guard let port = server.port else { return nil }
+            return .init(nearclip: "pair-mac-v1", nonce: probe.nonce, device: device, name: name, port: port.rawValue)
+        }
+        precondition(beacon != nil)
         server.stateUpdateHandler = { state in
-            if case .ready = state, let port = server.port { line(String(port.rawValue)) }
+            if case .ready = state, let port = server.port { withExtendedLifetime(beacon) { line(String(port.rawValue)) } }
         }
         server.newConnectionHandler = { connection in
             guard pair == nil else { connection.cancel(); return }

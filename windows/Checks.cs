@@ -122,6 +122,16 @@ static class Checks
             Require(macs.Count==1 && macs[0].Name=="한글 MacBook" && macs[0].Host=="192.168.1.42" &&
                 macs[0].Port==54321 && macs[0].Device==Guid.Parse("22222222-2222-2222-2222-222222222222"));
 
+            var nonce=Guid.NewGuid();
+            var sender=new IPEndPoint(IPAddress.Parse("192.168.1.42"),45873);
+            byte[] Response(int port)=>Codec.Json(new{nearclip="pair-mac-v1",nonce,device=macs[0].Device,name="한글 MacBook",port});
+            var discovered=LanSearch.Parse(Response(54321),sender,nonce);
+            Require(discovered?.Device==macs[0].Device && discovered.Host==macs[0].Host && discovered.Port==54321);
+            Require(LanSearch.Parse(Response(54321),sender,Guid.NewGuid())==null);
+            Require(LanSearch.Parse(Response(0),sender,nonce)==null);
+            Require(LanSearch.Parse(Response(65536),sender,nonce)==null);
+            Require(LanSearch.Parse([1,2,3],sender,nonce)==null);
+
             var listener=new TcpListener(IPAddress.Loopback,0);
             listener.Start();
             int loopPort=((IPEndPoint)listener.LocalEndpoint).Port;

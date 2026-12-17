@@ -186,7 +186,7 @@ final class PairingLink {
     }
 }
 
-struct NearbyMac { let device: String; let name: String; let endpoint: NWEndpoint }
+struct NearbyMac { let device: String; let name: String; let endpoint: NWEndpoint? }
 
 final class NearbyPairing {
     private let logger = Logger(subsystem: "dev.nearclip.mac", category: "pairing")
@@ -195,6 +195,18 @@ final class NearbyPairing {
     let name: String
     private var listener: NWListener?
     private var browser: NWBrowser?
+    private var beacon: PairingBeacon?
+    private var macs: [NearbyMac] = []
+    private var pcs: [String: (name: String, seen: TimeInterval)] = [:]
+    func isPC(_ id: String) -> Bool { pcs[id] != nil }
+    private func refreshList() {
+        let now = ProcessInfo.processInfo.systemUptime
+        pcs = pcs.filter { now - $0.value.seen < 15 }
+        candidates = macs.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        candidates += pcs.map { NearbyMac(device: $0.key, name: $0.value.name, endpoint: nil) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        onCandidates?(candidates)
+    }
     private var timer: Timer?
     private var active: PairingLink?
     private var running = false
@@ -227,6 +239,7 @@ final class NearbyPairing {
         running = false; timer?.invalidate(); timer = nil
         listener?.stateUpdateHandler = nil; listener?.cancel(); listener = nil
         browser?.stateUpdateHandler = nil; browser?.cancel(); browser = nil
+        beacon = nil; macs = []; pcs = [:]
         candidates = []; onCandidates?([])
     }
     private func openServices() {
@@ -252,6 +265,18 @@ final class NearbyPairing {
                 server.start(queue: .main)
             } catch { onStatus?((error as? NWError).map(Self.failureMessage) ?? NetworkNotice.recovering.message) }
         }
+        if discovery && beacon == nil {
+            beacon = PairingBeacon { [weak self] probe in
+                guard let self, self.accepting, let port = self.listener?.port else { return nil }
+                let id = "pc-" + probe.session.uuidString
+                guard self.pcs.count < 12 || self.pcs[id] != nil else { return nil }
+                let changed = self.pcs[id]?.name != probe.name
+                self.pcs[id] = (probe.name, ProcessInfo.processInfo.systemUptime)
+                if changed { self.refreshList() }
+                return .init(nearclip: "pair-mac-v1", nonce: probe.nonce, device: self.device, name: self.name, port: port.rawValue)
+            }
+        }
+        if pcs.values.contains(where: { ProcessInfo.processInfo.systemUptime - $0.seen >= 15 }) { refreshList() }
         if discovery && browser == nil {
             let finder = NWBrowser(for: .bonjour(type: Self.serviceType, domain: "local."), using: LocalTransport.parameters())
             browser = finder
@@ -266,9 +291,8 @@ final class NearbyPairing {
                     guard UUID(uuidString: device) != nil, device != self.device else { continue }
                     found[device] = NearbyMac(device: device, name: String(service.dropFirst(5).dropLast(37)), endpoint: result.endpoint)
                 }
-                self.candidates = found.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+                self.macs = Array(found.values); self.refreshList()
                 self.logger.info("Nearby Mac count: \(self.candidates.count, privacy: .public)")
-                self.onCandidates?(self.candidates)
             }
             finder.stateUpdateHandler = { [weak self, weak finder] state in
                 guard let self, let finder, self.browser === finder else { return }
@@ -288,8 +312,8 @@ final class NearbyPairing {
         NetworkNotice.classify(error).message
     }
     func connect(device: String) {
-        guard accepting, active == nil, let candidate = candidates.first(where: { $0.device == device }) else { return }
-        attach(NWConnection(to: candidate.endpoint, using: LocalTransport.parameters()), expected: device)
+        guard accepting, active == nil, let endpoint = candidates.first(where: { $0.device == device })?.endpoint else { return }
+        attach(NWConnection(to: endpoint, using: LocalTransport.parameters()), expected: device)
     }
     func connectDirect(host: String, port: UInt16, expected: String? = nil) {
         guard accepting, active == nil, let port = NWEndpoint.Port(rawValue: port), !host.isEmpty else { return }
@@ -313,4 +337,55 @@ final class NearbyPairing {
         }
         link.start()
     }
+}
+
+// Windows initiates TCP. A short-lived UDP exchange also works on LANs
+// where the access point filters Bonjour. It never approves a pairing.
+final class PairingBeacon {
+    static let port: UInt16 = 45873
+    private let source: DispatchSourceRead
+    struct Probe: Codable { let nearclip: String; let session: UUID; let nonce: UUID; let name: String }
+    struct Reply: Encodable { let nearclip: String; let nonce: UUID; let device: String; let name: String; let port: UInt16 }
+    init?(port: UInt16 = PairingBeacon.port, loopback: Bool = false,
+          respond: @escaping (Probe) -> Reply?) {
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return nil }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = loopback ? inet_addr("127.0.0.1") : INADDR_ANY
+        let result = withUnsafePointer(to: &address) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard result == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0 else { close(fd); return nil }
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        source.setCancelHandler { close(fd) }
+        var reset = ProcessInfo.processInfo.systemUptime
+        var budget = 32
+        source.setEventHandler {
+            var bytes = [UInt8](repeating: 0, count: 513)
+            var from = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            withUnsafeMutablePointer(to: &from) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sender in
+                    for _ in 0..<16 {
+                        let n = recvfrom(fd, &bytes, 513, 0, sender, &length)
+                        if n < 0 { break }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if now - reset >= 1 { reset = now; budget = 32 }
+                        guard n > 0, n <= 512, budget > 0,
+                              let probe = try? JSONDecoder().decode(Probe.self, from: Data(bytes.prefix(n))),
+                              probe.nearclip == "find-pc-v1", !probe.name.isEmpty, probe.name.utf8.count <= 64,
+                              probe.name.rangeOfCharacter(from: .controlCharacters) == nil,
+                              let reply = respond(probe), let data = try? JSONEncoder().encode(reply) else { continue }
+                        budget -= 1
+                        _ = data.withUnsafeBytes { sendto(fd, $0.baseAddress, data.count, 0, sender, length) }
+                    }
+                }
+            }
+        }
+        source.resume()
+    }
+    deinit { source.cancel() }
 }

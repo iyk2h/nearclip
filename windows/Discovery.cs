@@ -395,30 +395,21 @@ static class MdnsBrowser
         var cache = new DnsCache();
         await QueryAsync([(ServiceType, 12)], TimeSpan.FromMilliseconds(1400), cache, ct).ConfigureAwait(false);
 
-        var suffix = "." + ServiceType;
-        var followup = new List<(string Name, ushort Type)>();
-        foreach (var full in cache.GetPtrs())
-        {
-            if (!full.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
-                continue;
-            var instance = full[..^suffix.Length];
-            if (!instance.StartsWith("pair-", StringComparison.Ordinal))
-                continue;
-            if (!cache.TryGetSrv(full, out var srv))
-            {
-                followup.Add((full, 33));
-            }
-            else if (cache.GetAddrs(srv.Target).Length == 0)
-            {
-                followup.Add((srv.Target, 1));
-                followup.Add((srv.Target, 28));
-            }
-        }
+        var services = cache.GetPtrs().Where(n => n.StartsWith("pair-", StringComparison.Ordinal)
+            && n.EndsWith("." + ServiceType, StringComparison.OrdinalIgnoreCase)).Take(24).ToArray();
+        var missing = services.Where(n => !cache.TryGetSrv(n, out _))
+            .Select(n => (n, (ushort)33)).ToArray();
+        await QueryAsync(missing, TimeSpan.FromMilliseconds(600), cache, ct).ConfigureAwait(false);
 
-        if (followup.Count > 0)
-            await QueryAsync(followup, TimeSpan.FromMilliseconds(900), cache, ct).ConfigureAwait(false);
-
-        return ExtractPairingMacs(cache, SystemResolveSafe);
+        // PTR, SRV and address records can arrive in separate responses.
+        var addresses = new List<(string, ushort)>();
+        foreach (var full in services)
+            if (cache.TryGetSrv(full, out var srv) && cache.GetAddrs(srv.Target).Length == 0) {
+                addresses.Add((srv.Target, 1));
+                addresses.Add((srv.Target, 28));
+            }
+        await QueryAsync(addresses, TimeSpan.FromMilliseconds(600), cache, ct).ConfigureAwait(false);
+        return ExtractPairingMacs(cache);
     }
 
     public static async Task<(string Host, int Port)?> FindSyncRouteAsync(string group, string remoteDevice, CancellationToken ct)
@@ -483,5 +474,59 @@ static class MdnsBrowser
         bag.AddRange(await dnsTask.ConfigureAwait(false));
         bag.AddRange(mdnsCache.GetAddrs(mdnsName));
         return RankAddresses(bag, includeLoopback: trimmed.Equals("localhost", StringComparison.OrdinalIgnoreCase));
+    }
+}
+
+// TCP pairing always starts on the PC. Only trust the UDP source for
+// routing, and still check the device ID and six digits over TCP.
+static class LanSearch
+{
+    const int Port = 45873;
+    static readonly Guid Session = Guid.NewGuid();
+    record Reply(string nearclip, Guid nonce, Guid device, string name, int port);
+
+    internal static DiscoveredMac? Parse(byte[] data, IPEndPoint sender, Guid nonce)
+    {
+        if (data.Length > 1024 || sender.Port != Port) return null;
+        try {
+            var r = JsonSerializer.Deserialize<Reply>(data);
+            if (r == null || r.nearclip != "pair-mac-v1" || r.nonce != nonce ||
+                r.device == Guid.Empty || r.port is < 1 or > 65535 ||
+                string.IsNullOrWhiteSpace(r.name) || r.name.Length > 320 || r.name.Any(char.IsControl)) return null;
+            return new(r.name, sender.Address.ToString(), r.port, r.device);
+        } catch (JsonException) { return null; }
+    }
+
+    internal static async Task<List<DiscoveredMac>> Probe(IPAddress local, IPAddress destination, CancellationToken ct)
+    {
+        var results = new Dictionary<Guid,DiscoveredMac>();
+        var nonce = Guid.NewGuid();
+        var packet = JsonSerializer.SerializeToUtf8Bytes(new {
+            nearclip = "find-pc-v1", session = Session, nonce, name = Environment.MachineName
+        });
+        try {
+            using var udp = new UdpClient(new IPEndPoint(local,0)) { EnableBroadcast = true };
+            udp.Ttl = 1;
+            for (int pass = 0; pass < 2; pass++) {
+                using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                window.CancelAfter(400);
+                try {
+                    await udp.SendAsync(packet,new IPEndPoint(destination,Port),window.Token).ConfigureAwait(false);
+                    while (results.Count < 16) {
+                        var response = await udp.ReceiveAsync(window.Token).ConfigureAwait(false);
+                        var mac = Parse(response.Buffer,response.RemoteEndPoint,nonce);
+                        if (mac != null) results[mac.Device] = mac;
+                    }
+                } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            }
+        } catch (SocketException) { }
+        return [.. results.Values];
+    }
+
+    public static async Task<DiscoveredMac[]> Find(CancellationToken ct)
+    {
+        var tasks = MdnsBrowser.ActiveIPv4Interfaces().Distinct()
+            .Select(ip => Probe(ip,IPAddress.Broadcast,ct));
+        return (await Task.WhenAll(tasks).ConfigureAwait(false)).SelectMany(x=>x).ToArray();
     }
 }

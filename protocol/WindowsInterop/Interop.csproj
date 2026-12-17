@@ -7,6 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../windows/Wire.cs"/>
+    <Compile Include="../../windows/Discovery.cs"/>
     <Compile Include="../../windows/Files.cs"/>
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.6.2"/>
   </ItemGroup>
