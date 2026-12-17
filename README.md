@@ -8,7 +8,7 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 | Computer | Download | Requirements |
 | --- | --- | --- |
-| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build99/NearClip-0.4.4-build99-macOS.dmg) · [Build 99 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build99) | macOS 13 or later · Apple silicon or Intel |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build100/NearClip-0.4.4-build100-macOS.dmg) · [Build 100 notes](https://github.com/iyk2h/nearclip/releases/tag/v0.4.4-build100) | macOS 13 or later · Apple silicon or Intel |
 | Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
 
 **Mac:** Open the DMG, drag NearClip to **Applications**, then open it there. The beta is self-signed. See the [first-launch guide](docs/TROUBLESHOOTING.md#macos-blocks-the-first-launch) if macOS blocks it.
@@ -20,6 +20,10 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 Put your computers on the same trusted network. Wi-Fi and Ethernet work together if the devices can reach each other. Pair each computer once. NearClip keeps the connections open while you work. The main window lists your saved computers.
 
 **Using three computers?** Pair both neighbors with the middle Mac. Select each neighbor and set its side under **Screen Layout**. Move through either edge to control the computer on that side. If two computers share an edge, choose one in the device list first. Return control and finish transfers before changing the destination. Windows connects to Macs and uses **Control Mac** for outgoing control.
+
+**From a second Mac to Windows.** With exactly one Mac and one PC paired to the middle Mac, enable Mouse & Keyboard on both connections. On the middle Mac (build 100 or later), open the menu bar and choose **Allow [Mac] to control [PC] through this Mac**. Enable this only for a pair you trust. The PC receives input over its existing connection to the middle Mac. Pairing a replacement device requires fresh permission.
+
+From the outside Mac, move across the middle Mac and push through the opposite edge. Move back through the PC’s entry edge to return one screen, or press **⌥Esc** on the original Mac to return all the way. Windows applies its keyboard mapping once. This route carries pointer and keyboard input only. Numbered shortcuts still refer to the selected pair.
 
 **Clipboard.** By default, a copy goes to the selected computer. To share with the entire group, open **Preferences → Privacy** on the middle Mac and enable **Share the clipboard with all connected devices**. This also forwards new copies received from one device to the others. On Windows, enable Clipboard for each participating Mac. Choose **Share clipboard with all enabled Macs** in Preferences only if you want the PC to relay copies too.
 
