@@ -1540,6 +1540,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             print("PASS: " + text)
         }
         require(statusItem.menu?.items.contains(where: { $0.action == #selector(quit) }) == true, "menu bar exposes quit")
+        let original = code
+        let pcCode = "BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB"
+        let board = NSPasteboard.withUniqueName()
+        sync = ClipboardSync(board: board, device: device)
+        computers[original] = SavedComputer(name: "Desk Mac", device: UUID().uuidString, port: 0)
+        computers[pcCode] = SavedComputer(name: "Windows PC", device: UUID().uuidString, port: 0)
+        selectComputer(pcCode)
+        require(computerMenu.submenu?.items.count == 2 && computerMenu.submenu?.items.first(where: { $0.state == .on })?.title.hasPrefix("Windows PC") == true, "only the selected Windows PC has a checkmark")
+        selectComputer(original)
+        require(pairedName == "Desk Mac" && computers.count == 2 && computerMenu.submenu?.items.first(where: { $0.state == .on })?.title.hasPrefix("Desk Mac") == true, "switching back preserves both devices")
+        computers = [:]; pairedName = nil; pairedDevice = nil; pairedInputDevice = nil; sync = nil
+        board.releaseGlobally(); refresh()
         require(edgeIndicator.isNonInteractive, "edge indicator cannot take keyboard focus or intercept clicks")
         if let screen = NSScreen.screens.first, let display = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID {
             let bounds = CGDisplayBounds(display)

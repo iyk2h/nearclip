@@ -427,6 +427,10 @@ func multiComputerTests() throws {
     try Check.that(try PairingKeys.decode(PairingKeys.encode(codes)) == codes, "three independent keys survive a restart")
     try Check.rejects("reject truncated pairing list") { _ = try PairingKeys.decode(PairingKeys.encode(codes).dropLast()) }
     try Check.rejects("reject duplicate pairing keys") { _ = try PairingKeys.encode([codes[0], codes[0]]) }
+    let retained = [codes[0], codes[2]]
+    try Check.that(try PairingKeys.decode(PairingKeys.encode(retained)) == retained, "removing one pairing preserves the remaining keys")
+    let reserved = (0..<3).compactMap { _ in SyncPortReservation() }
+    try Check.that(Set(reserved.map(\.port)).count == 3, "concurrent invitations use distinct sync ports")
     let hub = UUID().uuidString
     let locals = try codes.map { try LocalTransport(code: $0, device: hub, name: "Hub", discovery: false) }
     let clients = try codes.map { try LocalTransport(code: $0, device: UUID().uuidString, name: "Peer", discovery: false) }
@@ -445,6 +449,25 @@ func multiComputerTests() throws {
     while (locals + clients).contains(where: { $0.peerCount != 1 }) && Date() < limit {
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
     }
+    let fileID = UUID()
+    var declined = false, delivered = 0, cachedAvailability = false
+    clients[1].onFeature = { _, packet in
+        if packet.file?.kind == .cancel && packet.file?.id == fileID { declined = true }
+    }
+    locals[1].onFeature = { _, packet in
+        if packet.mouse?.kind == .availability { cachedAvailability = packet.mouse?.enabled == true }
+        else { delivered += 1 }
+    }
+    clients[1].sendFeature(FeaturePacket(file: FilePacket(kind: .offer, id: fileID, name: "test.txt", size: 7)), to: hub)
+    clients[1].sendFeature(FeaturePacket(mouse: MousePacket(kind: .availability, enabled: true)), to: hub)
+    let timeout = Date().addingTimeInterval(3)
+    while (!declined || locals[1].availability == nil) && Date() < timeout {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    try Check.that(declined && delivered == 0 && !cachedAvailability, "standby declines files and isolates control messages")
+    locals[1].selected = true; locals[1].replayPeerState()
+    try Check.that(cachedAvailability && delivered == 0, "selection restores availability without replaying file or input events")
+    locals[1].selected = false
     let connections = locals.compactMap { $0.currentPeers.first?.connection }
     try Check.that(connections.count == 3, "three independent authenticated connections coexist on one Mac")
     for selected in codes.indices {
