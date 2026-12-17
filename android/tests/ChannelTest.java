@@ -20,7 +20,7 @@ final class ChannelTest {
         byte[] proof = System.in.readNBytes(32), frames = System.in.readAllBytes();
         var channel = session(proof);
         var input = stream(frames);
-        for(String event:List.of("ready","enter","move 17 -4","text 7ZWc","exit"))
+        for(String event:List.of("ready","enter","move 17 -4","down","move -1 7","up","scroll 16","back","text 7ZWc","delete","return","exit","ping","enter","exit"))
             if(!channel.read(input).equals(event)) throw new AssertionError(event);
         try { channel.read(stream(frames)); throw new AssertionError("replay"); }
         catch(AEADBadTagException expected) {}

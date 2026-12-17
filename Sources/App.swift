@@ -64,6 +64,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
     private let phone = PhoneLink()
     private var phoneItem: NSMenuItem?
+    private var phoneControlRow: NSStackView!
+    private var phoneControlMenu: NSMenuItem?
+    private var controllingPhone = false
+    @objc private func controlAndroid() {
+        guard phone.connected, !controllingPhone else { return }
+        if !phone.control() { alert(ui("Return control to this Mac and finish any pending pairing or transfer, then try again.")) }
+    }
+    private func setPhoneControl(_ active: Bool) {
+        guard controllingPhone != active else { return }
+        controllingPhone = active
+        if active { mouse.suspend(.phone) } else { mouse.resume(.phone) }
+        for key in sessions.keys { standby(key) }
+        updateStatusBarIcon()
+        updateSharingUI()
+    }
     private var androidButton: NSButton!
     private let androidCode = NSImageView()
     private var androidRow: NSStackView!
@@ -75,9 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phone.take = { [weak self] in
             guard let self, self.enabled, !self.mouse.active, self.pairing?.busy != true, self.verificationAlert == nil, !self.awaitingWake,
                   !self.updateWorkInProgress, !self.files.busy, !self.dragImages.busy else { return false }
-            self.mouse.suspend(.phone); return true
+            self.setPhoneControl(true); return true
         }
-        phone.releaseInput = { [weak self] in self?.mouse.resume(.phone) }
+        phone.releaseInput = { [weak self] in self?.setPhoneControl(false) }
         let inline = access.isOpen && window.isVisible
         if inline { renewInvitation() }
         do { try phone.open(address:address, inline:inline) } catch { alert(error.localizedDescription) }
@@ -223,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         refreshRelay()
     }
     private func relaySender(_ side: ScreenSide) -> MouseSharing.RelaySend? {
-        guard !preview, !switching, !awaitingWake, !terminating, !access.isOpen, !updateWorkInProgress,
+        guard !controllingPhone, !preview, !switching, !awaitingWake, !terminating, !access.isOpen, !updateWorkInProgress,
               let route = relayPair, code == route.source, hasConsent(code), hasConsent(route.target),
               UserDefaults.standard.string(forKey: "inputRelayPair") == route.id,
               sideFor(route.target) == side, let session = sessions[route.target], !session.selected,
@@ -292,11 +307,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func standby(_ key: String) {
         guard let session = sessions[key], !session.selected else { return }
-        let allowed = hasConsent(key) && !awaitingWake && !terminating
+        let allowed = !controllingPhone && hasConsent(key) && !awaitingWake && !terminating
         session.advertiseStandby(MousePacket(kind: .availability, enabled: allowed, keyboardEnabled: allowed))
     }
     private func routeInput(_ key: String) {
-        guard key != code, !switching, !preview, !awaitingWake, !terminating, !access.isOpen,
+        guard !controllingPhone, key != code, !switching, !preview, !awaitingWake, !terminating, !access.isOpen,
               !updateWorkInProgress, hasConsent(key), let session = sessions[key],
               session.currentPeers.first?.inputReady == true, session.availability?.enabled == true else { return }
         selectComputer(key)
@@ -425,7 +440,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     @objc private func switchComputer(_ sender: NSMenuItem) {
-        guard !preview, !switching, !awaitingWake, let group = sender.representedObject as? String,
+        guard !controllingPhone, !preview, !switching, !awaitingWake, let group = sender.representedObject as? String,
               let key = computers.keys.first(where: { (try? PairCode.group($0)) == group }) else { return }
         if key == code { retry(); return }
         guard !updateWorkInProgress else { alert(ui("Finish the current transfer or return control before switching devices.")); return }
@@ -712,10 +727,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
         menu.addItem(computerMenu)
+        phoneControlMenu = item(ui("Control Android"), #selector(controlAndroid), menu:menu)
+        phoneControlMenu?.isHidden = true
         phoneItem = item(ui("Connect Android…"), #selector(connectPhone), menu:menu)
         phone.onFailure = { [weak self] in self?.alert(ui("Could not start Android pairing. Check your network and try again.")) }
         phone.onChange = { [weak self] in
             guard let self else { return }
+            self.phoneControlMenu?.isHidden = !self.phone.connected
+            self.phoneControlRow?.isHidden = !self.phone.connected
+            self.updateStatusBarIcon()
+            self.updateWindowSize()
             let action = self.phone.connected ? ui("Disconnect Android") : ui("Cancel Android pairing")
             self.phoneItem?.title = self.phone.running ? action : ui("Connect Android…")
             self.androidButton?.title = self.phone.running ? action : ui("Android QR Code")
@@ -804,7 +825,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if !enabled {
             symbolName = "pause.circle"
             dimmed = true
-        } else if !peers.isEmpty && mouse?.active == true {
+        } else if phone.connected || (!peers.isEmpty && (mouse?.active == true || mouse?.enabled == true)) {
             symbolName = "cursorarrow.motionlines"
             dimmed = false
         } else if !peers.isEmpty {
@@ -954,7 +975,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         ]), extraDevices], spacing: 6))
         unpairedView = row([button(ui("Pair a Device…"), action: #selector(pairMac)), flexible(NSView())])
         overview.choose = { [weak self] group in
-            guard let self, !self.mouse.active, let entry = self.computerMenu.submenu?.items.first(where: { $0.representedObject as? String == group }), entry.isEnabled else { return }
+            if group == "phone" { self?.controlAndroid(); return }
+            guard let self, !self.controllingPhone, !self.mouse.active, let entry = self.computerMenu.submenu?.items.first(where: { $0.representedObject as? String == group }), entry.isEnabled else { return }
             self.switchComputer(entry)
         }
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
@@ -1110,7 +1132,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             (ui("Connection"), panel(column([diagnostics, separator(), permissionsPane])))
         ])
         preferencesWindow.delegate = self
-        bodyContent = column([column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
+        phoneControlRow = row([symbol("smartphone", size:18), flexible(label(ui("Android · Esc to return"), size:13)),
+                               button(ui("Control Android"), action:#selector(controlAndroid))])
+        phoneControlRow.isHidden = true
+        bodyContent = column([phoneControlRow, column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
         bodyScroll = NSScrollView(); bodyScroll.drawsBackground = false
         bodyScroll.hasVerticalScroller = true; bodyScroll.autohidesScrollers = true
         bodyScroll.documentView = bodyContent
@@ -2094,6 +2119,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         while decision == nil && Date() < sheetLimit { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         require(decision == false && verificationAlert == nil && mouse.enabled && !mouse.active, "cancelling restores input readiness without granting a pairing")
         mouse.send = previousPairingSend
+        let selectedBeforePhone = code
+        setPhoneControl(true)
+        require(controllingPhone && !mouse.enabled && !mouse.active, "Android takes exclusive pointer control")
+        routeInput(pcCode)
+        require(code == selectedBeforePhone, "standby computer cannot take over Android input")
+        setPhoneControl(false)
+        require(!controllingPhone && mouse.enabled && code == selectedBeforePhone, "return from phone restores the selected computer")
         var sample = InputBindings()
         sample.right = InputChord(code: 19, flags: 0x140000)
         applyBindings(sample)
@@ -3148,8 +3180,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let dotColor: NSColor = inputStatus == .ready ? .systemGreen : inputStatus == .off ? .tertiaryLabelColor : .systemOrange
         inputStatusDot.layer?.backgroundColor = dotColor.cgColor
         inputStatusLabel.textColor = inputStatus == .ready ? .labelColor : .secondaryLabelColor
+        if controllingPhone {
+            inputStatusLabel.stringValue = "Android"
+            inputStatusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+        }
         if mouseDetailsExpanded {
-            overview.show(topology, local:.init(id:"", name:deviceName, platform:.mac, edge:.top, displays:mouse.displays(), connected:true, allowsInput:true), selected:(try? PairCode.group(code)) ?? "")
+            overview.show(topology, local:.init(id:"", name:deviceName, platform:.mac, edge:.top, displays:mouse.displays(), connected:true, allowsInput:true), selected:controllingPhone ? "phone" : ((try? PairCode.group(code)) ?? ""))
         }
         arrangement.update(peerID: supportsMouse ? featurePeer?.connection.uuidString : nil,
                            localName: preview ? "My MacBook" : deviceName,
