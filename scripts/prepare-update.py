@@ -4,6 +4,7 @@ import argparse
 import base64
 import datetime
 import hashlib
+import os
 import tempfile
 import pathlib
 import plistlib
@@ -66,7 +67,8 @@ if a.test_local:
     valid = valid or (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1')
 if not valid:
     raise SystemExit('Unexpected download URL')
-sign = [str(vendor / 'sign_update'), '--account', 'dev.nearclip.updates']
+key_file = pathlib.Path(os.environ.get('SPARKLE_ED_KEY_FILE', str(pathlib.Path.home() / '.config/nearclip/sparkle-eddsa.key')))
+sign = [str(vendor / 'sign_update'), '--ed-key-file', str(key_file)] if key_file.is_file() else [str(vendor / 'sign_update'), '--account', 'dev.nearclip.updates']
 signature = subprocess.check_output(sign + ['-p', str(a.archive)], text=True).strip()
 if len(base64.b64decode(signature, validate=True)) != 64:
     raise SystemExit('Invalid archive signature')

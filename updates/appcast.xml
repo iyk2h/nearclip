@@ -3,24 +3,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <title>NearClip updates</title>
-    <link>https://github.com/iyk2h/nearclip/releases</link>
+    <link>https://github.com/iyk2h/nearclip-releases/releases</link>
     <description>Signed NearClip beta updates for macOS.</description>
     <sparkle:bundleIdentifier>dev.nearclip.mac</sparkle:bundleIdentifier>
     <item>
-      <title>NearClip 0.4.4 · build 100 beta</title>
-      <pubDate>Thu, 17 Dec 2026 04:45:03 +0000</pubDate>
-      <sparkle:version>100</sparkle:version>
-      <sparkle:shortVersionString>0.4.4 (build 100)</sparkle:shortVersionString>
+      <title>NearClip 0.5.1 · build 106 beta</title>
+      <pubDate>Thu, 17 Dec 2026 09:50:43 +0000</pubDate>
+      <sparkle:version>106</sparkle:version>
+      <sparkle:shortVersionString>0.5.1 (build 106)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description>Control a Windows PC from a second Mac through the Mac between them. Pair both neighbors with the middle Mac and place them on opposite sides. On the middle Mac, open the NearClip menu and choose “Allow … to control … through this Mac” for the two devices you trust. Turn on mouse and keyboard sharing for both connections.
-
-Push through the far edge to enter Windows. Move back through the entry edge to return to the middle Mac. Option-Esc returns to the original Mac with the default shortcuts. Windows applies its keyboard mapping once. Files and clipboard settings are unchanged.
-
-Control-Option-1 and Control-Option-2 now support a selected Windows peer using edge entry.</description>
-      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build100/NearClip-0.4.4-build100-macOS.zip" sparkle:edSignature="AMJhUUbPJM0gllOAsHimq/js4yS8iLD1SbLurYSMfutUDCgDhh4Vd29xct0DiDIfhiTDNmS4FXUtIE//iddwCA==" length="4308384" type="application/octet-stream"></enclosure>
+      <description>Update within NearClip, then restart. Pairing and settings are kept. Input sharing remains experimental.</description>
+      <enclosure url="https://github.com/iyk2h/nearclip-releases/releases/download/v0.5.1-build106/NearClip-0.5.1-build106-macOS.zip" sparkle:edSignature="YrGzkBcV7M5OOxQKAqpwiFYuK1Y8fVds3JJqmEPqVT+WHoioWIDB0n6vHNpvt4h65SqYydW89WPiVw6Ez9maBQ==" length="4474670" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: xxlh2vQTGuFroXvn3XiET5hFfLBWO7cW9GOY0WscwwMo5n5jQFvD31mu739iVBb0SQwoj99ylYqljI7jVPEGCQ==
-length: 2000
+edSignature: eU4W/LqWqlOXfAxe8NlsTjHcE6s2le3GJGKKQvdFy/dz046n4vOUGh5YI1588hREHKLMXnwSxLXWoRccHcM9CQ==
+length: 1437
 -->

@@ -54,4 +54,13 @@ cp "$package/appcast.xml" updates/appcast.xml
 git add updates/appcast.xml
 git commit -m "Publish signed update feed for $tag"
 git push origin HEAD:main
+appcast_sha=$(gh api repos/iyk2h/nearclip-releases/contents/updates/appcast.xml --jq '.sha' 2>/dev/null || true)
+appcast_b64=$(base64 < updates/appcast.xml | tr -d '\n')
+if [[ -n "$appcast_sha" ]]; then
+  gh api --method PUT repos/iyk2h/nearclip-releases/contents/updates/appcast.xml \
+    -f message="Publish signed update feed for $tag" -f content="$appcast_b64" -f sha="$appcast_sha" >/dev/null
+else
+  gh api --method PUT repos/iyk2h/nearclip-releases/contents/updates/appcast.xml \
+    -f message="Publish signed update feed for $tag" -f content="$appcast_b64" >/dev/null
+fi
 printf 'Published %s and signed update feed.\n' "$tag"
