@@ -16,13 +16,14 @@ sealed partial class Home
     const string PrefsKey=@"HKEY_CURRENT_USER\Software\NearClip";
     readonly CancellationTokenSource lifetime=new();
     int appearance;
+    string? mappingPeer;
     bool? previousSide;
     bool discovering,restoring;
     long lastDiscoverAt;
     string lastFoundKey="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 7";
+        Text="NearClip   /   Windows preview 8";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
@@ -35,7 +36,15 @@ sealed partial class Home
         appearance=Math.Clamp((int?)Registry.GetValue(PrefsKey,"Appearance",0)??0,0,2);
         ui.ToTray.Click+=(_,_)=>Save("Tray",ui.ToTray.IsChecked==true?1:0);
         ui.Theme.Click+=(_,_)=>{appearance=(appearance+1)%3;Save("Appearance",appearance);ApplyTheme();};
+        ui.AddMac.Click+=async(_,_)=>await SelectMac(null);
+        ui.AllClip.IsChecked=LoadPref("AllClip")==1;
+        ui.AllClip.Click+=(_,_)=>{Save("AllClip",AllClip?1:0);seq=GetClipboardSequenceNumber();};
         ui.Update.Click+=async(_,_)=>await UpdateApp();
+        ui.Mapping.SelectionChanged+=(_,_)=>{
+            if(restoring || peer==null || AnyControl || ui.Mapping.SelectedIndex<0)return;
+            Save("Mapping",ui.Mapping.SelectedIndex);
+            if(sharing!=null)sharing.Mapping=ui.Mapping.SelectedIndex;
+        };
         ui.Done.Click+=(_,_)=>RefreshUI();
         ui.Help.Click+=(_,_)=>{
             try{Process.Start(new ProcessStartInfo("https://github.com/iyk2h/nearclip/blob/main/windows/README.md"){UseShellExecute=true});}
@@ -54,8 +63,8 @@ sealed partial class Home
         ui.Address.KeyDown+=async(_,e)=>{if(e.Key==W.Input.Key.Enter && running==null){e.Handled=true;await Toggle();}};
         ui.Forget.Click+=async(_,_)=>{
             if(running!=null){
-                if(transfer?.Busy==true || sharing?.Active==true){Log("Finish the transfer or return control first.");return;}
-                if(MessageBox.Show(this,"Disconnect this Mac? To switch without forgetting it, use Switch Mac in the tray menu.","Change Mac",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
+                if(transfer?.Busy==true || AnyControl){Log("Finish the transfer or return control first.");return;}
+                if(MessageBox.Show(this,"Disconnect this Mac? Other Macs will stay connected.","Disconnect",MessageBoxButtons.OKCancel)!=DialogResult.OK)return;
                 running?.Cancel();return;
             }
             if(MessageBox.Show(this,"Forget this Mac on this PC?","NearClip",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
@@ -72,7 +81,7 @@ sealed partial class Home
         ui.ClipboardSwitch.Checked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync on. Copy a new item.");if(!restoring&&wire!=null)Save("ClipboardOn",1);};
         ui.ClipboardSwitch.Unchecked+=(_,_)=>{seq=GetClipboardSequenceNumber();Log("Clipboard sync off.");if(!restoring&&wire!=null)Save("ClipboardOn",0);};
         ui.SendNow.Click+=(_,_)=>{if(wire!=null && ui.ClipboardSwitch.IsChecked==true)Publish();};
-        ui.ControlMac.Click+=(_,_)=>{if(sharing?.Active==true)sharing.Stop();else sharing?.Request();};
+        ui.ControlMac.Click+=(_,_)=>{if(AnyControl){sharing?.Stop();foreach(var c in companions.Values.ToArray())c.Input?.Stop();}else sharing?.Request();};
         ui.Swap.Click+=(_,_)=>{sharing?.SwapScreens();RefreshUI();};
         ui.Cancel.Click+=(_,_)=>{transfer?.Cancel();ui.FileNote.Text="Transfer canceled.";};
         ui.Send.Click+=(_,_)=>SendFile();
@@ -98,7 +107,7 @@ sealed partial class Home
                 }
                 devices.DropDownItems.Add(new ToolStripSeparator());
                 devices.DropDownItems.Add("Add Mac…",null,async(_,_)=>await SelectMac(null));
-                devices.Enabled=!switching && transfer?.Busy!=true && sharing?.Active!=true && !(running!=null && peer==null);
+                devices.Enabled=!switching && transfer?.Busy!=true && !AnyControl && !(running!=null && peer==null);
                 menu.Items.Add(devices);
             }
             if(peer!=null)menu.Items.Add(running==null?"Reconnect":"Disconnect",null,async(_,_)=>await Toggle());
@@ -109,12 +118,15 @@ sealed partial class Home
             menu.Items.Add("Quit NearClip",null,(_,_)=>ExitApp());
         };
         timer.Tick+=(_,_)=>{
+            foreach(var other in companions.Values.ToArray()){
+                other.Input?.Tick();
+                if(Environment.TickCount64-ping>5000)other.Link?.Send(new(){["kind"]="ping"});
+            }
             sharing?.Tick();RefreshUI();
             if(peer==null && running==null && !discovering && Visible && !Open(ui.Settings) && Environment.TickCount64-lastDiscoverAt>=1600)
                 _=Discover(false);
-            if(wire==null)return;
-            if(Environment.TickCount64-ping>5000){wire.Send(new(){["kind"]="ping"});ping=Environment.TickCount64;}
-            if(ui.ClipboardSwitch.IsChecked==true && seq!=GetClipboardSequenceNumber())Publish();
+            if(Environment.TickCount64-ping>5000){wire?.Send(new(){["kind"]="ping"});ping=Environment.TickCount64;}
+            if(wire!=null && ui.ClipboardSwitch.IsChecked==true && seq!=GetClipboardSequenceNumber())Publish();
         };
         FormClosing+=(_,e)=>{
             if(!quit && e.CloseReason==CloseReason.UserClosing && ui.ToTray.IsChecked==true && tray.Visible){
@@ -136,11 +148,11 @@ sealed partial class Home
                     SavePeer(peer);
                 }
             }catch{storeUnreadable=true;Log("Could not load saved devices. Your pairing file has been kept.");}
-            Idle();RefreshUI();
+            SyncOthers();Idle();RefreshUI();
             if(peer!=null)await Start();else await Discover(true);
         };
     }
-    string Scope(string key)=>peer!=null && (key=="InputOn" || key=="ClipboardOn") ? key+"."+peer.Local : key;
+    string Scope(string key)=>peer!=null && (key=="InputOn" || key=="ClipboardOn" || key=="Mapping") ? key+"."+peer.Local : key;
     void Save(string key,int value){
         try{Registry.SetValue(PrefsKey,Scope(key),value);}catch{Log("Could not save preferences.");}
     }
@@ -191,13 +203,23 @@ sealed partial class Home
         };
     }
     void RefreshUI(){
+        DisplayMacs();
         bool online=wire!=null;
         if(Open(ui.Main))ui.Status.Text=state;
         ui.Mark.Text=online?"\uE73E":"\uE774";
         ui.SetPair(peer!=null,peer?.Name??"");
-        ui.Forget.Content=running==null?"Forget Mac…":"Change Mac…";
+        ui.AddMac.IsEnabled=!AnyControl && !switching && transfer?.Busy!=true;
+        ui.Mapping.IsEnabled=peer!=null && !AnyControl;
+        if(mappingPeer!=peer?.Local){
+            mappingPeer=peer?.Local;
+            ui.MappingTitle.Text="Keyboard mapping"+(peer==null?"":" · "+peer.Name);
+            bool previous=restoring;
+            try{restoring=true;ui.Mapping.SelectedIndex=peer==null?-1:Math.Clamp(LoadPref("Mapping"),0,5);}
+            finally{restoring=previous;}
+        }
+        ui.Forget.Content=running==null?"Forget Mac…":"Disconnect";
         ui.Forget.IsEnabled=peer!=null;
-        ui.Forget.ToolTip=running==null?"Remove the saved pairing":"Disconnect before changing the paired Mac";
+        ui.Forget.ToolTip=running==null?"Remove the saved pairing":"Disconnect this Mac";
         ui.Detail.Text=online?"Paired · Reconnects automatically":running==null?"Disconnected · Reconnect to share":"Waiting for your Mac";
         ui.Results.IsEnabled=running==null;
         ui.SendNow.IsEnabled=online && ui.ClipboardSwitch.IsChecked==true;
@@ -205,7 +227,7 @@ sealed partial class Home
         if(sharing==null){Dashboard.Show(ui.Arrangement,false);ui.LayoutButton.Content="Screen Layout ▸";previousSide=null;}
         else if(previousSide!=sharing.MacLeft){previousSide=sharing.MacLeft;ui.Displays(sharing.MacLeft);}
         ui.Swap.IsEnabled=sharing?.CanSwap==true;
-        bool active=sharing?.Active==true,ready=sharing?.Ready==true;
+        bool active=AnyControl,ready=sharing?.Ready==true;
         ui.ControlMac.IsEnabled=ready || active;
         ui.ControlMac.Content=active?"Return control":"Control Mac";
         ui.InputState.Text=ready?"Ready":ui.InputSwitch.IsChecked==true?"Waiting":"Off";

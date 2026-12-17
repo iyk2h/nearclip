@@ -234,7 +234,7 @@ sealed class Wire : IDisposable
         if(other.device!=peer.Remote) throw new CryptographicException();
         cipher=new(peer.Key,me,other);
         await Write(cipher.Seal(new(){["kind"]="ready",["clock"]=clock,
-            ["features"]=new JsonArray("files-v1","mouse-v1","keyboard-v1","finder-drag-v1","browser-keyboard-v1","remote-secure-keyboard-v1")}),ct);
+            ["features"]=new JsonArray("windows-keys-v1","files-v1","mouse-v1","keyboard-v1","finder-drag-v1","browser-keyboard-v1","remote-secure-keyboard-v1")}),ct);
         var ready=cipher.Open(await Read(ct,16384));
         if(ready.Str("kind")!="ready") throw new InvalidDataException();
         return ready;
