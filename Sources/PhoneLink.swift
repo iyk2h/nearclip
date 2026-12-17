@@ -65,7 +65,12 @@ final class PhoneEditor: NSTextView {
     override func insertText(_ value: Any, replacementRange: NSRange) {
         guard !clearing else { return }
         let text = (value as? NSAttributedString)?.string ?? (value as? String ?? "")
-        clearBuffer()
+        clearing = true
+        super.insertText("", replacementRange: replacementRange)
+        string = ""
+        setSelectedRange(NSRange(location: 0, length: 0))
+        composing(false)
+        clearing = false
         commit(text)
     }
     private func clearBuffer() {
@@ -167,32 +172,22 @@ private final class PhonePad: NSPanel {
     private(set) var captured = false
     private var returnPoint: CGPoint?
     var speed = 1.0
+    private enum ScrollAxis { case none, vertical, horizontal }
     private var movement = PhoneMovement()
     private var scrollAccX = 0.0, scrollAccY = 0.0
+    private var scrollAxis: ScrollAxis = .none
+    private var lastScrollSent: TimeInterval = 0
+    private var keyMonitor: Any?
     private let editor = PhoneEditor(frame:.zero)
     private var previous: NSRunningApplication?
     override var canBecomeKey: Bool { true }
-    private let hint = NSTextField(labelWithString: "")
     func arm() {
         guard let screen = NSScreen.main, let view = contentView else { return }
         let rect = screen.visibleFrame
-        setFrame(CGRect(x:rect.midX-160,y:rect.maxY-34,width:320,height:30),display:true)
+        setFrame(CGRect(x: rect.midX - 2, y: rect.maxY - 4, width: 4, height: 4), display: true)
         isOpaque = false
         backgroundColor = .clear
-        let hud = NSVisualEffectView(frame: view.bounds)
-        hud.material = .hudWindow
-        hud.state = .active
-        hud.wantsLayer = true
-        hud.layer?.cornerRadius = 15
-        hud.layer?.masksToBounds = true
-        hud.autoresizingMask = [.width, .height]
-        view.addSubview(hud)
-        hint.frame = CGRect(x: 12, y: 5, width: view.bounds.width - 24, height: 20)
-        hint.alignment = .center
-        hint.font = .systemFont(ofSize: 12, weight: .medium)
-        hint.textColor = .labelColor
-        hint.stringValue = ui("Move here to control Android")
-        hud.addSubview(hint)
+        hasShadow = false
         editor.frame = view.bounds
         editor.isRichText = false; editor.drawsBackground = false
         editor.isAutomaticSpellingCorrectionEnabled = false
@@ -200,14 +195,15 @@ private final class PhonePad: NSPanel {
         editor.isAutomaticQuoteSubstitutionEnabled = false
         editor.isAutomaticDashSubstitutionEnabled = false
         editor.allowsUndo = false
+        editor.textColor = .clear
         editor.insertionPointColor = .clear
-        editor.font = .systemFont(ofSize: 15)
-        editor.alignment = .center
+        editor.markedTextAttributes = [.foregroundColor: NSColor.clear, .backgroundColor: NSColor.clear]
+        editor.selectedTextAttributes = [.foregroundColor: NSColor.clear, .backgroundColor: NSColor.clear]
+        editor.font = .systemFont(ofSize: 12)
         editor.emit = { [weak self] event in
             guard let self, self.captured else { return }
             self.send(event)
         }
-        editor.composing = { [weak self] composing in self?.hint.isHidden = composing }
         view.addSubview(editor)
         level = .floating; hidesOnDeactivate = false; acceptsMouseMovedEvents = true
         collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
@@ -215,10 +211,12 @@ private final class PhonePad: NSPanel {
     @discardableResult func capture(explicit: Bool) -> Bool {
         if captured { return true }
         guard NSEvent.pressedMouseButtons == 0, let main = NSScreen.screens.first, take() else { return false }
+        editor.finish(discard: true)
         previous = NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps:true)
         makeKeyAndOrderFront(nil)
         guard isKeyWindow, makeFirstResponder(editor) else { releaseInput(); return false }
+        editor.inputContext?.activate()
         // Route clicks to this panel even when entered from the device list.
         let original = CGEvent(source:nil)?.location
         let target = CGPoint(x:frame.midX,y:main.frame.maxY-frame.midY)
@@ -229,19 +227,21 @@ private final class PhonePad: NSPanel {
         }
         returnPoint = explicit ? original : nil
         movement = PhoneMovement()
-        scrollAccX = 0; scrollAccY = 0
+        scrollAccX = 0; scrollAccY = 0; scrollAxis = .none; lastScrollSent = 0
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            self?.interceptKeyDown(event) ?? event
+        }
         captured = true; NSCursor.hide()
-        hint.stringValue = ui("Android · Esc · ⌘1 Home · ⌘2 Apps")
         send("enter")
         return captured
     }
     override func resignKey() { super.resignKey(); relinquish() }
     func relinquish(restore: Bool = false) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor); self.keyMonitor = nil }
         guard captured else { return }
         editor.finish(discard: !restore)
         captured = false
         CGAssociateMouseAndMouseCursorPosition(1); NSCursor.unhide()
-        hint.stringValue = ui("Move here to control Android")
         releaseInput(); send("exit")
         if restore {
             if let returnPoint { CGWarpMouseCursorPosition(returnPoint) }
@@ -276,6 +276,47 @@ private final class PhonePad: NSPanel {
             send("text " + chunk.base64EncodedString())
         }
     }
+    private func interceptKeyDown(_ event: NSEvent) -> NSEvent? {
+        guard captured else { return event }
+        if event.keyCode == 53 { relinquish(restore: true); return nil }
+        let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if event.keyCode == 116 { editor.finish(); send("scroll 240"); return nil }
+        if event.keyCode == 121 { editor.finish(); send("scroll -240"); return nil }
+        if (event.keyCode == 36 || event.keyCode == 76) && mods == .shift {
+            editor.finish(); send("newline"); return nil
+        }
+        if mods.contains(.option) && !mods.contains(.command) && !mods.contains(.control) {
+            switch event.keyCode {
+            case 51: editor.finish(); send("key wdel")
+            case 123: editor.finish(); send(mods.contains(.shift) ? "key swleft" : "key wleft")
+            case 124: editor.finish(); send(mods.contains(.shift) ? "key swright" : "key wright")
+            default: break
+            }
+            return nil
+        }
+        if mods.contains(.command) && !mods.contains(.control) && !mods.contains(.option) {
+            switch event.keyCode {
+            case 18, 4: editor.finish(); send("nav home")
+            case 19: editor.finish(); send("nav recents")
+            case 20: editor.finish(); send("nav notifications")
+            case 21: editor.finish(); send("nav quicksettings")
+            case 33: editor.finish(); send("back")
+            case 51: editor.finish(); send("key ldel")
+            case 123: editor.finish(); send(mods.contains(.shift) ? "key shome" : "key lhome")
+            case 124: editor.finish(); send(mods.contains(.shift) ? "key send" : "key lend")
+            case 126: editor.finish(); send(mods.contains(.shift) ? "key sdocstart" : "key docstart")
+            case 125: editor.finish(); send(mods.contains(.shift) ? "key sdocend" : "key docend")
+            case 0: editor.finish(); send("edit selectAll")
+            case 8: editor.finish(); send("edit copy")
+            case 7: editor.finish(); send("edit cut")
+            case 9: editor.finish(); pasteFromMacOrAndroid()
+            case 6: editor.finish(); send(mods.contains(.shift) ? "edit redo" : "edit undo")
+            default: break
+            }
+            return nil
+        }
+        return event
+    }
     override func sendEvent(_ event: NSEvent) {
         guard captured else { super.sendEvent(event); return }
         switch event.type {
@@ -285,53 +326,47 @@ private final class PhonePad: NSPanel {
         case .leftMouseUp: send("up")
         case .rightMouseDown: editor.finish(); send("back")
         case .scrollWheel:
+            guard event.momentumPhase.isEmpty else { return }
+            if event.phase == .began {
+                scrollAxis = .none; scrollAccX = 0; scrollAccY = 0
+            }
             let factor = event.hasPreciseScrollingDeltas ? 1.0 : 12.0
             scrollAccY += event.scrollingDeltaY * factor
             scrollAccX += event.scrollingDeltaX * factor
-            let iy = Int(scrollAccY), ix = Int(scrollAccX)
-            if iy != 0 { scrollAccY -= Double(iy); send("scroll \(iy)") }
-            if ix != 0 { scrollAccX -= Double(ix); send("hscroll \(ix)") }
+            if scrollAxis == .none && (abs(scrollAccY) >= 8 || abs(scrollAccX) >= 8) {
+                scrollAxis = abs(scrollAccY) >= abs(scrollAccX) * 1.15 ? .vertical : .horizontal
+            }
+            let now = event.timestamp
+            let ended = event.phase == .ended || event.phase == .cancelled
+            if scrollAxis == .vertical {
+                let threshold = ended ? 6.0 : 10.0
+                if abs(scrollAccY) >= threshold && (ended || now - lastScrollSent >= 0.075) {
+                    send("scroll \(Int(scrollAccY))")
+                    scrollAccX = 0; scrollAccY = 0; lastScrollSent = now
+                }
+            } else if scrollAxis == .horizontal {
+                let threshold = ended ? 6.0 : 10.0
+                if abs(scrollAccX) >= threshold && (ended || now - lastScrollSent >= 0.075) {
+                    send("hscroll \(Int(scrollAccX))")
+                    scrollAccX = 0; scrollAccY = 0; lastScrollSent = now
+                }
+            } else if ended {
+                if abs(scrollAccY) >= 6 || abs(scrollAccX) >= 6 {
+                    if abs(scrollAccY) >= abs(scrollAccX) { send("scroll \(Int(scrollAccY))") }
+                    else { send("hscroll \(Int(scrollAccX))") }
+                }
+                scrollAccX = 0; scrollAccY = 0
+            }
+            if ended {
+                scrollAxis = .none; scrollAccX = 0; scrollAccY = 0
+            }
         case .keyDown:
             if event.keyCode == 53 { relinquish(restore:true); return }
-            let mods = event.modifierFlags.intersection([.command, .control, .option, .shift])
-            if event.keyCode == 116 { editor.finish(); send("scroll 240"); return }
-            if event.keyCode == 121 { editor.finish(); send("scroll -240"); return }
-            if (event.keyCode == 36 || event.keyCode == 76) && mods == .shift {
-                editor.finish(); send("newline"); return
-            }
-            if mods.contains(.option) && !mods.contains(.command) && !mods.contains(.control) {
-                switch event.keyCode {
-                case 51: editor.finish(); send("key wdel")
-                case 123: editor.finish(); send(mods.contains(.shift) ? "key swleft" : "key wleft")
-                case 124: editor.finish(); send(mods.contains(.shift) ? "key swright" : "key wright")
-                default: break
-                }
-                return
-            }
-            if mods.contains(.command) && !mods.contains(.control) && !mods.contains(.option) {
-                switch event.keyCode {
-                case 18, 4: editor.finish(); send("nav home")
-                case 19: editor.finish(); send("nav recents")
-                case 20: editor.finish(); send("nav notifications")
-                case 21: editor.finish(); send("nav quicksettings")
-                case 33: editor.finish(); send("back")
-                case 51: editor.finish(); send("key ldel")
-                case 123: editor.finish(); send(mods.contains(.shift) ? "key shome" : "key lhome")
-                case 124: editor.finish(); send(mods.contains(.shift) ? "key send" : "key lend")
-                case 126: editor.finish(); send(mods.contains(.shift) ? "key sdocstart" : "key docstart")
-                case 125: editor.finish(); send(mods.contains(.shift) ? "key sdocend" : "key docend")
-                case 0: editor.finish(); send("edit selectAll")
-                case 8: editor.finish(); send("edit copy")
-                case 7: editor.finish(); send("edit cut")
-                case 9: editor.finish(); pasteFromMacOrAndroid()
-                case 6: editor.finish(); send(mods.contains(.shift) ? "edit redo" : "edit undo")
-                default: break
-                }
-                return
-            }
-            guard mods.intersection([.command,.control,.option]).isEmpty else { return }
-            editor.interpretKeyEvents([event])
-        case .keyUp,.flagsChanged,.rightMouseUp: break
+            let mods = event.modifierFlags.intersection([.command, .control, .option])
+            guard mods.isEmpty else { return }
+            editor.keyDown(with: event)
+        case .keyUp, .flagsChanged: super.sendEvent(event)
+        case .rightMouseUp: break
         default: super.sendEvent(event)
         }
     }
@@ -413,15 +448,34 @@ final class PhoneLink: NSObject, NSWindowDelegate {
             onChange()
             return
         }
-        let w = NSWindow(contentRect:.init(x:0,y:0,width:420,height:442),styleMask:[.titled,.closable],backing:.buffered,defer:false)
+        let w = NSWindow(contentRect:.init(x:0,y:0,width:320,height:370),styleMask:[.titled,.closable],backing:.buffered,defer:false)
         w.title = ui("Connect Android"); w.isReleasedWhenClosed=false; w.sharingType = .none
+        let title = NSTextField(labelWithString: ui("Connect Android"))
+        title.font = .systemFont(ofSize: 16, weight: .semibold)
+        title.alignment = .center
+        title.frame = .init(x: 24, y: 326, width: 272, height: 22)
         let label = NSTextField(wrappingLabelWithString:ui("Scan with NearClip on your phone. This code expires in two minutes."))
-        label.frame = .init(x:26,y:370,width:368,height:50); label.alignment = .center
-        let view = NSImageView(frame:.init(x:0,y:0,width:420,height:360))
-        view.wantsLayer = true; view.layer?.backgroundColor=NSColor.white.cgColor
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = .secondaryLabelColor
+        label.frame = .init(x:24,y:284,width:272,height:38); label.alignment = .center
+        let card = NSView(frame: .init(x: 50, y: 48, width: 220, height: 220))
+        card.wantsLayer = true
+        card.layer?.backgroundColor = NSColor.white.cgColor
+        card.layer?.cornerRadius = 16
+        card.layer?.borderColor = NSColor.separatorColor.cgColor
+        card.layer?.borderWidth = 1
+        card.layer?.masksToBounds = true
+        let view = NSImageView(frame: .init(x: 16, y: 16, width: 188, height: 188))
+        view.imageScaling = .scaleProportionallyUpOrDown
         let rep = NSCIImageRep(ciImage:image); let icon = NSImage(size:rep.size); icon.addRepresentation(rep)
         view.image = icon
-        w.contentView?.addSubview(label); w.contentView?.addSubview(view)
+        card.addSubview(view)
+        let footer = NSTextField(labelWithString: ui("Android · ⌃⌥3 to switch"))
+        footer.font = .systemFont(ofSize: 11)
+        footer.textColor = .tertiaryLabelColor
+        footer.alignment = .center
+        footer.frame = .init(x: 24, y: 18, width: 272, height: 16)
+        w.contentView?.addSubview(title); w.contentView?.addSubview(label); w.contentView?.addSubview(card); w.contentView?.addSubview(footer)
         invitation = w; w.delegate=self; w.center(); NSApp.activate(ignoringOtherApps:true); w.makeKeyAndOrderFront(nil)
     }
     func windowWillClose(_ notification: Notification) { if notification.object as? NSWindow === invitation { stop() } }

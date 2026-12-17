@@ -139,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private let phoneShortcut = PhoneShortcut()
     private let phoneHint = NSTextField(labelWithString:"")
     private let phoneSpeedValue = NSTextField(labelWithString:"")
-    private var phoneControlRow: NSStackView!
+    private var phoneControlRow: NSView!
     private func syncPhoneShortcut() {
         let conflict = ShortcutAction.allCases.contains { mouse.bindings[$0] == InputChord(code:20, flags:0xC0000) }
         phoneShortcut.enable(phone.connected && !conflict && !preview)
@@ -915,6 +915,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func updateStatusBarIcon() {
         guard let button = statusItem?.button else { return }
+        if enabled && controllingPhone && progressPercent == nil {
+            let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .semibold, scale: .medium)
+                .applying(.init(paletteColors: [.systemTeal]))
+            let activeImage = (NSImage(systemSymbolName: "iphone.radiowaves.left.and.right", accessibilityDescription: "NearClip")
+                ?? NSImage(systemSymbolName: "cursorarrow.motionlines", accessibilityDescription: "NearClip"))?
+                .withSymbolConfiguration(config)
+            activeImage?.isTemplate = false
+            idleIcon = activeImage
+            button.image = activeImage
+            button.appearsDisabled = false
+            return
+        }
         let symbolName: String
         let dimmed: Bool
         if !enabled {
@@ -1023,46 +1035,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let heading = row([flexible(statusSummary), settingsButton])
 
         cancelButton = button(ui("Stop Searching"), action: #selector(cancelDiscovery))
-        cancelButton.controlSize = .regular
+        cancelButton.controlSize = .small
+        let searchAgainButton = button(ui("Search Again"), action: #selector(searchAgain))
+        searchAgainButton.controlSize = .small
         addressButton = button(ui("Connect by Address…"), action: #selector(connectAddress))
+        addressButton.controlSize = .small
         localAddress.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         localAddress.isSelectable = true; _ = flexible(localAddress)
         copyAddressButton = button(ui("Copy Address"), action: #selector(copyAddress))
+        copyAddressButton.controlSize = .small
         copyAddressButton.isEnabled = false; localAddress.setAccessibilityLabel(ui("Connection address for this Mac"))
         deviceList = DeviceList(); deviceList.orientation = .vertical; deviceList.alignment = .leading; deviceList.spacing = 0
         let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.autohidesScrollers = true
         scroll.drawsBackground = false; scroll.documentView = deviceList
+        scroll.wantsLayer = true; scroll.layer?.cornerRadius = 8
+        scroll.layer?.borderWidth = 0.5; scroll.layer?.borderColor = NSColor.separatorColor.cgColor
         deviceList.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             deviceList.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             deviceList.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
             deviceList.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: 116)
+            scroll.heightAnchor.constraint(equalToConstant: 104)
         ])
         advancedButton = button(ui("Connection Help"), action: #selector(toggleAdvanced))
         advancedButton.controlSize = .small
+        let permissionsButton = button(ui("Network Permissions"), action: #selector(networkSettings))
+        permissionsButton.controlSize = .small
         advancedView = column([
             label(ui("Allow Local Network access on both Macs.\nCompare the codes even when connecting by address."), size: 11, color: .secondaryLabelColor),
-            row([addressButton, button(ui("Network Permissions"), action: #selector(networkSettings)), flexible(NSView())])
+            row([addressButton, permissionsButton, flexible(NSView())])
         ], spacing: 8)
         advancedView.isHidden = true
         pairingHint.font = .systemFont(ofSize: 11); pairingHint.textColor = .secondaryLabelColor
         androidButton = button(ui("Android QR Code"), action: #selector(connectPhone))
+        androidButton.controlSize = .small
+        androidButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
+        androidButton.imagePosition = .imageLeading
         androidCode.imageScaling = .scaleProportionallyUpOrDown
         androidCode.setAccessibilityLabel(ui("Android QR Code"))
-        androidCode.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        androidCode.heightAnchor.constraint(equalToConstant: 180).isActive = true
+        androidCode.widthAnchor.constraint(equalToConstant: 156).isActive = true
+        androidCode.heightAnchor.constraint(equalToConstant: 156).isActive = true
+        let qrFrame = NSBox(); qrFrame.boxType = .custom; qrFrame.cornerRadius = 12
+        qrFrame.fillColor = .white; qrFrame.borderColor = .separatorColor; qrFrame.borderWidth = 0.5
+        qrFrame.contentView = androidCode
         let scanHint = NSTextField(wrappingLabelWithString: ui("Scan with NearClip on your phone. This code expires in two minutes."))
-        scanHint.preferredMaxLayoutWidth = 240
-        androidRow = row([androidCode, flexible(scanHint)])
+        scanHint.font = .systemFont(ofSize: 11); scanHint.textColor = .secondaryLabelColor
+        scanHint.preferredMaxLayoutWidth = 220
+        androidRow = row([qrFrame, flexible(scanHint)])
+        androidRow.alignment = .centerY
         androidRow.isHidden = true
-        discoveryView = column([
-            row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, button(ui("Search Again"), action: #selector(searchAgain))]),
+        discoveryView = panel(column([
+            row([flexible(label(ui("Nearby computers"), size: 13, weight: .semibold)), cancelButton, searchAgainButton]),
             scroll,
             row([localAddress, copyAddressButton]),
             pairingHint,
             row([advancedButton, flexible(NSView()), androidButton]), androidRow, advancedView
-        ], spacing: 10)
+        ], spacing: 10))
         peerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         peerLabel.lineBreakMode = .byTruncatingTail
         peerDetail.font = .systemFont(ofSize: 11); peerDetail.textColor = .secondaryLabelColor
@@ -1245,12 +1273,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phoneScreen.setAccessibilityLabel(ui("Display"))
         phoneSide.setAccessibilityLabel(ui("Android edge"))
         NotificationCenter.default.addObserver(self,selector:#selector(refreshPhoneDisplays),name:NSApplication.didChangeScreenParametersNotification,object:nil)
-        phoneControlRow = column([
-            row([symbol("smartphone", size:18), flexible(phoneHint),
-                 button(ui("Control Android"), action:#selector(controlAndroid))]),
-            row([label(ui("Middle third of edge"),size:12),flexible(NSView()),flexible(phoneScreen),phoneSide]),
-            row([label(ui("Pointer speed"), size:12), flexible(speed), phoneSpeedValue])
-        ], spacing:6)
+        let phoneControlBtn = button(ui("Control Android"), action:#selector(controlAndroid))
+        phoneControlBtn.controlSize = .small
+        phoneControlBtn.bezelColor = .controlAccentColor
+        let phoneDisconnectBtn = button(ui("Disconnect"), action:#selector(connectPhone))
+        phoneDisconnectBtn.controlSize = .small
+        phoneScreen.controlSize = .small
+        phoneSide.controlSize = .small
+        phoneHint.font = .systemFont(ofSize: 11)
+        phoneHint.textColor = .secondaryLabelColor
+        let phoneShortcutsSummary = label(ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · ⌘[ Back · ⌘V Paste · Esc Return"), size: 11, color: .tertiaryLabelColor)
+        phoneShortcutsSummary.maximumNumberOfLines = 2
+        phoneControlRow = panel(column([
+            row([symbol("smartphone", size: 20), flexible(column([label("Android", size: 13, weight: .semibold), phoneHint], spacing: 2)),
+                 phoneControlBtn, phoneDisconnectBtn]),
+            row([label(ui("Middle third of edge"), size: 12, color: .secondaryLabelColor), flexible(NSView()), phoneScreen, phoneSide]),
+            row([label(ui("Pointer speed"), size: 12, color: .secondaryLabelColor), flexible(speed), phoneSpeedValue]),
+            phoneShortcutsSummary
+        ], spacing: 8))
         phoneControlRow.isHidden = true
         bodyContent = column([phoneControlRow, column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
         bodyScroll = NSScrollView(); bodyScroll.drawsBackground = false
@@ -1311,8 +1351,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             NSLayoutConstraint.activate(buttons.dropFirst().map { $0.widthAnchor.constraint(equalTo: first.widthAnchor) })
         }
         mappingPicker.target = self; mappingPicker.action = #selector(changeMapping)
+        mappingPicker.controlSize = .small
         mappingLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-        return column([heading, panel(list), mappingLabel, mappingPicker], spacing: 6)
+        let mappingRow = row([flexible(mappingLabel), mappingPicker])
+        let androidPairs: [(String, String)] = [
+            (ui("Switch / Return"), "⌃⌥3 · Esc"),
+            (ui("Nav & Clipboard"), "⌘1–4 · ⌘[ · ⌘A / ⌘C / ⌘X / ⌘V / ⌘Z"),
+            (ui("Word & Line"), "⌥←→ / ⌥⌫ · ⌘←→ / ⌘⌫")
+        ]
+        let androidRows = androidPairs.map { title, keys in
+            let k = label(keys, size: 11, color: .secondaryLabelColor)
+            k.font = .monospacedSystemFont(ofSize: 11, weight: .medium)
+            k.setContentHuggingPriority(.required, for: .horizontal)
+            let line = row([flexible(label(title, size: 11)), k])
+            line.heightAnchor.constraint(greaterThanOrEqualToConstant: 18).isActive = true
+            return line
+        }
+        let androidTitle = label(ui("Android Shortcuts"), size: 12, weight: .semibold)
+        let combinedCard = panel(column([mappingRow, separator(), androidTitle] + androidRows, spacing: 5))
+        return column([heading, panel(list), combinedCard], spacing: 8)
     }
 
     private func applyBindings(_ bindings: InputBindings) {

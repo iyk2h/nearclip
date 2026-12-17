@@ -6,9 +6,11 @@ import android.content.*;
 import android.graphics.*;
 import android.os.*;
 import android.text.InputType;
+import android.util.Log;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.SurroundingText;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
@@ -207,7 +209,8 @@ public final class PhoneControl extends AccessibilityService {
     private WindowManager.LayoutParams pointerParams() {
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(
             dp(22), dp(22),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -239,12 +242,54 @@ public final class PhoneControl extends AccessibilityService {
         connection.sendKeyEvent(new KeyEvent(t, t + 10, KeyEvent.ACTION_UP, keyCode, 0, metaState));
     }
 
+    private void deleteBeforeCursor(InputMethod.AccessibilityInputConnection connection, boolean wholeLine, int ctrl, int shift) {
+        SurroundingText st = connection.getSurroundingText(wholeLine ? 1024 : 256, 0, 0);
+        if (st != null && st.getText() != null) {
+            CharSequence txt = st.getText();
+            int len = txt.length();
+            int s = Math.max(0, Math.min(len, st.getSelectionStart()));
+            int e = Math.max(0, Math.min(len, st.getSelectionEnd()));
+            int pos = Math.min(s, e);
+            int end = Math.max(s, e);
+            if (end > pos) {
+                sendKey(connection, KeyEvent.KEYCODE_DEL, 0);
+                return;
+            }
+            if (pos == 0) return;
+            if (wholeLine) {
+                int cut = pos;
+                while (cut > 0 && txt.charAt(cut - 1) != '\n') cut--;
+                int del = pos - cut;
+                if (del == 0) del = 1;
+                connection.deleteSurroundingText(del, 0);
+                return;
+            }
+            int cut = pos;
+            while (cut > 0 && Character.isWhitespace(txt.charAt(cut - 1)) && txt.charAt(cut - 1) != '\n') cut--;
+            if (cut == pos && cut > 0 && txt.charAt(cut - 1) == '\n') {
+                cut--;
+            } else {
+                while (cut > 0 && !Character.isWhitespace(txt.charAt(cut - 1))) cut--;
+            }
+            int del = pos - cut;
+            if (del > 0) connection.deleteSurroundingText(del, 0);
+            return;
+        }
+        if (wholeLine) {
+            sendKey(connection, KeyEvent.KEYCODE_MOVE_HOME, shift);
+            main.postDelayed(() -> sendKey(connection, KeyEvent.KEYCODE_DEL, 0), 25);
+        } else {
+            sendKey(connection, KeyEvent.KEYCODE_DEL, ctrl);
+        }
+    }
+
     private void handle(String event) {
         if (!connected || getSystemService(KeyguardManager.class).isKeyguardLocked()) { stop(); return; }
         Rect r = wm.getCurrentWindowMetrics().getBounds();
         int w = r.width(), h = r.height();
 
         if ("exit".equals(event)) {
+            Log.d("NearClip", "cmd=exit");
             if (pointer != null) {
                 try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
                 pointer = null;
@@ -254,6 +299,7 @@ public final class PhoneControl extends AccessibilityService {
         }
         if ("enter".equals(event)) {
             if (active) return;
+            Log.d("NearClip", "cmd=enter");
             x = w / 2f; y = h / 2f;
             View dot = new View(this) {
                 @Override protected void onDraw(Canvas c) {
@@ -303,15 +349,17 @@ public final class PhoneControl extends AccessibilityService {
                 double moved = Math.hypot(sx - x, sy - y);
                 long heldMs = SystemClock.uptimeMillis() - downAt;
                 int dur = moved < dp(6)
-                    ? (heldMs >= 420 ? (int) Math.min(Math.max(heldMs, 550), 900) : 45)
-                    : 220;
+                    ? (heldMs >= 420 ? (int) Math.min(Math.max(heldMs, 550), 900) : 40)
+                    : (int) Math.max(120, Math.min(320, (moved / getResources().getDisplayMetrics().density) * 0.8));
                 drag(sx, sy, x, y, dur);
             }
             break;
         case "back":
+            Log.d("NearClip", "cmd=back");
             performGlobalAction(GLOBAL_ACTION_BACK);
             break;
         case "nav":
+            Log.d("NearClip", "cmd=nav arg=" + arg);
             switch (arg) {
             case "home": performGlobalAction(GLOBAL_ACTION_HOME); break;
             case "recents": performGlobalAction(GLOBAL_ACTION_RECENTS); break;
@@ -321,35 +369,40 @@ public final class PhoneControl extends AccessibilityService {
             break;
         case "scroll": {
             long now = SystemClock.uptimeMillis();
-            if (now - scrollAt <= 95) return;
+            if (now - scrollAt <= 85) return;
             try {
                 int dy = Integer.parseInt(arg.trim());
                 int sign = Integer.signum(dy);
                 if (sign == 0) return;
                 scrollAt = now;
-                float dist = Math.max(h * 0.12f, Math.min(h * 0.34f, Math.abs(dy) * dp(5)));
+                float dist = Math.max(h * 0.08f, Math.min(h * 0.42f, Math.abs(dy) * dp(3.2f)));
                 float start = Math.max(h * 0.2f, Math.min(y, h * 0.8f));
                 float end = Math.max(dp(16), Math.min(h - dp(16), start + sign * dist));
-                drag(x, start, x, end, 110);
+                Log.d("NearClip", "cmd=scroll dy=" + dy + " dist=" + (int) dist);
+                drag(x, start, x, end, 95);
             } catch (NumberFormatException ignored) {}
             break;
         }
         case "hscroll": {
             long now = SystemClock.uptimeMillis();
-            if (now - hscrollAt <= 110) return;
+            if (now - hscrollAt <= 100) return;
             try {
                 int dx = Integer.parseInt(arg.trim());
                 int sign = Integer.signum(dx);
                 if (sign == 0) return;
                 hscrollAt = now;
-                float dist = Math.max(w * 0.16f, Math.min(w * 0.36f, Math.abs(dx) * dp(5)));
+                float dist = Math.max(w * 0.14f, Math.min(w * 0.48f, Math.abs(dx) * dp(3.5f)));
                 float start = Math.max(w * 0.15f, Math.min(x, w * 0.85f));
                 float end = Math.max(dp(16), Math.min(w - dp(16), start + sign * dist));
-                drag(start, y, end, y, 115);
+                Log.d("NearClip", "cmd=hscroll dx=" + dx + " dist=" + (int) dist);
+                drag(start, y, end, y, 105);
             } catch (NumberFormatException ignored) {}
             break;
         }
         case "delete": case "return": case "newline": case "text": case "edit": case "key": {
+            if ("edit".equals(cmd) || "key".equals(cmd)) {
+                Log.d("NearClip", "cmd=" + cmd + " arg=" + arg);
+            }
             InputMethod im = getInputMethod();
             EditorInfo field = im != null ? im.getCurrentInputEditorInfo() : null;
             InputMethod.AccessibilityInputConnection connection = im != null ? im.getCurrentInputConnection() : null;
@@ -434,11 +487,8 @@ public final class PhoneControl extends AccessibilityService {
                 case "tab": sendKey(connection, KeyEvent.KEYCODE_TAB, 0); break;
                 case "stab": sendKey(connection, KeyEvent.KEYCODE_TAB, shift); break;
                 case "fdel": sendKey(connection, KeyEvent.KEYCODE_FORWARD_DEL, 0); break;
-                case "wdel": sendKey(connection, KeyEvent.KEYCODE_DEL, ctrl); break;
-                case "ldel":
-                    sendKey(connection, KeyEvent.KEYCODE_MOVE_HOME, shift);
-                    sendKey(connection, KeyEvent.KEYCODE_DEL, 0);
-                    break;
+                case "wdel": deleteBeforeCursor(connection, false, ctrl, shift); break;
+                case "ldel": deleteBeforeCursor(connection, true, ctrl, shift); break;
                 }
             }
             break;

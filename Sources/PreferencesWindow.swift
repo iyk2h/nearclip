@@ -39,7 +39,7 @@ final class PreferencesWindow: NSWindow, NSToolbarDelegate {
             ])
             return scroll
         }
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 560, height: 340),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 500, height: 340),
                    styleMask: [.titled, .closable], backing: .buffered, defer: false)
         title = ui("NearClip Settings")
         isReleasedWhenClosed = false
@@ -92,7 +92,7 @@ final class PreferencesWindow: NSWindow, NSToolbarDelegate {
               let document = scroll.documentView else { return }
         document.layoutSubtreeIfNeeded()
         let contentHeight = min(540, max(240, ceil(document.fittingSize.height)))
-        let targetFrame = frameRect(forContentRect: NSRect(x: 0, y: 0, width: 560, height: contentHeight))
+        let targetFrame = frameRect(forContentRect: NSRect(x: 0, y: 0, width: 500, height: contentHeight))
         var next = frame
         if abs(next.height - targetFrame.height) > 1 || abs(next.width - targetFrame.width) > 1 {
             next.origin.y += next.height - targetFrame.height

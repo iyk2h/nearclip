@@ -485,9 +485,7 @@
 "Connect Android…" = "Android 연결…";
 "Connect Android" = "Android 연결";
 "Disconnect Android" = "Android 연결 해제";
-"Move here to control Android" = "여기로 이동해 Android 제어";
 "Android · Esc to return" = "Android · Esc로 복귀";
-"Android · Esc · ⌘1 Home · ⌘2 Apps" = "Android · Esc 복귀 · ⌘1 홈 · ⌘2 앱 전환";
 "Scan with NearClip on your phone. This code expires in two minutes." = "휴대폰의 NearClip으로 스캔하세요. 코드는 2분 동안 유효해요.";
 "Return control and resume sharing first." = "먼저 제어를 종료하고 공유를 재개해 주세요.";
 "Connect this Mac to a local network first." = "먼저 이 Mac을 로컬 네트워크에 연결해 주세요.";
@@ -506,3 +504,9 @@
 "Display" = "디스플레이";
 "Android edge" = "Android 전환 가장자리";
 "Middle third of edge" = "가장자리 중앙 ⅓";
+"Disconnect" = "연결 해제";
+"⌘1 Home · ⌘2 Apps · ⌘3 Alerts · ⌘[ Back · ⌘V Paste · Esc Return" = "⌘1 홈 · ⌘2 최근 앱 · ⌘3 알림 · ⌘[ 뒤로 · ⌘V 붙여넣기 · Esc 복귀";
+"Android Shortcuts" = "Android 제어 단축키";
+"Switch / Return" = "전환 · 복귀";
+"Nav & Clipboard" = "이동 · 클립보드 · 실행 취소";
+"Word & Line" = "단어 · 줄 단위 이동/삭제";
