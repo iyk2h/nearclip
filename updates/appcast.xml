@@ -7,25 +7,24 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <description>Signed NearClip beta updates for macOS.</description>
     <sparkle:bundleIdentifier>dev.nearclip.mac</sparkle:bundleIdentifier>
     <item>
-      <title>NearClip 0.4.4 · build 97 beta</title>
-      <pubDate>Thu, 17 Dec 2026 02:33:20 +0000</pubDate>
-      <sparkle:version>97</sparkle:version>
-      <sparkle:shortVersionString>0.4.4 (build 97)</sparkle:shortVersionString>
+      <title>NearClip 0.4.4 · build 98 beta</title>
+      <pubDate>Thu, 17 Dec 2026 03:20:12 +0000</pubDate>
+      <sparkle:version>98</sparkle:version>
+      <sparkle:shortVersionString>0.4.4 (build 98)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <description>## Mac 0.4.4 · build 97
+      <description>Add a Windows PC without interrupting your other connections.
 
-- The main window stays open after pairing so you can see connected computers and add the next one.
-- Keep your Macs and PCs connected. Pick a computer in the main window. For a Mac between two computers, set one on each side under Screen Layout and move through either edge. If several devices share an edge, select the one you want.
-- Set incoming keys for each computer in Preferences → Shortcuts. Windows Ctrl+C and Ctrl+V now work as Mac copy and paste with Windows Preview 8.
-- Choose Preferences → Privacy to share new clipboard items with all connected devices. This is off by default. When enabled, a copy received from one computer can reach the others.
-- If the dedicated input connection repeatedly fails, two updated Macs continue over the authenticated file and clipboard connection. Large transfers can affect pointer latency on this path.
-- New pairings offer mouse and keyboard sharing during confirmation. You can clear the checkbox. Existing choices are preserved.
+- Add Device now shows the address and remaining invitation time before you open Connection Help.
+- Search Again renews the invitation and refreshes discovery without reconnecting your paired computers or changing a working pairing port.
+- Discovery diagnostics record whether a PC signal arrived or the listener failed, without logging the PC name or address.
 
-Install on each Mac. Older single-device versions can require a one-time Keychain prompt and re-pairing of previously replaced devices. This beta is self-signed.</description>
-      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build97/NearClip-0.4.4-build97-macOS.zip" sparkle:edSignature="ITrvfS/I28wcyQ5MxYE5J738zA12kVBPpeoljJQCuwaTf7SDXKUEgH2JJHv8szPj/HzIIjbO73spry7OT+07DQ==" length="4270153" type="application/octet-stream"></enclosure>
+On Windows, update to Preview 11 from Preferences. Keep the Windows main window open, choose your Mac there and compare the six digits on both screens. If discovery is restricted, use the address shown on your Mac.
+
+This is a locally signed beta for macOS 13 or later. It is not notarized.</description>
+      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build98/NearClip-0.4.4-build98-macOS.zip" sparkle:edSignature="dwPaICN/3liGEKay6nAjXwdjqNk4OqP4ZM62DFpjelPacq1WWq9SyU8H+nUCN1ikarpO6BgYqJRW7UrJaL/1DA==" length="4273904" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: 57SH5xkKQc8+2LRmRNG3+7gK2lgMQb5mTVBVhDdX3nLSYNqLt+ViXq7LtOAGMmV7dQ1eeXhMzM4KOzzIQeGCAQ==
-length: 2486
+edSignature: OzZeTr36Cc7DwNIn3XVUSO5MKP1ahQMgXTkFuoSlFD+J2t2474oLlgi3fBgyrM5Xo4DJu3a1y7Tf2SgYS/tPCQ==
+length: 2024
 -->
