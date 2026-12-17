@@ -36,7 +36,7 @@ jobs:
           path: screens/*.png
           if-no-files-found: error
       - name: Exercise the production dashboard
-        run: ./scripts/windows-ui-test.ps1 -Exe (Resolve-Path dist/NearClip.exe) -Preview 11
+        run: ./scripts/windows-ui-test.ps1 -Exe (Resolve-Path dist/NearClip.exe) -Preview 12
       - name: Verify running EXE replacement on Windows
         shell: pwsh
         run: |

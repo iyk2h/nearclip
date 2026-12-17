@@ -1,10 +1,12 @@
-# NearClip for Windows · Preview 11
+# NearClip for Windows · Preview 12
 
 [Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build98/NearClip-0.4.4-build98-macOS.dmg)
 
 Run the unsigned, self-contained EXE as a standard user on Windows 10 or 11 x64. No installer or separate .NET download is required. Verify the SHA-256 against the release before running. In **Preferences**, turn on **Keep running in the system tray** to share after closing the window. Double-click the tray icon to reopen NearClip. Choose **Quit** to stop sharing.
 
 ## Updates
+
+Preview 12 can update while reconnecting to a saved Mac. On older versions, choose **Disconnect** in the tray menu before checking for updates if the Mac is offline. This keeps your pairing.
 
 If you have Preview 1, 2 or 3, close it and replace it once using the download link above. Start NearClip from a folder you can write to. Keep the EXE on your local drive.
 
@@ -31,7 +33,7 @@ While searching, Windows broadcasts its computer name and a temporary ID on the 
 
 ## Troubleshooting
 
-In Preview 11, **Activity** shows how many Macs were discovered and how many replied directly. If a Mac appears without a LAN reply, select it on the PC to initiate pairing.
+In Preview 12, **Activity** shows how many Macs were discovered and how many replied directly. If a Mac appears without a LAN reply, select it on the PC to initiate pairing.
 
 Click **Activity** to see the connection stage, input state, and file progress. **Copy log** replaces the Windows clipboard. Logs stay in memory and omit typed characters, clipboard contents, filenames and pairing secrets. Check the log before sharing it.
 

@@ -36,6 +36,17 @@ static class Updates
     }
     public static async Task<ReleaseInfo> Check()
     {
+        for(int attempt=0;;attempt++){
+            try{return await ReadFeed();}
+            catch(Exception ex) when(attempt<2 && RetryFeed(ex)){
+                await Task.Delay(500 << attempt);
+            }
+        }
+    }
+    internal static bool RetryFeed(Exception ex)=>ex is OperationCanceledException or IOException
+        || ex is HttpRequestException h && (h.StatusCode==null || (int)h.StatusCode is 408 or 429 or >=500);
+    static async Task<ReleaseInfo> ReadFeed()
+    {
         using var timeout=new CancellationTokenSource(15000);
         using var r=await client.GetAsync(Feed+"?t="+DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             HttpCompletionOption.ResponseHeadersRead,timeout.Token);
