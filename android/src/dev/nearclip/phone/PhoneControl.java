@@ -34,7 +34,7 @@ public final class PhoneControl extends AccessibilityService {
     private Runnable scrollIdleEnd;
     private int reconnectAttempt;
     private Runnable reconnectTask;
-    private String connectedHost;
+    private String connectedHost, composedText = "";
     private float x, y, sx, sy;
     private long downAt, scrollAt, hscrollAt;
 
@@ -200,6 +200,7 @@ public final class PhoneControl extends AccessibilityService {
         connectedHost = null;
         active = false;
         held = false;
+        composedText = "";
         resetScrollState();
         if (pointer != null) {
             try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
@@ -466,6 +467,22 @@ public final class PhoneControl extends AccessibilityService {
         }, null);
     }
 
+    private void clearComposed(InputMethod.AccessibilityInputConnection connection) {
+        if (composedText.isEmpty()) return;
+        int len = composedText.length();
+        SurroundingText st = connection.getSurroundingText(len, 0, 0);
+        if (st != null && st.getText() != null) {
+            CharSequence t = st.getText();
+            int pos = Math.min(Math.max(0, st.getSelectionStart()), t.length());
+            if (pos >= len && t.subSequence(pos - len, pos).toString().equals(composedText)) {
+                connection.deleteSurroundingText(len, 0);
+            }
+        } else {
+            connection.deleteSurroundingText(len, 0);
+        }
+        composedText = "";
+    }
+
     private void handle(String event) {
         if (!connected || getSystemService(KeyguardManager.class).isKeyguardLocked()) { stop(); return; }
         Rect r = wm.getCurrentWindowMetrics().getBounds();
@@ -473,6 +490,7 @@ public final class PhoneControl extends AccessibilityService {
 
         if ("exit".equals(event)) {
             Log.d("NearClip", "cmd=exit");
+            composedText = "";
             resetScrollState();
             if (pointer != null) {
                 try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
@@ -525,6 +543,7 @@ public final class PhoneControl extends AccessibilityService {
             break;
         }
         case "down":
+            composedText = "";
             held = true; sx = x; sy = y; downAt = SystemClock.uptimeMillis();
             break;
         case "up":
@@ -540,10 +559,12 @@ public final class PhoneControl extends AccessibilityService {
             break;
         case "back":
             Log.d("NearClip", "cmd=back");
+            composedText = "";
             performGlobalAction(GLOBAL_ACTION_BACK);
             break;
         case "nav":
             Log.d("NearClip", "cmd=nav arg=" + arg);
+            composedText = "";
             switch (arg) {
             case "home": performGlobalAction(GLOBAL_ACTION_HOME); break;
             case "recents": performGlobalAction(GLOBAL_ACTION_RECENTS); break;
@@ -663,10 +684,13 @@ public final class PhoneControl extends AccessibilityService {
             int shift = KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
 
             if ("delete".equals(cmd)) {
+                composedText = "";
                 sendKey(connection, KeyEvent.KEYCODE_DEL, 0);
             } else if ("newline".equals(cmd)) {
+                composedText = "";
                 connection.commitText("\n", 1, null);
             } else if ("return".equals(cmd)) {
+                composedText = "";
                 int action = field.imeOptions & EditorInfo.IME_MASK_ACTION;
                 boolean multiLine = (field.inputType & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0;
                 if (!multiLine && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
@@ -677,18 +701,30 @@ public final class PhoneControl extends AccessibilityService {
             } else if ("text".equals(cmd)) {
                 try {
                     String decoded = new String(Base64.getDecoder().decode(arg), StandardCharsets.UTF_8);
-                    connection.commitText(decoded, 1, null);
+                    if (!composedText.isEmpty() && decoded.equals(composedText)) {
+                        composedText = "";
+                    } else {
+                        clearComposed(connection);
+                        connection.commitText(decoded, 1, null);
+                    }
                 } catch (IllegalArgumentException ignored) {}
             } else if ("compose".equals(cmd)) {
                 if (arg.isEmpty()) {
-                    connection.setComposingText("", 1);
+                    clearComposed(connection);
                 } else {
                     try {
                         String decoded = new String(Base64.getDecoder().decode(arg), StandardCharsets.UTF_8);
-                        connection.setComposingText(decoded, 1);
+                        if (!decoded.equals(composedText)) {
+                            clearComposed(connection);
+                            if (!decoded.isEmpty()) {
+                                connection.commitText(decoded, 1, null);
+                                composedText = decoded;
+                            }
+                        }
                     } catch (IllegalArgumentException ignored) {}
                 }
             } else if ("edit".equals(cmd)) {
+                composedText = "";
                 switch (arg) {
                 case "selectAll": connection.performContextMenuAction(android.R.id.selectAll); break;
                 case "copy": connection.performContextMenuAction(android.R.id.copy); break;
@@ -698,6 +734,7 @@ public final class PhoneControl extends AccessibilityService {
                 case "redo": sendKey(connection, KeyEvent.KEYCODE_Z, ctrl | shift); break;
                 }
             } else if ("key".equals(cmd)) {
+                composedText = "";
                 switch (arg) {
                 case "left": sendKey(connection, KeyEvent.KEYCODE_DPAD_LEFT, 0); break;
                 case "right": sendKey(connection, KeyEvent.KEYCODE_DPAD_RIGHT, 0); break;
