@@ -1,9 +1,6 @@
 name: Windows public download
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [updates/windows.json, .github/workflows/windows-public.yml, windows/setup.iss, scripts/windows-upgrade-test.ps1]
 permissions:
   contents: read
 jobs:

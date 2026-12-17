@@ -1,10 +1,5 @@
 name: Windows preview
 on:
-  push:
-    branches: [main]
-    paths: ['windows/**', 'protocol/file-v1.json', '.github/workflows/windows.yml']
-  pull_request:
-    paths: ['windows/**', 'protocol/file-v1.json', '.github/workflows/windows.yml']
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

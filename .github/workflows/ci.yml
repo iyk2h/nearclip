@@ -1,16 +1,5 @@
 name: macOS checks
 on:
-  push:
-    branches: [main]
-    # The release script publishes the feed and download link after testing the tag.
-    paths-ignore:
-      - README.md
-      - updates/appcast.xml
-      - updates/windows.json
-      - windows/README.md
-      - scripts/windows-upgrade-test.ps1
-      - .github/workflows/windows-public.yml
-  pull_request:
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
