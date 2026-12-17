@@ -64,7 +64,94 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
     private let phone = PhoneLink()
     private var phoneItem: NSMenuItem?
+    private let phoneScreen = NSPopUpButton()
+    private let phoneSide = NSPopUpButton()
+    private var phoneEdge = PhoneEdge.top
+    private var phoneFrame: CGRect?
+    private var phoneFrames: [CGRect] = []
+    private var phonePush = EdgePush()
+    private var phoneEntryPending = false
+    private var phoneMonitors: [Any] = []
+    @objc private func refreshPhoneDisplays() {
+        phonePush = EdgePush()
+        phoneFrame = nil
+        phoneScreen.removeAllItems()
+        let saved = UserDefaults.standard.string(forKey:"phoneDisplay")
+        let screens = NSScreen.screens
+        guard let main = screens.first else { return }
+        phoneFrames = screens.map { s in
+            CGRect(x:s.frame.minX,y:main.frame.maxY-s.frame.maxY,width:s.frame.width,height:s.frame.height)
+        }
+        for (i,screen) in screens.enumerated() {
+            phoneScreen.addItem(withTitle:"\(i+1) · \(screen.localizedName)")
+            if let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber {
+                phoneScreen.lastItem?.representedObject = number.stringValue
+                if number.stringValue == saved { phoneScreen.selectItem(at:i) }
+            }
+        }
+        if phoneScreen.indexOfSelectedItem < 0 { phoneScreen.selectItem(at:0) }
+        phoneFrame = phoneFrames[phoneScreen.indexOfSelectedItem]
+        phoneScreen.isHidden = screens.count == 1
+    }
+    @objc private func choosePhoneEdge(_ sender:NSPopUpButton) {
+        if sender === phoneScreen {
+            UserDefaults.standard.set(sender.selectedItem?.representedObject,forKey:"phoneDisplay")
+        } else if PhoneEdge.allCases.indices.contains(sender.indexOfSelectedItem) {
+            phoneEdge = PhoneEdge.allCases[sender.indexOfSelectedItem]
+            UserDefaults.standard.set(phoneEdge.rawValue,forKey:"phoneEdge")
+        }
+        refreshPhoneDisplays()
+    }
+    private func pushToPhone(_ point:CGPoint, _ dx:Double, _ dy:Double, _ now:Date) -> Bool {
+        guard phone.connected, !controllingPhone, !mouse.active, enabled, !awaitingWake,
+              let frame = phoneFrame,
+              let amount = phoneEdge.push(at:point,dx:dx,dy:dy,screen:frame,screens:phoneFrames) else {
+            phonePush = EdgePush(); return false
+        }
+        if !phoneEntryPending && phonePush.advance(delta:amount,at:now) >= 1 {
+            phoneEntryPending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.phoneEntryPending = false; self.phonePush = EdgePush()
+                guard self.phone.connected, !self.mouse.active, NSApp.modalWindow == nil,
+                      let location = CGEvent(source:nil)?.location,
+                      abs(location.x-point.x)<10, abs(location.y-point.y)<10 else { return }
+                _ = self.phone.control()
+            }
+        }
+        return true
+    }
+    private func syncPhoneMonitors() {
+        for monitor in phoneMonitors { NSEvent.removeMonitor(monitor) }
+        phoneMonitors.removeAll()
+        guard phone.connected else { return }
+        refreshPhoneDisplays()
+        // A phone-only session need not have a desktop event tap installed.
+        let observe: (NSEvent) -> Void = { [weak self] e in
+            guard let self, !self.mouse.enabled, !self.controllingPhone, NSEvent.pressedMouseButtons == 0,
+                  e.modifierFlags.intersection([.command,.control,.option,.shift]).isEmpty,
+                  let p = e.cgEvent?.location else { return }
+            _ = self.pushToPhone(p,e.deltaX,e.deltaY,Date())
+        }
+        if let monitor = NSEvent.addGlobalMonitorForEvents(matching:.mouseMoved,handler:observe) { phoneMonitors.append(monitor) }
+        if let monitor = NSEvent.addLocalMonitorForEvents(matching:.mouseMoved,handler:{ e in observe(e); return e }) { phoneMonitors.append(monitor) }
+    }
+    private let phoneShortcut = PhoneShortcut()
+    private let phoneHint = NSTextField(labelWithString:"")
+    private let phoneSpeedValue = NSTextField(labelWithString:"")
     private var phoneControlRow: NSStackView!
+    private func syncPhoneShortcut() {
+        let conflict = ShortcutAction.allCases.contains { mouse.bindings[$0] == InputChord(code:20, flags:0xC0000) }
+        phoneShortcut.enable(phone.connected && !conflict && !preview)
+        phoneHint.stringValue = phoneShortcut.registered ? ui("Android · ⌃⌥3 to switch") : ui("Android · Esc to return")
+        phoneControlMenu?.title = ui("Control Android") + (phoneShortcut.registered ? "  ⌃⌥3" : "")
+    }
+    @objc private func setPhoneSpeed(_ sender: NSSlider) {
+        let speed = PhoneMovement.clamp((sender.doubleValue * 20).rounded() / 20)
+        phone.speed = speed
+        phoneSpeedValue.stringValue = String(format:"%.2f×",speed)
+        if !preview { UserDefaults.standard.set(speed,forKey:"androidPointerSpeed") }
+    }
     private var phoneControlMenu: NSMenuItem?
     private var controllingPhone = false
     @objc private func controlAndroid() {
@@ -727,12 +814,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
         menu.addItem(computerMenu)
+        phoneShortcut.toggle = { [weak self] in
+            guard let self, self.phone.connected else { return }
+            if self.controllingPhone { self.phone.returnToMac() }
+            else if !self.mouse.active && NSApp.modalWindow == nil { self.controlAndroid() }
+        }
         phoneControlMenu = item(ui("Control Android"), #selector(controlAndroid), menu:menu)
         phoneControlMenu?.isHidden = true
         phoneItem = item(ui("Connect Android…"), #selector(connectPhone), menu:menu)
         phone.onFailure = { [weak self] in self?.alert(ui("Could not start Android pairing. Check your network and try again.")) }
         phone.onChange = { [weak self] in
             guard let self else { return }
+            self.syncPhoneShortcut()
+            self.syncPhoneMonitors()
             self.phoneControlMenu?.isHidden = !self.phone.connected
             self.phoneControlRow?.isHidden = !self.phone.connected
             self.updateStatusBarIcon()
@@ -1132,8 +1226,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             (ui("Connection"), panel(column([diagnostics, separator(), permissionsPane])))
         ])
         preferencesWindow.delegate = self
-        phoneControlRow = row([symbol("smartphone", size:18), flexible(label(ui("Android · Esc to return"), size:13)),
-                               button(ui("Control Android"), action:#selector(controlAndroid))])
+        let storedSpeed = preview ? 1.0 : (UserDefaults.standard.object(forKey:"androidPointerSpeed") as? Double ?? 1.0)
+        phone.speed = PhoneMovement.clamp(storedSpeed)
+        let speed = NSSlider(value:phone.speed, minValue:0.25, maxValue:3, target:self, action:#selector(setPhoneSpeed(_:)))
+        speed.isContinuous = true
+        speed.setAccessibilityLabel(ui("Android pointer speed"))
+        phoneSpeedValue.font = .monospacedDigitSystemFont(ofSize:12, weight:.regular)
+        phoneSpeedValue.stringValue = String(format:"%.2f×",phone.speed)
+        phoneEdge = PhoneEdge(rawValue:UserDefaults.standard.string(forKey:"phoneEdge") ?? "") ?? .top
+        phoneSide.addItems(withTitles:[ui("Top"),ui("Bottom"),ui("Left"),ui("Right"),ui("Off")])
+        phoneSide.selectItem(at:PhoneEdge.allCases.firstIndex(of:phoneEdge) ?? 0)
+        for picker in [phoneScreen,phoneSide] { picker.target = self; picker.action = #selector(choosePhoneEdge(_:)) }
+        phoneScreen.setAccessibilityLabel(ui("Display"))
+        phoneSide.setAccessibilityLabel(ui("Android edge"))
+        NotificationCenter.default.addObserver(self,selector:#selector(refreshPhoneDisplays),name:NSApplication.didChangeScreenParametersNotification,object:nil)
+        phoneControlRow = column([
+            row([symbol("smartphone", size:18), flexible(phoneHint),
+                 button(ui("Control Android"), action:#selector(controlAndroid))]),
+            row([label(ui("Middle third of edge"),size:12),flexible(NSView()),flexible(phoneScreen),phoneSide]),
+            row([label(ui("Pointer speed"), size:12), flexible(speed), phoneSpeedValue])
+        ], spacing:6)
         phoneControlRow.isHidden = true
         bodyContent = column([phoneControlRow, column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
         bodyScroll = NSScrollView(); bodyScroll.drawsBackground = false
@@ -1200,6 +1312,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
 
     private func applyBindings(_ bindings: InputBindings) {
         mouse.bindings = bindings
+        syncPhoneShortcut()
         if !preview, let data = try? JSONEncoder().encode(bindings) {
             UserDefaults.standard.set(data, forKey: InputBindings.preferenceKey)
         }
@@ -1219,8 +1332,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         dialog.informativeText = ui("Press a key with Control, Option, or Command. Press Esc to cancel.")
         dialog.addButton(withTitle: ui("Cancel"))
         if action.optional { dialog.addButton(withTitle: ui("Turn off this shortcut")) }
+        phoneShortcut.enable(false)
         mouse.suspend(.shortcutRecording)
-        defer { mouse.resume(.shortcutRecording) }
+        defer { mouse.resume(.shortcutRecording); syncPhoneShortcut() }
         var updated: InputBindings?
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, NSApp.modalWindow === dialog.window, event.window === dialog.window else { return event }
@@ -2119,6 +2233,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         while decision == nil && Date() < sheetLimit { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         require(decision == false && verificationAlert == nil && mouse.enabled && !mouse.active, "cancelling restores input readiness without granting a pairing")
         mouse.send = previousPairingSend
+        let editor = PhoneEditor(frame:NSRect(x:0,y:0,width:220,height:30))
+        var committed: [String] = []
+        editor.emit = { committed.append($0) }
+        let current = NSRange(location:NSNotFound,length:0)
+        for jamo in ["ㅎ","하","한"] {
+            editor.setMarkedText(jamo, selectedRange:NSRange(location:1,length:0), replacementRange:current)
+        }
+        require(committed.isEmpty, "Korean composition stays local until committed")
+        editor.insertText("한", replacementRange:current)
+        editor.setMarkedText("글", selectedRange:NSRange(location:1,length:0), replacementRange:current)
+        editor.finish()
+        editor.finish()
+        require(committed == ["text 7ZWc","text 6riA"], "Korean commits are normalized and the final syllable flushes once")
+        editor.setMarkedText("ㅎ", selectedRange:NSRange(location:1,length:0), replacementRange:current)
+        editor.finish(discard:true)
+        require(committed.count == 2, "disconnect discards partial composition")
         let selectedBeforePhone = code
         setPhoneControl(true)
         require(controllingPhone && !mouse.enabled && !mouse.active, "Android takes exclusive pointer control")
@@ -2418,6 +2548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             restoreInputChoice()
         }
         mouse.relayDestination = { [weak self] side in self?.relaySender(side) }
+        mouse.onPhoneEdge = { [weak self] p,dx,dy,now in self?.pushToPhone(p,dx,dy,now) ?? false }
         mouse.onOtherEdge = { [weak self] side in
             guard let self, self.sessions.count > 1 else { return }
             guard let node = self.topology.destination(on: side == .left ? .left : .right),

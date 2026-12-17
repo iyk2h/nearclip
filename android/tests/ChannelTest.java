@@ -20,8 +20,16 @@ final class ChannelTest {
         byte[] proof = System.in.readNBytes(32), frames = System.in.readAllBytes();
         var channel = session(proof);
         var input = stream(frames);
-        for(String event:List.of("ready","enter","move 17 -4","down","move -1 7","up","scroll 16","back","text 7ZWc","delete","return","exit","ping","enter","exit"))
+        for(String event:List.of("ready","enter","move 17 -4","down","move -1 7","up","scroll 16","back","text 7ZWc","text 6riA","delete","return","exit","ping","enter","exit"))
             if(!channel.read(input).equals(event)) throw new AssertionError(event);
+        var korean = new StringBuilder();
+        var repeat = session(proof);
+        var copy = stream(frames);
+        while (copy.available() > 0) {
+            String command = repeat.read(copy);
+            if (command.startsWith("text ")) korean.append(new String(Base64.getDecoder().decode(command.substring(5)), java.nio.charset.StandardCharsets.UTF_8));
+        }
+        if (!"한글".contentEquals(korean)) throw new AssertionError("Hangul");
         try { channel.read(stream(frames)); throw new AssertionError("replay"); }
         catch(AEADBadTagException expected) {}
         frames[4]^=1;

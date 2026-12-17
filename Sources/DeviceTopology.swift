@@ -26,3 +26,30 @@ struct DeviceTopology {
         }
     }
 }
+
+// Quartz coordinates. Reserve the middle third of the selected outside edge.
+enum PhoneEdge: String, CaseIterable {
+    case top, bottom, left, right, off
+    func push(at p: CGPoint, dx:Double, dy:Double, screen r:CGRect, screens:[CGRect]) -> Double? {
+        let distance, delta, offset, length: Double
+        let outside: CGPoint
+        switch self {
+        case .top, .bottom:
+            let top = self == .top
+            distance = top ? p.y-r.minY : r.maxY-p.y
+            delta = top ? -dy : dy
+            offset = abs(p.x-r.midX); length = r.width
+            outside = CGPoint(x:p.x,y:top ? r.minY-1 : r.maxY+1)
+        case .left, .right:
+            let left = self == .left
+            distance = left ? p.x-r.minX : r.maxX-p.x
+            delta = left ? -dx : dx
+            offset = abs(p.y-r.midY); length = r.height
+            outside = CGPoint(x:left ? r.minX-1 : r.maxX+1,y:p.y)
+        case .off: return nil
+        }
+        guard delta > 0, (-0.5...2).contains(distance), offset <= length/6,
+              !screens.contains(where: { $0.contains(outside) }) else { return nil }
+        return delta
+    }
+}

@@ -351,6 +351,7 @@ final class MouseSharing {
                                                   fraction: ScreenGeometry.fraction(position.y, in: rect))))
         return true
     }
+    var onPhoneEdge: ((CGPoint,Double,Double,Date) -> Bool)?
     var onOtherEdge: ((ScreenSide) -> Void)?
     var onEdgeProgress: ((CGPoint?, ScreenSide, Double) -> Void)?
     var onLayout: ((ScreenLayout) -> Void)?
@@ -949,6 +950,12 @@ final class MouseSharing {
             return false
         }
         pruneStaleLocalHeldKeys()
+        if mode == .local, !buttonsDown, localHeldKeys.isEmpty, flags == 0, now >= cooldown,
+           onPhoneEdge?(point,dx,dy,now) == true {
+            if edgePush.active { onEdgeProgress?(nil,side,0) }
+            edgePush = EdgePush()
+            return false
+        }
         if mode == .local, !buttonsDown, localHeldKeys.isEmpty, flags == 0, now >= cooldown,
            let onOtherEdge, ScreenGeometry.exit(at: point, deltaX: dx, side: side.opposite, displays: displays()) != nil {
             onOtherEdge(side.opposite)
