@@ -26,6 +26,13 @@ static class Checks
     public static int Run(bool render)
     {
         try{
+            Require(Home.SearchEligible(true,true,false,true) && Home.SearchEligible(true,false,false,false));
+            Require(!Home.SearchEligible(false,true,false,true) && !Home.SearchEligible(true,true,true,true)
+                && !Home.SearchEligible(true,false,false,true));
+            Require(Sharing.CaptureKey(0,20,0x120000)==44 && Sharing.CaptureKey(0,21,0x120000)=='S'
+                && Sharing.CaptureKey(0,23,0x130000)=='S');
+            Require(Sharing.CaptureKey(0,20,0x160000)==0 && Sharing.CaptureKey(1,20,0x120000)==0
+                && Sharing.CaptureKey(0,20,0x100000)==0 && Sharing.CaptureKey(0,22,0x120000)==0);
             Require(Sharing.Map(0).SequenceEqual(new[]{17,18,91}));
             Require(Sharing.Map(-1)==Sharing.Map(0) && Sharing.Map(6)==Sharing.Map(0));
             Require(Sharing.Maps.Select(m=>string.Join(",",m)).Distinct().Count()==6);
@@ -90,6 +97,10 @@ static class Checks
             Require(Desktop.KeysByCode[122]==112 && Desktop.CodeByKey[112]==122);
             Require(Desktop.KeysByCode[111]==123 && Desktop.CodeByKey[123]==111);
             Require(Codec.Group("00112233445566778899AABBCCDDEEFF")=="b81a21ad3033c702");
+            var nicIP=IPAddress.Parse("192.168.1.15");var mask=IPAddress.Parse("255.255.255.0");
+            Require(LanSearch.OnLink(nicIP,mask,IPAddress.Parse("192.168.1.18")));
+            Require(!LanSearch.OnLink(nicIP,mask,nicIP) && !LanSearch.OnLink(nicIP,mask,IPAddress.Parse("192.168.2.18"))
+                && !LanSearch.OnLink(nicIP,mask,IPAddress.IPv6Loopback));
             var ranked=MdnsBrowser.RankAddresses([
                 IPAddress.Parse("fe80::1"),
                 IPAddress.Parse("169.254.9.9"),

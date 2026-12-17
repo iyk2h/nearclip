@@ -523,10 +523,27 @@ static class LanSearch
         return [.. results.Values];
     }
 
-    public static async Task<DiscoveredMac[]> Find(CancellationToken ct)
+    internal static bool OnLink(IPAddress local,IPAddress mask,IPAddress target)
     {
-        var tasks = MdnsBrowser.ActiveIPv4Interfaces().Distinct()
-            .Select(ip => Probe(ip,IPAddress.Broadcast,ct));
+        if(local.Equals(target) || target.AddressFamily!=AddressFamily.InterNetwork || mask.Equals(IPAddress.Any))return false;
+        var a=local.GetAddressBytes();var b=target.GetAddressBytes();var m=mask.GetAddressBytes();
+        return b[0] is >0 and <224 && b[0]!=127 && Enumerable.Range(0,4).All(i=>(a[i]&m[i])==(b[i]&m[i]));
+    }
+
+    public static async Task<DiscoveredMac[]> Find(CancellationToken ct,string[] known)
+    {
+        var hosts=known.Select(h=>IPAddress.TryParse(h,out var ip)?ip:null).OfType<IPAddress>().Distinct().ToArray();
+        var routes=MdnsBrowser.ActiveIPv4Interfaces().Distinct().Select(ip=>(ip,IPAddress.Broadcast)).ToHashSet();
+        // Also contact previously paired LAN addresses when Wi-Fi filters broadcasts.
+        if(hosts.Length>0)try{
+            foreach(var nic in NetworkInterface.GetAllNetworkInterfaces())
+                foreach(var addr in nic.GetIPProperties().UnicastAddresses){
+                    if(!routes.Contains((addr.Address,IPAddress.Broadcast)))continue;
+                    foreach(var host in hosts)
+                        if(OnLink(addr.Address,addr.IPv4Mask,host))routes.Add((addr.Address,host));
+                }
+        }catch(NetworkInformationException){}
+        var tasks=routes.Select(route=>Probe(route.Item1,route.Item2,ct));
         return (await Task.WhenAll(tasks).ConfigureAwait(false)).SelectMany(x=>x).ToArray();
     }
 }

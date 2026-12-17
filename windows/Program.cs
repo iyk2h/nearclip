@@ -93,7 +93,7 @@ sealed partial class Home : Form
             try { File.Delete(tmp); } catch(IOException){} catch(UnauthorizedAccessException){}
         }
     }
-    async Task SelectMac(Peer? next)
+    async Task SelectMac(Peer? next, DiscoveredMac? invitation=null)
     {
         if(switching || transfer?.Busy==true || AnyControl || (running!=null && peer==null)){
             Log("Finish pairing or return control and finish transfers first.");return;
@@ -110,7 +110,14 @@ sealed partial class Home : Form
             Idle();RefreshUI();
         }catch{Log("Could not change the selected Mac.");return;}
         finally{switching=false;}
-        if(next==null){Reveal(false);await Discover(true);}
+        if(next==null){
+            Reveal(false);
+            if(invitation==null)await Discover(true);
+            else{
+                ui.Address.Text=MdnsBrowser.FormatEndpoint(invitation.Host,invitation.Port);
+                await Start(invitation.Device);
+            }
+        }
         else await Start();
     }
     async Task Start(Guid? expected=null)
