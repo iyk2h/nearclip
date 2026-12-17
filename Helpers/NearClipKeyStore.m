@@ -38,6 +38,8 @@ done:
     return valid;
 }
 
+#define MAX_KEYS_BYTES (64 * 32)
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (!authorizedParent()) return 77;
@@ -70,28 +72,27 @@ int main(int argc, const char *argv[]) {
             if (status == errSecItemNotFound) return 2;
             if (status == errSecSuccess && result && CFGetTypeID(result) == CFDataGetTypeID()) {
                 NSData *data = CFBridgingRelease(result);
-                if (data.length != 32) return 65;
-                unsigned char bytes[32];
-                memcpy(bytes, data.bytes, 32);
-                size_t written = check ? 32 : fwrite(bytes, 1, 32, stdout);
-                memset_s(bytes, sizeof(bytes), 0, sizeof(bytes));
-                if (!check && written != 32) return 74;
+                if (!data.length || data.length > MAX_KEYS_BYTES || data.length % 32) return 65;
+                if (!check && fwrite(data.bytes, 1, data.length, stdout) != data.length) return 74;
                 return 0;
             }
             if (result) CFRelease(result);
         } else {
-            unsigned char bytes[33] = {0};
+            unsigned char bytes[MAX_KEYS_BYTES + 1] = {0};
             size_t count = fread(bytes, 1, sizeof(bytes), stdin);
-            if (count != 32) return 65;
+            if (!count || count > MAX_KEYS_BYTES || count % 32) return 65;
             for (size_t i = 0; i < count; ++i) {
                 if (!((bytes[i] >= '0' && bytes[i] <= '9') || (bytes[i] >= 'A' && bytes[i] <= 'F'))) return 65;
             }
             NSMutableData *data = [NSMutableData dataWithBytes:bytes length:count];
             memset_s(bytes, sizeof(bytes), 0, sizeof(bytes));
-            OSStatus deleteStatus = SecItemDelete((__bridge CFDictionaryRef)query);
-            if (deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound) {
+            // Keep the existing key and its ACL intact if replacement fails.
+            status = SecItemUpdate((__bridge CFDictionaryRef)query,
+                (__bridge CFDictionaryRef)@{(__bridge id)kSecValueData: data});
+            if (status != errSecItemNotFound) {
                 memset_s(data.mutableBytes, data.length, 0, data.length);
-                fprintf(stderr, "Keychain status=%d\n", (int)deleteStatus);
+                if (status == errSecSuccess) return 0;
+                fprintf(stderr, "Keychain status=%d\n", (int)status);
                 return 1;
             }
             SecTrustedApplicationRef selfApp = NULL;

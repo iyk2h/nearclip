@@ -18,7 +18,7 @@ static class ScreenChecks
             png.Save(fs);
         }
         page.SetPair(false,"");
-        page.SearchNote.Text="On the Mac, open NearClip and choose Pair Another Mac…";
+        page.SearchNote.Text="On the Mac, open NearClip and choose Add Device…";
         Save("pair");
         page.SetPair(true,"MacBook Pro");
         page.Status.Text="Connected";page.Mark.Text="\uE73E";

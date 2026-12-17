@@ -129,6 +129,7 @@ func clipboardTests() throws {
 }
 
 func networkTests() throws {
+    try multiComputerTests()
     let code = try PairCode.create()
     let idA = UUID().uuidString, idB = UUID().uuidString
     let a = try LocalTransport(code: code, device: idA, name: "Integration A", discovery: false)
@@ -418,4 +419,44 @@ struct TestMain {
             fputs("\(error.localizedDescription)\n", stderr); exit(1)
         }
     }
+}
+
+func multiComputerTests() throws {
+    let codes = try (0..<3).map { _ in try PairCode.create() }
+    try Check.that(try PairingKeys.decode(Data(PairCode.normalize(codes[0]).utf8)) == [codes[0]], "legacy single pairing is retained")
+    try Check.that(try PairingKeys.decode(PairingKeys.encode(codes)) == codes, "three independent keys survive a restart")
+    try Check.rejects("reject truncated pairing list") { _ = try PairingKeys.decode(PairingKeys.encode(codes).dropLast()) }
+    try Check.rejects("reject duplicate pairing keys") { _ = try PairingKeys.encode([codes[0], codes[0]]) }
+    let hub = UUID().uuidString
+    let locals = try codes.map { try LocalTransport(code: $0, device: hub, name: "Hub", discovery: false) }
+    let clients = try codes.map { try LocalTransport(code: $0, device: UUID().uuidString, name: "Peer", discovery: false) }
+    defer { (locals + clients).forEach { $0.stop() } }
+    var incoming: [Int] = [], outgoing: [Int] = []
+    for i in codes.indices {
+        let local = locals[i], remote = clients[i]
+        local.expectedPeerDevice = remote.device
+        local.selected = i == 0
+        local.onClip = { _ in incoming.append(i) }
+        remote.onClip = { _ in outgoing.append(i) }
+        local.onListening = { port in remote.connectLoopback(port: port, expected: hub) }
+        remote.start(); local.start()
+    }
+    let limit = Date().addingTimeInterval(6)
+    while (locals + clients).contains(where: { $0.peerCount != 1 }) && Date() < limit {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    let connections = locals.compactMap { $0.currentPeers.first?.connection }
+    try Check.that(connections.count == 3, "three independent authenticated connections coexist on one Mac")
+    for selected in codes.indices {
+        for i in codes.indices {
+            locals[i].selected = i == selected
+            for side in [locals[i], clients[i]] {
+                side.send(ClipMessage(id: UUID(), stamp: ClipStamp(counter: UInt64(selected+1), device: side.device),
+                    payload: ClipPayload(type: "public.utf8-plain-text", data: Data("fixture".utf8))))
+            }
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        try Check.that(incoming == Array(0...selected) && outgoing == incoming, "only selected computer exchanges clipboard data in either direction")
+    }
+    try Check.that(locals.compactMap { $0.currentPeers.first?.connection } == connections, "switches preserve all authenticated sockets")
 }

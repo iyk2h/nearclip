@@ -17,11 +17,13 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 ## Connect your computers
 
-Connect both computers to the same trusted local network. Wi-Fi and Ethernet can work together if the devices can reach each other. NearClip pairs one computer at a time. Confirming a new pair replaces the previous one.
+Connect both computers to the same trusted local network. Wi-Fi and Ethernet can work together if the devices can reach each other. Mac build 95 keeps multiple computers connected. Choose **Add Device…** to pair another computer, then use **Switch Device** in the menu bar. The checkmark shows which computer shares input, clipboard and files. Finish a file transfer and return control before switching.
+
+Each Mac keeps a separate screen layout and input permission for each pairing. If both Macs have several partners, select each other. Windows Preview 7 saves several Macs under **Switch Mac** in the tray and connects to one at a time. Earlier builds keep only the latest pairing.
 
 ### Mac + Windows
 
-1. On the Mac, open the NearClip menu and choose **Pair a Mac…** or **Pair Another Mac…**.
+1. On the Mac, open the NearClip menu and choose **Pair a Device…** or **Add Device…**.
 2. Keep the Windows pairing screen open. When the PC appears on the Mac, select the Mac on Windows. If it does not appear, click **Can’t see your Mac?** on the Mac. Enter the Mac’s local IPv4 address and the displayed port on Windows, then click **Pair**. The invitation expires after two minutes.
 3. Check that the six digits match and confirm on both screens. Enable **Clipboard** on Windows and try copying text in either direction.
 4. For pointer control, turn on **Mouse & Keyboard** on both computers. Move through the shared edge from the Mac. From Windows, click **Control Mac** and keep the control window in focus. Press **Esc** to return to Windows.

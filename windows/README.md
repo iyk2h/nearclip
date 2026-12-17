@@ -1,4 +1,4 @@
-# NearClip for Windows · Preview 6
+# NearClip for Windows · Preview 7
 
 [Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build94/NearClip-0.4.4-build94-macOS.dmg)
 
@@ -14,10 +14,10 @@ Preview 3 can find an update but fail to install it. In Preview 4 or later, open
 
 While searching, Windows broadcasts its computer name and a temporary ID on the LAN. The Mac responds with its name, device ID and pairing port only while pairing is open. Use a trusted network.
 
-1. Put the PC and Mac on the same trusted LAN. On the Mac, choose **Pair Another Mac…** in the NearClip menu. A successful pairing replaces the Mac's previous partner.
+1. Put the PC and Mac on the same trusted LAN. On the Mac, choose **Add Device…** in the NearClip menu. Mac build 95 keeps earlier pairings.
 2. Keep the Windows pairing screen open. With Mac build 94 and Windows Preview 6, the Mac lists the PC and Windows lists the Mac. Select the Mac on Windows. If it does not appear, click **Can't see your Mac?** on the Mac. Enter the displayed host and port in the Windows window and click **Pair** within two minutes. If the name does not resolve, use the Mac's LAN IP with the same port.
 3. Compare all six digits. Approve on both screens only if they match. Windows saves the pairing under your current Windows account.
-4. In Windows, select the features you want for this connection. Preview 5 restores these choices when you reconnect. To pair a different Mac, disconnect and click **Forget Mac…**.
+4. In Windows, select the features you want for this connection. Preview 5 restores these choices when you reconnect. In Preview 7, right-click the tray icon and choose **Switch Mac → Add Mac…** to save another Mac. Choose a saved Mac from the same menu to switch. Windows connects to one Mac at a time. To remove only the selected Mac, disconnect and choose **Forget Mac…**.
 
 ## Try it
 

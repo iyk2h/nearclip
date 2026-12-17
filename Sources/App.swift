@@ -170,6 +170,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var window: NSWindow!
     private var sync: ClipboardSync!
     private var transport: LocalTransport?
+    private var sessions: [String: LocalTransport] = [:]
+    private var computers: [String: SavedComputer] = [:]
+    private var computerMenu: NSMenuItem!
+    private var pendingDevice: String?
+    private var reservation: SyncPortReservation?
+    private var switching = false
+
+    private func storeProfile(_ key: String) {
+        guard !preview, let group = try? PairCode.group(key) else { return }
+        let data = computers[key].flatMap { try? JSONEncoder().encode($0) }
+        UserDefaults.standard.set(data, forKey: "computer." + group)
+    }
+    private func loadProfiles() throws {
+        let defaults = UserDefaults.standard
+        let keys = try KeyStore.loadCodes()
+        for key in keys {
+            let group = try PairCode.group(key)
+            if let data = defaults.data(forKey: "computer." + group) {
+                computers[key] = try JSONDecoder().decode(SavedComputer.self, from: data)
+            } else if keys.count == 1, defaults.string(forKey: "selectedGroup") == nil {
+                let route = defaults.data(forKey: "directPeer").flatMap { try? JSONDecoder().decode(DirectPeer.self, from: $0) }
+                let id = defaults.string(forKey: "pairedMacDeviceID") ?? route?.device
+                if let name = defaults.string(forKey: "pairedMacName") ?? route?.host {
+                    computers[key] = SavedComputer(name: name, device: id, route: route,
+                        port: UInt16(clamping: defaults.integer(forKey: "transferPort")),
+                        consent: defaults.data(forKey: "inputConsent"), layout: defaults.data(forKey: "screenLayout"))
+                    storeProfile(key)
+                }
+            } else {
+                computers[key] = SavedComputer(name: ui("Saved Mac"), port: 0)
+            }
+        }
+        let selected = defaults.string(forKey: "selectedGroup")
+        code = try keys.first(where: { (try? PairCode.group($0)) == selected }) ?? keys.first ?? PairCode.create()
+        if keys.isEmpty { try KeyStore.saveCodes([code]) }
+        loadSelection()
+        access = PairingAccess(hasTrustedPeer: computers[code] != nil, previouslyPaired: defaults.bool(forKey: "previouslyPaired"))
+    }
+    private func loadSelection() {
+        let profile = computers[code]
+        pairedName = profile?.name; pairedDevice = profile?.device; pairedInputDevice = pairedDevice
+        if profile != nil && !preview {
+            UserDefaults.standard.set(try? PairCode.group(code), forKey: "selectedGroup")
+            for legacy in ["pairedMacName","pairedMacDeviceID","directPeer","transferPort","inputConsent","screenLayout"] {
+                UserDefaults.standard.removeObject(forKey: legacy)
+            }
+        }
+    }
+    private func restoreInputChoice() {
+        if enabled, let data = computers[code]?.consent,
+           let choice = try? JSONDecoder().decode(InputConsent.self, from: data),
+           let peer = choice.peer(for: code), peer == pairedDevice { mouse.restoreConsent(for: peer) }
+    }
+    private func selectComputer(_ key: String) {
+        switching = true
+        clearTransfers(); mouse.setPeer(nil); mouse.stop()
+        mouse.setInputBatch(false); transport?.cancelClipboard(); transport?.selected = false
+        updateFeaturePeer([]); peers = []; sync.connected = false; sync.resetSession()
+        networkNote = nil; lastActivity = ui("Anything you copy after connecting is shared.")
+        code = key; loadSelection(); restoreInputChoice()
+        transport = sessions[key]; transport?.selected = true
+        switching = false
+        transport?.replayPeerState()
+        if peers.isEmpty { transport?.reconnectNow(refreshDiscovery: true) }
+        refresh()
+    }
+    private func rebuildComputerMenu() {
+        guard let computerMenu, let menu = computerMenu.submenu else { return }
+        computerMenu.isHidden = computers.isEmpty
+        menu.removeAllItems()
+        for (key, profile) in computers.sorted(by: { $0.value.name.localizedStandardCompare($1.value.name) == .orderedAscending }) {
+            let online = sessions[key]?.peerCount == 1
+            let duplicate = computers.values.filter { $0.name == profile.name }.count > 1
+            let suffix = duplicate ? " · " + String((profile.device ?? "").prefix(6)) : ""
+            let entry = item(profile.name + suffix + " · " + (online ? ui("Connected") : ui("Offline")), #selector(switchComputer(_:)), menu: menu)
+            entry.representedObject = try? PairCode.group(key)
+            entry.state = key == code ? .on : .off
+            entry.isEnabled = !confirmingForget && pairing?.busy != true && !awaitingWake
+        }
+    }
+    @objc private func switchComputer(_ sender: NSMenuItem) {
+        guard !preview, !switching, !awaitingWake, let group = sender.representedObject as? String,
+              let key = computers.keys.first(where: { (try? PairCode.group($0)) == group }) else { return }
+        if key == code { retry(); return }
+        guard !updateWorkInProgress else { alert(ui("Finish the current transfer or return control before switching devices.")); return }
+        if access.isOpen { cancelDiscovery() }
+        selectComputer(key)
+    }
+    private func stopSessions() {
+        let old = sessions; sessions.removeAll(); transport = nil
+        for session in old.values { session.selected = false; session.stop() }
+    }
     private var awaitingWake = false
     private var pairing: NearbyPairing?
     private var code = ""
@@ -282,7 +374,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     #if NEARCLIP_DIAGNOSTICS
     private var smoke: BundledSmoke?
     #endif
-    private var transferPort: UInt16 = 0
     private var pendingRoute: DirectPeer?
     private lazy var cachedDeviceName: String = Host.current().localizedName ?? "Mac"
     private var deviceName: String { cachedDeviceName }
@@ -338,26 +429,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 code = "A1B2-C3D4-E5F6-7890-1234-5678-9ABC-DEF0"
                 device = UUID().uuidString
             } else {
-                let saved = try KeyStore.load()
-                code = try saved ?? PairCode.create()
-                if saved == nil { try KeyStore.save(code) }
                 let previousDefaults = UserDefaults(suiteName: "local.nearclip.app")
                 let storedDevice = UserDefaults.standard.string(forKey: "deviceID") ?? previousDefaults?.string(forKey: "deviceID")
                 device = storedDevice.flatMap(UUID.init(uuidString:))?.uuidString ?? UUID().uuidString
                 UserDefaults.standard.set(device, forKey: "deviceID")
                 enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true
                 preventAppleRelay = UserDefaults.standard.object(forKey: "preventAppleRelay") as? Bool ?? true
-                pairedName = UserDefaults.standard.string(forKey: "pairedMacName")
-                pairedDevice = UserDefaults.standard.string(forKey: "pairedMacDeviceID").flatMap(UUID.init(uuidString:))?.uuidString
-                let hasSavedPeer = pairedName != nil || UserDefaults.standard.data(forKey: "directPeer") != nil
-                access = PairingAccess(hasTrustedPeer: saved != nil && hasSavedPeer,
-                                       previouslyPaired: UserDefaults.standard.bool(forKey: "previouslyPaired"))
-                if saved == nil && hasSavedPeer {
-                    pairedName = nil; pairedDevice = nil
-                    UserDefaults.standard.removeObject(forKey: "pairedMacName")
-                    UserDefaults.standard.removeObject(forKey: "pairedMacDeviceID")
-                    UserDefaults.standard.removeObject(forKey: "directPeer")
-                }
+                try loadProfiles()
                 AppFileDrop.pruneExpiredDropCache()
                 let clock = UInt64(UserDefaults.standard.string(forKey: "logicalClock") ?? "0") ?? 0
                 sync = ClipboardSync(device: device, clock: min(clock, UInt64.max - 100_000), backgroundIO: true, persist: {
@@ -400,7 +478,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             #else
             presentAtLaunch(afterIdleUpdate: (0...120).contains(sinceRestart))
             #endif
-            transferPort = UInt16(clamping: UserDefaults.standard.integer(forKey: "transferPort"))
             restartTransport(); startPairing(); sync.start(); files.startTimer(); dragImages.startTimer()
             #if NEARCLIP_DIAGNOSTICS
             if let index = CommandLine.arguments.firstIndex(of: "--pair-with"), CommandLine.arguments.count > index + 3,
@@ -436,7 +513,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         DistributedNotificationCenter.default().removeObserver(self)
         NotificationCenter.default.removeObserver(self)
         heldDrop?.abort(); mouse?.stop(); dragImages.stop(); preparedDrop = nil; files.stop()
-        discoveryDeadline?.invalidate(); sync?.stop(); transport?.stop(); pairing?.stop()
+        discoveryDeadline?.invalidate(); sync?.stop(); stopSessions(); pairing?.stop()
         if let statusItem { NSStatusBar.system.removeStatusItem(statusItem) }
         if CommandLine.arguments.contains("--lifecycle-smoke") { print("PASS: app termination callback completed"); fflush(stdout) }
     }
@@ -453,8 +530,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuConnectionIssue = item("", #selector(showWindow), menu: menu)
         menuConnectionIssue.isHidden = true
         menu.addItem(.separator())
-        menuPair = item(ui("Pair a Mac…"), #selector(pairMac), menu: menu)
-        menuForget = item(ui("Forget Paired Mac…"), #selector(forgetPairing), menu: menu)
+        computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
+        computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
+        menu.addItem(computerMenu)
+        menuPair = item(ui("Pair a Device…"), #selector(pairMac), menu: menu)
+        menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: menu)
         menu.addItem(.separator())
         menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
         menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
@@ -656,9 +736,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         peerDetail.font = .systemFont(ofSize: 11); peerDetail.textColor = .secondaryLabelColor
         trustedView = panel(row([
             symbol("laptopcomputer", size: 26), flexible(column([peerLabel, peerDetail], spacing: 4)),
-            button(ui("Change Mac…"), action: #selector(openDiscovery))
+            button(ui("Add Device…"), action: #selector(openDiscovery))
         ]))
-        unpairedView = row([button(ui("Pair a Mac…"), action: #selector(pairMac)), flexible(NSView())])
+        unpairedView = row([button(ui("Pair a Device…"), action: #selector(pairMac)), flexible(NSView())])
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
         arrangement.onAlign = { [weak self] in self?.mouse.setVerticalOffset($0) }
         arrangement.onSelect = { [weak self] rect, slot in
@@ -779,7 +859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             label(ui("Stops Apple’s Universal Clipboard from sharing new items you receive through NearClip."), size: 11, color: .secondaryLabelColor),
             row([button(ui("Apple Clipboard Settings"), action: #selector(appleClipboardHelp)), flexible(NSView())])
         ], spacing: 8)
-        preferencesForget = button(ui("Forget Paired Mac…"), action: #selector(forgetPairing))
+        preferencesForget = button(ui("Forget Selected Device…"), action: #selector(forgetPairing))
         let diagnostics = column([
             label(ui("Connection Diagnostics"), size: 14, weight: .semibold), peerVersionLabel, healthLabel,
             row([button(ui("Reconnect"), action: #selector(retry)), button(ui("Universal Control Guide"), action: #selector(universalControlHelp)), flexible(NSView())]),
@@ -1004,8 +1084,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func startPairing() {
         guard !preview else { return }
         let pairing = NearbyPairing(device: device, name: deviceName)
-        pairing.syncPort = transferPort == 0 ? nil : transferPort
         pairing.onListening = { [weak self] port in
+            self?.reservation = SyncPortReservation()
+            self?.pairing?.syncPort = self?.reservation?.port
             let cachedHost = self?.cachedBonjourHostName
             DispatchQueue.global(qos: .utility).async { [weak self] in
                 let lan = AppDelegate.localLANIPv4Address()
@@ -1024,6 +1105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 }
             }
         }
+        pairing.onIdentity = { [weak self] id in self?.pendingDevice = id }
         pairing.onRoute = { [weak self] route in self?.pendingRoute = route }
         self.pairing = pairing
         pairing.onCandidates = { [weak self] candidates in
@@ -1040,22 +1122,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         pairing.onPaired = { [weak self] code, name in
             guard let self else { return }
             do {
-                try KeyStore.save(code); self.clearTransfers(); self.mouse.stop(); self.code = code; self.sync.resetSession()
-                UserDefaults.standard.set(try self.pendingRoute.map { try JSONEncoder().encode($0) }, forKey: "directPeer")
-                if let pinned = self.pendingRoute?.device {
-                    self.pairedDevice = pinned
-                    UserDefaults.standard.set(pinned, forKey: "pairedMacDeviceID")
-                } else {
-                    self.pairedDevice = nil
-                    UserDefaults.standard.removeObject(forKey: "pairedMacDeviceID")
+                guard let id = self.pendingDevice else { throw CocoaError(.fileReadCorruptFile) }
+                let previous = self.computers.filter { $0.value.device == id }.map(\.key)
+                var next = self.computers.filter { $0.value.device != id }
+                next[code] = SavedComputer(name: name, device: id, route: self.pendingRoute, port: self.reservation?.port ?? 0)
+                try KeyStore.saveCodes(Array(next.keys))
+                let obsolete = self.computers.isEmpty ? [self.code] : previous
+                self.computers = next; self.storeProfile(code)
+                for old in obsolete {
+                    self.sessions.removeValue(forKey: old)?.stop(); self.storeProfile(old)
                 }
-                self.pairedInputDevice = self.pendingRoute?.device
-                self.pendingRoute = nil
-                self.pairedName = name; UserDefaults.standard.set(name, forKey: "pairedMacName")
+                self.pendingRoute = nil; self.pendingDevice = nil
                 self.completedPairing()
                 // Stop accepting new requests without interrupting delivery of our confirmation.
                 self.pairing?.endDiscovery()
-                self.lastActivity = ui("Connected to %1$@.", "\(name)"); self.restartTransport()
+                self.selectComputer(code)
+                self.reservation = nil
+                try self.startSession(code)
+                self.refresh()
             } catch { self.alert(error.localizedDescription) }
         }
         pairing.onEnded = { [weak self] in
@@ -1068,7 +1152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if access.isOpen { pairing.start() }; refresh()
     }
     private func verifyPairing(name: String, digits: String, reply: @escaping (Bool) -> Void) {
-        guard verificationAlert == nil else { reply(false); return }
+        guard verificationAlert == nil, !files.busy, !dragImages.busy, !mouse.active, receivePanel == nil, sendPanel == nil else { reply(false); return }
         showWindow()
         let dialog = NSAlert(); dialog.messageText = ui("Connect to %1$@?", "\(name)")
         dialog.informativeText = ui("Compare the six digits on both Macs.\nConfirm on both to start sharing.")
@@ -1089,33 +1173,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func restartTransport() {
         guard !preview else { return }
-        transport?.onPeers = nil
-        transport?.stop(); transport = nil; peers = []; networkNote = nil; sync.connected = false
+        stopSessions(); peers = []; networkNote = nil; sync.connected = false
+        updateFeaturePeer([])
         do {
-            let transport = try LocalTransport(code: code, device: device, name: deviceName, port: transferPort)
-            transport.expectedPeerDevice = pairedDevice
-            self.transport = transport
-            transport.onListening = { [weak self] port in
-                self?.transferPort = port.rawValue; self?.pairing?.syncPort = port.rawValue
-                UserDefaults.standard.set(Int(port.rawValue), forKey: "transferPort")
+            try startSession(code)
+            for key in Array(computers.keys) where key != code { try startSession(key) }
+            refresh()
+        } catch { alert(error.localizedDescription) }
+    }
+    private func startSession(_ key: String) throws {
+            let profile = computers[key]
+            let transport = try LocalTransport(code: key, device: device, name: deviceName, port: profile?.port ?? 0)
+            transport.expectedPeerDevice = profile?.device
+            transport.selected = key == code
+            sessions[key] = transport
+            if transport.selected { self.transport = transport }
+            transport.onListening = { [weak self, weak transport] port in
+                guard let self, let transport, self.sessions[key] === transport else { return }
+                self.computers[key]?.port = port.rawValue; self.storeProfile(key)
             }
-            if access.hasTrustedPeer, let data = UserDefaults.standard.data(forKey: "directPeer"), let peer = try? JSONDecoder().decode(DirectPeer.self, from: data) {
-                pairedInputDevice = peer.device
+            if let peer = profile?.route {
                 transport.setDirectPeer(peer)
                 transport.onVerifiedRoute = { [weak self, weak transport] route in
-                    guard let self, let transport, self.transport === transport,
-                          self.access.hasTrustedPeer, route.device == peer.device,
-                          let data = try? JSONEncoder().encode(route) else { return }
-                    UserDefaults.standard.set(data, forKey: "directPeer")
+                    guard let self, let transport, self.sessions[key] === transport, route.device == peer.device else { return }
+                    self.computers[key]?.route = route; self.storeProfile(key)
                 }
             }
             transport.clockProvider = { [weak self] in self?.sync.clock ?? 0 }
             transport.onClock = { [weak self] clock in self?.sync.observe(clock: clock) }
             transport.onPeers = { [weak self, weak transport] names in
-                guard let self, let transport, self.transport === transport else { return }
-                self.updateConnectedMacs(names)
+                guard let self, let transport, self.sessions[key] === transport else { return }
+                if let name = names.first, self.computers[key]?.name != name {
+                    self.computers[key]?.name = name; self.storeProfile(key)
+                }
+                self.rebuildComputerMenu()
+                if self.transport === transport { self.updateConnectedMacs(names) }
             }
-            transport.onPeerDetails = { [weak self] peers in self?.updateFeaturePeer(peers) }
+            transport.onPeerDetails = { [weak self, weak transport] peers in if let transport, self?.transport === transport { self?.updateFeaturePeer(peers) } }
             transport.onMetrics = { [weak self] peer, health in
                 guard let self, self.featurePeer?.device == peer else { return }
                 self.inputHealth = health; self.files.observeInput(health.rttMS); self.updateHealthUI()
@@ -1151,12 +1245,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 if let gesture = packet.gesture { self.mouse.receiveGesture(gesture, from: peer) }
             }
             transport.onClip = { [weak self] clip in self?.sync.receive(clip) }
-            transport.onStatus = { [weak self] note in
-                guard let self, self.verificationAlert == nil, self.pairing?.busy != true else { return }
+            transport.onStatus = { [weak self, weak transport] note in
+                guard let self, let transport, self.transport === transport, self.verificationAlert == nil, self.pairing?.busy != true else { return }
                 self.networkNote = note; self.refresh()
             }
-            transport.start(); refresh()
-        } catch { alert(error.localizedDescription) }
+            transport.start()
     }
     private func presentAtLaunch(afterIdleUpdate: Bool) {
         if access.needsInitialSetup && !afterIdleUpdate {
@@ -1177,7 +1270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if let name = names.first {
             networkNote = nil
             pairedName = name
-            if !preview { UserDefaults.standard.set(name, forKey: "pairedMacName") }
+
             access.didAuthenticate()
             if !access.isOpen { pairing?.endDiscovery() }
             if hideSetupAfterAuthentication {
@@ -1217,7 +1310,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inlineNetworkSettings?.isHidden = connectionHint.isHidden || networkNote != NetworkNotice.localNetworkDenied.message
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
         sharingContent?.isHidden = (!access.hasTrustedPeer && peers.isEmpty)
-        pairingHint.stringValue = access.hasTrustedPeer ? ui("Pairing is open for two minutes. Confirm on both Macs to replace the saved pairing.") : ui("Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar.")
+        pairingHint.stringValue = access.hasTrustedPeer ? ui("Pairing is open for two minutes. Confirm on both devices to add and select the new computer.") : ui("Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar.")
         discoveryView?.isHidden = !access.isOpen
         trustedView?.isHidden = access.isOpen || !access.hasTrustedPeer
         unpairedView?.isHidden = access.isOpen || access.hasTrustedPeer
@@ -1242,7 +1335,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuStatus?.title = menuText
         menuConnectionIssue?.title = networkNote ?? ""
         menuConnectionIssue?.isHidden = !peers.isEmpty || !access.hasTrustedPeer || networkNote == nil
-        menuPair?.title = access.hasTrustedPeer ? ui("Pair Another Mac…") : ui("Pair a Mac…")
+        menuPair?.title = access.hasTrustedPeer ? ui("Add Device…") : ui("Pair a Device…")
+        rebuildComputerMenu()
         menuForget?.isHidden = !access.hasTrustedPeer
         menuForget?.isEnabled = access.hasTrustedPeer && !busy && !confirmingForget
         preferencesForget?.isEnabled = menuForget?.isEnabled ?? false
@@ -1268,7 +1362,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if candidates.isEmpty {
             let empty = column([
                 label(ui("Open NearClip on the other computer"), size: 13, weight: .medium),
-                label(ui("On Windows, choose this Mac in NearClip.\nOn a paired Mac, choose Change Mac."), size: 11, color: .secondaryLabelColor)
+                label(ui("On Windows, choose this Mac in NearClip.\nOn a paired Mac, choose Add Device."), size: 11, color: .secondaryLabelColor)
             ], spacing: 6)
             deviceList.addArrangedSubview(empty)
             empty.widthAnchor.constraint(equalTo: deviceList.widthAnchor).isActive = true
@@ -1318,8 +1412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     @objc private func openDiscovery() {
         access.open(); advanced = false; networkNote = nil; hasLocalAddress = false
-        pairedDevice = nil; transport?.expectedPeerDevice = nil
-        if !preview { UserDefaults.standard.removeObject(forKey: "pairedMacDeviceID") }
+        pendingDevice = nil; pendingRoute = nil
         localAddress.stringValue = ui("Getting address…")
         discoveryDeadline?.invalidate()
         pairing?.invitationDeadline = Date().addingTimeInterval(120)
@@ -1331,7 +1424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     @objc private func cancelDiscovery() {
         // A first-time user can cancel a handshake and keep discovering.
         if access.needsInitialSetup { pairing?.cancel(); pendingRoute = nil; refresh(); return }
-        access.close(); discoveryDeadline?.invalidate(); pairing?.stop()
+        access.close(); discoveryDeadline?.invalidate(); pairing?.stop(); reservation = nil
         pendingRoute = nil; networkNote = nil; hasLocalAddress = false; refresh()
     }
     @objc private func connectNearby(_ sender: NSButton) {
@@ -1360,7 +1453,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         do {
             let incoming = try PairCode.create()
             if !preview {
-                try KeyStore.save(incoming)
+                let forgotten = code
+                let remaining = computers.keys.filter { $0 != forgotten }
+                try KeyStore.saveCodes(remaining.isEmpty ? [incoming] : remaining)
+                computers.removeValue(forKey: forgotten); storeProfile(forgotten)
+                sessions.removeValue(forKey: forgotten)?.stop()
+                if let next = remaining.sorted().first {
+                    cancelDiscovery(); selectComputer(next)
+                    if enabled { toggleSharing() }; return
+                }
+                UserDefaults.standard.removeObject(forKey: "selectedGroup")
                 UserDefaults.standard.set(true, forKey: "previouslyPaired")
                 UserDefaults.standard.removeObject(forKey: "directPeer")
                 UserDefaults.standard.removeObject(forKey: "pairedMacName")
@@ -1404,7 +1506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     @objc private func willSleep() {
         awaitingWake = true
-        mouse?.suspend(.sleep); files.disconnected(); sync?.stop(); transport?.stop(); pairing?.stop(); sync?.connected = false
+        mouse?.suspend(.sleep); files.disconnected(); sync?.stop(); stopSessions(); pairing?.stop(); sync?.connected = false
     }
     // A stopped transport ignores reconnectNow(). Whichever wake signal comes
     // first restarts it once, without clearing screen-lock or session guards.
@@ -1910,11 +2012,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         mouse = MouseSharing(local: device, native: !preview)
         if !preview { mouse.bindings = InputBindings.load(from: .standard) }
         mouse.onConsentChange = { [weak self] peer in
-            guard let self, !self.preview, !self.terminating else { return }
+            guard let self, !self.preview, !self.terminating, !self.switching else { return }
             let consent = peer.flatMap { peer in (try? PairCode.group(self.code)).map { InputConsent(peer: peer, group: $0) } }
-            if let consent, let data = try? JSONEncoder().encode(consent) {
-                UserDefaults.standard.set(data, forKey: "inputConsent")
-            } else { UserDefaults.standard.removeObject(forKey: "inputConsent") }
+            self.computers[self.code]?.consent = consent.flatMap { try? JSONEncoder().encode($0) }
+            self.storeProfile(self.code)
         }
         if !preview {
             let session = CGSessionCopyCurrentDictionary() as? [String: Any]
@@ -1922,10 +2023,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 mouse.suspend(.inactiveSession)
             }
             if session?["CGSSessionScreenIsLocked"] as? Bool == true { mouse.suspend(.screenLock) }
-            if enabled, let data = UserDefaults.standard.data(forKey: "inputConsent"),
-               let consent = try? JSONDecoder().decode(InputConsent.self, from: data), let peer = consent.peer(for: code) {
-                mouse.restoreConsent(for: peer)
-            }
+            restoreInputChoice()
         }
         mouse.send = { [weak self] peer, packet, reply in
             guard let self, let transport = self.transport else { reply(false); return }
@@ -2070,7 +2168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         mouse.onLayout = { [weak self] layout in
             guard let self, !self.preview else { return }
-            UserDefaults.standard.set(try? JSONEncoder().encode(layout), forKey: "screenLayout")
+            self.computers[self.code]?.layout = try? JSONEncoder().encode(layout); self.storeProfile(self.code)
         }
         dragImages.send = { [weak self] peer, packet, reply in
             guard let transport = self?.transport else { reply(false); return }
@@ -2411,13 +2509,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             inputHealth = nil
             if let next, pairedDevice == nil, !preview {
                 pairedDevice = next.device
-                UserDefaults.standard.set(next.device, forKey: "pairedMacDeviceID")
+                computers[code]?.device = next.device; storeProfile(code)
                 transport?.expectedPeerDevice = next.device
             }
             // Clear remote consent and held input before an independent socket
             // reconnects. Keep the same-peer local opt-in, never the old token.
             mouse.setPeer(nil)
-            let saved = UserDefaults.standard.data(forKey: "screenLayout").flatMap { try? JSONDecoder().decode(ScreenLayout.self, from: $0) }
+            let saved = computers[code]?.layout.flatMap { try? JSONDecoder().decode(ScreenLayout.self, from: $0) }
             if next?.inputReady == true {
                 mouse.setPeer(next?.features.contains(SharingFeature.mouse) == true ? next?.device : nil, savedLayout: saved,
                               supportsKeyboard: next?.features.contains(SharingFeature.keyboard) == true,
