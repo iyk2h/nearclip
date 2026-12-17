@@ -31,6 +31,9 @@ public class Main extends Activity {
     private static final String APK_DOWNLOAD_URL = "https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk";
 
     Camera camera;
+    private boolean resumed;
+    private String pendingInvite;
+    private long inviteDeadline;
     FrameLayout previewBox;
     TextureView preview;
     TextView statusPill, updateBtn, accessTitle, accessBody, connectTitle, connectHint, connectedIpView, switchKeyView, returnKeyView;
@@ -341,11 +344,7 @@ public class Main extends Activity {
                     closeCamera();
                     return;
                 }
-                if (PhoneControl.instance == null) {
-                    refresh();
-                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    return;
-                }
+                pendingInvite = null;
                 if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
                     requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
                     return;
@@ -521,9 +520,9 @@ public class Main extends Activity {
     private String appVersionName() {
         try {
             String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            return name != null && !name.isEmpty() ? name : "0.7";
+            return name != null && !name.isEmpty() ? name : "0.8";
         } catch (Exception ignored) {
-            return "0.7";
+            return "0.8";
         }
     }
 
@@ -633,7 +632,12 @@ public class Main extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        PhoneControl.onStateChange = () -> runOnUiThread(this::refresh);
+        resumed = true;
+        PhoneControl.onStateChange = () -> runOnUiThread(this::resumePairing);
+        if (pendingInvite != null) {
+            resumePairing();
+            return;
+        }
         PhoneControl svc = PhoneControl.instance;
         if (svc != null && svc.hasSavedPairing() && !svc.isConnected() && !svc.isConnecting() && svc.isAutoReconnectEnabled()) {
             svc.reconnectSaved();
@@ -641,7 +645,42 @@ public class Main extends Activity {
         refresh();
     }
 
+    private void resumePairing() {
+        PhoneControl svc = PhoneControl.instance;
+        if (pendingInvite != null && SystemClock.elapsedRealtime() >= inviteDeadline) {
+            pendingInvite = null;
+            Toast.makeText(this, tr("Mac에서 새 QR 코드를 열고 다시 스캔하세요.",
+                "Open a new QR code on your Mac and scan again."), Toast.LENGTH_LONG).show();
+        }
+        if (pendingInvite != null && svc != null && resumed) {
+            String invite = pendingInvite;
+            pendingInvite = null;
+            svc.connect(invite);
+        }
+        refresh();
+    }
+
+    private void connectOrEnableAccessibility(String invite) {
+        PhoneControl svc = PhoneControl.instance;
+        if (svc != null) {
+            svc.connect(invite);
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle(tr("Mac 연결에 접근성 권한이 필요합니다", "Accessibility required for Mac control"))
+            .setMessage(tr("접근성 설정에서 NearClip을 켜고 앱으로 돌아오면 연결됩니다. QR 코드가 만료되면 다시 스캔하세요.",
+                "Enable NearClip in Accessibility settings and return to connect. Scan again if the QR code expires."))
+            .setNegativeButton(tr("취소", "Cancel"), null)
+            .setPositiveButton(tr("접근성 설정 열기", "Open Accessibility Settings"), (dialog, which) -> {
+                pendingInvite = invite;
+                inviteDeadline = SystemClock.elapsedRealtime() + 120_000L;
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            })
+            .show();
+    }
+
     @Override protected void onPause() {
+        resumed = false;
         PhoneControl.onStateChange = null;
         closeCamera();
         super.onPause();
@@ -649,8 +688,19 @@ public class Main extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code == REQ_CAMERA && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+        if (code != REQ_CAMERA || results.length == 0) return;
+        if (results[0] == PackageManager.PERMISSION_GRANTED) {
             startCamera();
+        } else {
+            new AlertDialog.Builder(this)
+                .setTitle(tr("카메라 권한이 필요합니다", "Camera permission required"))
+                .setMessage(tr("QR 스캔을 위해 앱 권한에서 카메라를 허용하세요.",
+                    "Allow camera access in app permissions to scan a QR code."))
+                .setNegativeButton(tr("취소", "Cancel"), null)
+                .setPositiveButton(tr("앱 설정", "App Settings"), (d, i) ->
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null))))
+                .show();
         }
     }
 
@@ -675,7 +725,7 @@ public class Main extends Activity {
     }
 
     private void openCamera(SurfaceTexture surface) {
-        if (camera != null) return;
+        if (camera != null || previewBox.getVisibility() != View.VISIBLE) return;
         try {
             camera = Camera.open();
             Camera.Parameters params = camera.getParameters();
@@ -707,12 +757,7 @@ public class Main extends Activity {
                             "Mac at " + host + " can tap, scroll, type, and trigger navigation shortcuts until you disconnect or lock your phone."
                         ))
                         .setNegativeButton(tr("취소", "Cancel"), null)
-                        .setPositiveButton(tr("연결", "Connect"), (d, i) -> {
-                            if (PhoneControl.instance != null) {
-                                PhoneControl.instance.connect(invite);
-                                refresh();
-                            }
-                        })
+                        .setPositiveButton(tr("연결", "Connect"), (d, i) -> connectOrEnableAccessibility(invite))
                         .show();
                 }
             });
