@@ -193,6 +193,8 @@ private final class PhonePad: NSPanel {
     var releaseInput: ()->Void = {}
     private(set) var captured = false
     private var returnPoint: CGPoint?
+    private var captureTarget: CGPoint?
+    private var displayCursorHidden = false
     var speed = 1.0
     private var movement = PhoneMovement()
     private var trackpadScrolling = false
@@ -203,20 +205,20 @@ private final class PhonePad: NSPanel {
     private var previous: NSRunningApplication?
     override var canBecomeKey: Bool { true }
     private func positionPanel(on screen: NSScreen) {
-        let rect = screen.visibleFrame
-        setFrame(CGRect(x: rect.midX - 16, y: rect.midY - 16, width: 32, height: 32), display: true)
-        editor.frame = contentView?.bounds ?? .zero
+        let union = NSScreen.screens.reduce(screen.frame) { $0.union($1.frame) }
+        setFrame(union, display: true)
+        editor.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
     }
     func arm() {
         guard let screen = NSScreen.main, let view = contentView else { return }
         positionPanel(on: screen)
         isOpaque = false
-        backgroundColor = NSColor(white: 0, alpha: 0.01)
+        backgroundColor = NSColor(white: 0, alpha: 0.005)
         hasShadow = false
         ignoresMouseEvents = false
         view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor(white: 0, alpha: 0.01).cgColor
-        editor.frame = view.bounds
+        view.layer?.backgroundColor = NSColor(white: 0, alpha: 0.005).cgColor
+        editor.frame = CGRect(x: 0, y: 0, width: 4, height: 4)
         editor.isRichText = false; editor.drawsBackground = false
         editor.isAutomaticSpellingCorrectionEnabled = false
         editor.isAutomaticTextReplacementEnabled = false
@@ -245,7 +247,8 @@ private final class PhonePad: NSPanel {
         if captured { return true }
         guard NSEvent.pressedMouseButtons == 0, let main = NSScreen.screens.first, take() else { return false }
         editor.finish(discard: true)
-        positionPanel(on: NSScreen.main ?? main)
+        let activeScreen = NSScreen.main ?? main
+        positionPanel(on: activeScreen)
         previous = NSWorkspace.shared.frontmostApplication
         orderFrontRegardless()
         makeKeyAndOrderFront(nil)
@@ -257,30 +260,31 @@ private final class PhonePad: NSPanel {
                 makeKeyAndOrderFront(nil)
             }
         }
+        NSApp.activate(ignoringOtherApps: true)
         guard isKeyWindow, makeFirstResponder(editor) else {
             NSLog("NearClip PhonePad.capture failed: isKeyWindow=\(isKeyWindow)")
             orderOut(nil); releaseInput(); return false
         }
         editor.inputContext?.activate()
-        // Route clicks to this panel even when entered from the device list.
         let original = CGEvent(source:nil)?.location
-        let target = CGPoint(x:frame.midX,y:main.frame.maxY-frame.midY)
-        if explicit && CGWarpMouseCursorPosition(target) != .success {
-            NSLog("NearClip PhonePad.capture failed: CGWarpMouseCursorPosition failed")
-            orderOut(nil); releaseInput(); return false
-        }
+        let vf = activeScreen.visibleFrame
+        let target = CGPoint(x: vf.midX, y: main.frame.maxY - vf.midY)
+        captureTarget = target
+        _ = CGWarpMouseCursorPosition(target)
         guard CGAssociateMouseAndMouseCursorPosition(0) == .success else {
             NSLog("NearClip PhonePad.capture failed: CGAssociateMouseAndMouseCursorPosition failed")
             if explicit, let original { CGWarpMouseCursorPosition(original) }
-            orderOut(nil); releaseInput(); return false
+            captureTarget = nil; orderOut(nil); releaseInput(); return false
         }
-        returnPoint = explicit ? original : nil
+        returnPoint = original
         movement = PhoneMovement()
         trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.interceptKeyDown(event) ?? event
         }
-        captured = true; NSCursor.hide()
+        captured = true
+        NSCursor.hide()
+        if CGDisplayHideCursor(CGMainDisplayID()) == .success { displayCursorHidden = true }
         send("enter")
         return captured
     }
@@ -294,7 +298,10 @@ private final class PhonePad: NSPanel {
             trackpadScrolling = false; trackpadAccX = 0; trackpadAccY = 0; lastTrackpadSent = 0
         }
         captured = false
-        CGAssociateMouseAndMouseCursorPosition(1); NSCursor.unhide()
+        captureTarget = nil
+        CGAssociateMouseAndMouseCursorPosition(1)
+        if displayCursorHidden { CGDisplayShowCursor(CGMainDisplayID()); displayCursorHidden = false }
+        NSCursor.unhide()
         releaseInput(); send("exit")
         if restore {
             if let returnPoint { CGWarpMouseCursorPosition(returnPoint) }
@@ -386,6 +393,11 @@ private final class PhonePad: NSPanel {
         switch event.type {
         case .mouseMoved,.leftMouseDragged:
             if let motion = movement.move(event.deltaX, event.deltaY, speed:speed) { send(motion) }
+            if let target = captureTarget, let loc = CGEvent(source: nil)?.location,
+               abs(loc.x - target.x) > 1.5 || abs(loc.y - target.y) > 1.5 {
+                _ = CGWarpMouseCursorPosition(target)
+                _ = CGAssociateMouseAndMouseCursorPosition(0)
+            }
         case .leftMouseDown: editor.finish(); send("down")
         case .leftMouseUp: send("up")
         case .rightMouseDown: editor.finish(); send("back")
