@@ -124,7 +124,7 @@ public final class PhoneControl extends AccessibilityService {
                 ).build())
                 .build();
             nm.notify(NOTIFICATION_ID, n);
-        } catch (SecurityException | RuntimeException ignored) {}
+        } catch (RuntimeException ignored) {}
     }
 
     private void clearNotification() {
