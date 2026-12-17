@@ -21,9 +21,10 @@ sealed partial class Home
     bool discovering,restoring;
     long lastDiscoverAt;
     string lastFoundKey="";
+    string lastDiscoveryReport="";
     public Home()
     {
-        Text="NearClip   /   Windows preview 10";
+        Text="NearClip   /   Windows preview 11";
         Icon=Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         AutoScaleMode=AutoScaleMode.Dpi;
         AutoScaleDimensions=new SizeF(96,96);
@@ -309,7 +310,26 @@ sealed partial class Home
             }
 
             // Prefer the responding interface over a VPN hostname or stale DNS record.
-            foreach(var mac in await lanTask)merged[mac.Device]=mac;
+            var replies=await lanTask;
+            foreach(var mac in replies)merged[mac.Device]=mac;
+            // Bonjour can cross a Wi-Fi/Ethernet bridge that filters broadcasts.
+            // Send the same presence probe directly, only to on-link advertised Macs.
+            var missed=merged.Values.Where(m=>!replies.Any(r=>r.Device==m.Device))
+                .Take(8).ToDictionary(m=>m.Device,m=>m.Host);
+            int direct=0;
+            if(missed.Count!=0){
+                var extra=await Task.Run(()=>LanSearch.Find(lifetime.Token,missed.Values.ToArray(),false));
+                if(IsDisposed || existing!=peer || (!manual && !CanSearch()))return;
+                foreach(var mac in extra)
+                    if(missed.TryGetValue(mac.Device,out var host) && host==mac.Host){
+                        merged[mac.Device]=mac;direct++;
+                    }
+            }
+            var report=$"Discovery: {merged.Count} Mac(s), {replies.Length+direct} LAN replies.";
+            if(manual || lastDiscoveryReport!=report){
+                lastDiscoveryReport=report;
+                Log(report);
+            }
             var found=merged.Values.Where(m=>!ConnectedTo(m.Device))
                 .OrderBy(m=>m.Name,StringComparer.CurrentCultureIgnoreCase)
                 .Take(6)
@@ -323,7 +343,7 @@ sealed partial class Home
                     string endpoint=MdnsBrowser.FormatEndpoint(mac.Host,mac.Port);
                     var button=new W.Controls.Button{Content="Pair with "+mac.Name,ToolTip=endpoint,Margin=new W.Thickness(0,8,0,0)};
                     button.Click+=async(_,_)=>{
-                        if(existing!=peer || ConnectedTo(mac.Device) || !CanSearch())return;
+                        if(existing?.Remote!=peer?.Remote || ConnectedTo(mac.Device) || !CanSearch())return;
                         if(existing!=null){await SelectMac(null,mac);return;}
                         ui.Address.Text=endpoint;
                         await Start(mac.Device);

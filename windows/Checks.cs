@@ -110,6 +110,11 @@ static class Checks
             Require(Desktop.KeysByCode[111]==123 && Desktop.CodeByKey[123]==111);
             Require(Codec.Group("00112233445566778899AABBCCDDEEFF")=="b81a21ad3033c702");
             var nicIP=IPAddress.Parse("192.168.1.15");var mask=IPAddress.Parse("255.255.255.0");
+            Require(LanSearch.BroadcastFor(nicIP,mask)?.ToString()=="192.168.1.255"
+                && LanSearch.BroadcastFor(nicIP,IPAddress.Parse("255.255.255.128"))?.ToString()=="192.168.1.127"
+                && LanSearch.BroadcastFor(nicIP,IPAddress.Any)==null
+                && LanSearch.BroadcastFor(nicIP,IPAddress.Parse("255.255.255.254"))==null
+                && LanSearch.BroadcastFor(IPAddress.Loopback,mask)==null);
             Require(LanSearch.OnLink(nicIP,mask,IPAddress.Parse("192.168.1.18")));
             Require(!LanSearch.OnLink(nicIP,mask,nicIP) && !LanSearch.OnLink(nicIP,mask,IPAddress.Parse("192.168.2.18"))
                 && !LanSearch.OnLink(nicIP,mask,IPAddress.IPv6Loopback));

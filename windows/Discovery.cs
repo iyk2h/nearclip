@@ -530,20 +530,40 @@ static class LanSearch
         return b[0] is >0 and <224 && b[0]!=127 && Enumerable.Range(0,4).All(i=>(a[i]&m[i])==(b[i]&m[i]));
     }
 
-    public static async Task<DiscoveredMac[]> Find(CancellationToken ct,string[] known)
+    internal static IPAddress? BroadcastFor(IPAddress local,IPAddress mask)
     {
-        var hosts=known.Select(h=>IPAddress.TryParse(h,out var ip)?ip:null).OfType<IPAddress>().Distinct().ToArray();
-        var routes=MdnsBrowser.ActiveIPv4Interfaces().Distinct().Select(ip=>(ip,IPAddress.Broadcast)).ToHashSet();
-        // Also contact previously paired LAN addresses when Wi-Fi filters broadcasts.
-        if(hosts.Length>0)try{
-            foreach(var nic in NetworkInterface.GetAllNetworkInterfaces())
+        if(local.AddressFamily!=AddressFamily.InterNetwork || mask.AddressFamily!=AddressFamily.InterNetwork
+            || IPAddress.IsLoopback(local) || local.Equals(IPAddress.Any))return null;
+        var bits=BinaryPrimitives.ReadUInt32BigEndian(mask.GetAddressBytes());
+        var host=~bits;
+        if(bits==0 || host<3 || (host & (host+1))!=0)return null;
+        var bytes=local.GetAddressBytes();
+        BinaryPrimitives.WriteUInt32BigEndian(bytes,BinaryPrimitives.ReadUInt32BigEndian(bytes)|host);
+        return new IPAddress(bytes);
+    }
+
+    public static async Task<DiscoveredMac[]> Find(CancellationToken ct,string[] known,bool broadcast=true)
+    {
+        var hosts=known.Select(h=>IPAddress.TryParse(h,out var ip)?ip:null).OfType<IPAddress>().Distinct().Take(64).ToArray();
+        var locals=MdnsBrowser.ActiveIPv4Interfaces().ToHashSet();
+        var routes=new HashSet<(IPAddress local,IPAddress destination)>();
+        if(broadcast)foreach(var ip in locals)routes.Add((ip,IPAddress.Broadcast));
+        // A VPN can own the default broadcast route. Address each LAN separately too.
+        try{
+            foreach(var nic in NetworkInterface.GetAllNetworkInterfaces()){
+                if(nic.OperationalStatus!=OperationalStatus.Up ||
+                    nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)continue;
                 foreach(var addr in nic.GetIPProperties().UnicastAddresses){
-                    if(!routes.Contains((addr.Address,IPAddress.Broadcast)))continue;
+                    if(!locals.Contains(addr.Address))continue;
+                    var mask=addr.IPv4Mask;
+                    if(broadcast && BroadcastFor(addr.Address,mask) is {} subnet)
+                        routes.Add((addr.Address,subnet));
                     foreach(var host in hosts)
-                        if(OnLink(addr.Address,addr.IPv4Mask,host))routes.Add((addr.Address,host));
+                        if(OnLink(addr.Address,mask,host))routes.Add((addr.Address,host));
                 }
+            }
         }catch(NetworkInformationException){}
-        var tasks=routes.Select(route=>Probe(route.Item1,route.Item2,ct));
-        return (await Task.WhenAll(tasks).ConfigureAwait(false)).SelectMany(x=>x).ToArray();
+        var tasks=routes.Select(route=>Probe(route.local,route.destination,ct));
+        return (await Task.WhenAll(tasks).ConfigureAwait(false)).SelectMany(x=>x).DistinctBy(m=>m.Device).ToArray();
     }
 }
