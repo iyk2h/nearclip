@@ -98,7 +98,7 @@ private final class PointerClock: NSObject {
 
 final class MouseSharing {
     enum Mode: String { case local, requesting, controlling, receiving }
-    enum Suspension: Hashable { case sleep, displaySleep, inactiveSession, screenLock, shortcutRecording }
+    enum Suspension: Hashable { case sleep, displaySleep, inactiveSession, screenLock, shortcutRecording, pairingConfirmation }
     private var suspensions: Set<Suspension> = []
     private var requestedPeer: String?
     var sharingRequested: Bool { requestedPeer != nil || enabled }

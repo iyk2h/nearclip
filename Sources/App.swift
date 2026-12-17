@@ -433,6 +433,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var discoveryDeadline: Timer?
     private var invitationEnds: Date?
     private var verificationAlert: NSAlert?
+    private let pairingLog = Logger(subsystem: "dev.nearclip.mac", category: "pairing")
+    private var pairingFeedback: String?
     private var toggle: NSButton!
     private var menuStatus: NSMenuItem!
     private var menuToggle: NSMenuItem!
@@ -1256,17 +1258,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         pairing.onEnded = { [weak self] in
             guard let self else { return }
             if let sheet = self.verificationAlert { self.window.endSheet(sheet.window, returnCode: .abort) }
-            self.verificationAlert = nil
+            if self.access.isOpen, let end = self.invitationEnds, end <= Date() {
+                self.cancelDiscovery()
+            }
             if !self.access.isOpen { self.pairing?.endDiscovery() }
             self.refresh()
         }
         if access.isOpen { pairing.start() }; refresh()
     }
     private func verifyPairing(name: String, digits: String, reply: @escaping (Bool) -> Void) {
-        guard verificationAlert == nil, !files.busy, !dragImages.busy, !mouse.active, receivePanel == nil, sendPanel == nil else { reply(false); return }
+        guard verificationAlert == nil, !files.busy, !dragImages.busy, mouse.draggedFileName == nil,
+              receivePanel == nil, sendPanel == nil, window.attachedSheet == nil else {
+            pairingLog.notice("pair_confirmation_deferred busy=true")
+            pairingFeedback = ui("Finish the current transfer or dialog, then pair again.")
+            reply(false)
+            updateInvitationHint()
+            return
+        }
+        pairingFeedback = nil
+        pairingLog.notice("pair_confirmation_show active_input=\(self.mouse.active, privacy: .public)")
+        // Return input locally before the approval sheet. Never let a remote click authorize a new device.
+        mouse.suspend(.pairingConfirmation)
+        if window.isMiniaturized { window.deminiaturize(nil) }
         showWindow()
         let dialog = NSAlert(); dialog.messageText = ui("Connect to %1$@?", "\(name)")
-        dialog.informativeText = ui("Compare the six digits on both Macs.\nConfirm on both to start sharing.")
+        dialog.informativeText = ui("Compare the six digits on both devices.\nConfirm on both to start sharing.")
         let number = NSTextField(labelWithString: String(digits.prefix(3)) + "  " + String(digits.suffix(3)))
         number.font = .monospacedDigitSystemFont(ofSize: 42, weight: .semibold)
         number.alignment = .center; number.frame = NSRect(x: 0, y: 0, width: 280, height: 65)
@@ -1279,9 +1295,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         verificationAlert = dialog
         dialog.beginSheetModal(for: window) { [weak self] response in
             self?.verificationAlert = nil
+            self?.mouse.resume(.pairingConfirmation)
+            self?.pairingLog.notice("pair_confirmation_closed accepted=\(response == .alertFirstButtonReturn, privacy: .public)")
             self?.pairInput = checkbox.state == .on
             if response == .alertFirstButtonReturn {
-                self?.networkNote = ui("Compare the code and confirm on the other Mac.")
+                self?.networkNote = ui("Compare the code and confirm on the other device.")
             }
             reply(response == .alertFirstButtonReturn); self?.refresh()
         }
@@ -1550,6 +1568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         refresh()
     }
     private func updateInvitationHint() {
+        if let pairingFeedback { pairingHint.stringValue = pairingFeedback; return }
         if let end = invitationEnds, access.isOpen {
             let seconds = max(0, Int(ceil(end.timeIntervalSinceNow)))
             pairingHint.stringValue = ui("%1$@ left · Confirm only if the six digits match.", String(format: "%d:%02d", seconds / 60, seconds % 60))
@@ -1558,13 +1577,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     private func renewInvitation() {
+        pairingFeedback = nil
         discoveryDeadline?.invalidate()
         invitationEnds = access.needsInitialSetup ? nil : Date().addingTimeInterval(120)
         pairing?.invitationDeadline = invitationEnds
         guard invitationEnds != nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
             guard let self, self.access.isOpen, let end = self.invitationEnds else { timer.invalidate(); return }
-            if Date() >= end { self.cancelDiscovery() } else { self.updateInvitationHint() }
+            if Date() >= end {
+                // The listener rejects new arrivals. An active comparison has its own 120-second timeout.
+                if self.pairing?.busy == true {
+                    timer.invalidate()
+                    self.pairingHint.stringValue = ui("Finish comparing the codes on both devices.")
+                } else { self.cancelDiscovery() }
+            } else { self.updateInvitationHint() }
         }
         discoveryDeadline = timer
         RunLoop.main.add(timer, forMode: .common)
@@ -1928,6 +1954,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         updateSharingUI()
         require(inputShortcuts.stringValue.contains("⌃⌥1") && inputShortcuts.stringValue.contains("⌃⌥2"),
                 "main window shows both numbered shortcuts for a compatible pair")
+        let previousPairingSend = mouse.send
+        mouse.send = { _, _, reply in reply(true) }
+        mouse.receive(MousePacket(kind: .enter, token: UUID(), side: .right, fraction: 0.5), from: "gesture-peer", now: Date().addingTimeInterval(2))
+        require(mouse.active, "remote pointer is active before the new device requests pairing")
+        var decision: Bool?
+        verifyPairing(name: "Fixture PC", digits: "123456") { decision = $0 }
+        require(verificationAlert != nil && window.attachedSheet != nil && !mouse.active && decision == nil, "pairing shows a local code sheet while another device controls the pointer")
+        if let sheet = verificationAlert { window.endSheet(sheet.window, returnCode: .alertSecondButtonReturn) }
+        let sheetLimit = Date().addingTimeInterval(2)
+        while decision == nil && Date() < sheetLimit { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        require(decision == false && verificationAlert == nil && mouse.enabled && !mouse.active, "cancelling restores input readiness without granting a pairing")
+        mouse.send = previousPairingSend
         var sample = InputBindings()
         sample.right = InputChord(code: 19, flags: 0x140000)
         applyBindings(sample)

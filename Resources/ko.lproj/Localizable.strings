@@ -38,10 +38,10 @@
 "Close" = "닫기";
 "Close Window" = "창 닫기";
 "Codes Match · Connect" = "숫자가 같아요 · 연결";
-"Compare the code and confirm on the other Mac." = "다른 Mac에서도 같은 숫자인지 확인하고 연결을 눌러주세요.";
+"Compare the code and confirm on the other device." = "다른 기기에서도 같은 숫자인지 확인하고 연결을 눌러주세요.";
 "Compare the codes" = "양쪽 숫자를 확인하세요";
 "Compare the six digits on both Macs." = "양쪽의 6자리 숫자를 확인하세요.";
-"Compare the six digits on both Macs.\nConfirm on both to start sharing." = "두 Mac에 표시된 숫자가 같은지 확인하세요.\n양쪽에서 확인해야 공유를 시작해요.";
+"Compare the six digits on both devices.\nConfirm on both to start sharing." = "두 기기에 표시된 숫자가 같은지 확인하세요.\n양쪽에서 확인해야 공유를 시작해요.";
 "Confirm the connection to start sharing." = "연결을 확인하면 복사한 내용이 공유돼요.";
 "Connect" = "연결";
 "Connect a Mac to arrange screens" = "연결하면 화면을 배치할 수 있어요";
@@ -478,3 +478,6 @@
 "Connection Help" = "연결 도움말";
 
 "Connection Help ▾" = "연결 도움말 ▾";
+
+"Finish the current transfer or dialog, then pair again." = "진행 중인 전송이나 대화상자를 마친 뒤 다시 연결하세요.";
+"Finish comparing the codes on both devices." = "두 기기의 숫자를 확인한 뒤 연결을 마치세요.";
