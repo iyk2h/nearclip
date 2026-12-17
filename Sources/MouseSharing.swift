@@ -299,6 +299,57 @@ final class MouseSharing {
     var sendKeyboard: ((String, KeyboardPacket, @escaping (Bool) -> Void) -> Void)?
     var onChange: (() -> Void)?
     var onConsentChange: ((String?) -> Void)?
+    // A second, independently authenticated input session. Only the original
+    // controller owns the upstream token. The downstream PC gets a fresh one.
+    typealias RelaySend = (FeaturePacket, @escaping (Bool) -> Void) -> Void
+    var relayDestination: ((ScreenSide) -> RelaySend?)?
+    private var relayPush = EdgePush()
+    private var relay: (id: UUID, send: RelaySend, accepted: Bool, heard: Date, beat: Date)?
+    var relaying: Bool { relay != nil }
+    var windowsPeer = false
+    private func forward(_ packet: FeaturePacket) {
+        guard let route = relay else { return }
+        route.send(packet) { [weak self] ok in
+            if !ok, let self, self.relay?.id == route.id { self.endSession(reason: .connectionChanged) }
+        }
+    }
+    private func closeRelay() {
+        relayPush = EdgePush()
+        guard let route = relay else { return }
+        relay = nil
+        route.send(FeaturePacket(mouse: MousePacket(kind: .leave, token: route.id))) { _ in }
+    }
+    func relayReply(_ packet: MousePacket, now: Date = Date()) {
+        guard let route = relay, packet.token == route.id else { return }
+        switch packet.kind {
+        case .accepted, .heartbeat:
+            if packet.kind == .accepted { relay?.accepted = true }
+            relay?.heard = now
+        case .leave, .deny:
+            relay = nil
+            position = ScreenGeometry.project(CGPoint(x: position.x + (entrySide == .left ? -24 : 24), y: position.y), displays: displays())
+            placeCursor(position)
+            if native { logger.notice("input_relay_return") }
+        default: break
+        }
+    }
+    private func tryRelay(_ packet: MousePacket, now: Date) -> Bool {
+        guard let destination = relayDestination, !windowsPeer, keyboardActive, !secureInputBlocked,
+              !remoteSecureInputBlocked, draggedFileName == nil, !returningFile, pressed.isEmpty,
+              pressedKeys.isEmpty, receivedKeyFlags == 0, packet.flags == 0, receivedGesture == nil,
+              let rect = ScreenGeometry.exit(at: position, deltaX: packet.dx, side: entrySide.opposite, displays: displays())
+        else { relayPush = EdgePush(); return false }
+        guard relayPush.advance(delta: packet.dx, at: now) >= 1 else { return false }
+        relayPush = EdgePush()
+        guard let send = destination(entrySide.opposite) else { return false }
+        flushPresentation()
+        let id = UUID()
+        relay = (id, send, false, now, now)
+        if native { logger.notice("input_relay_request") }
+        forward(FeaturePacket(mouse: MousePacket(kind: .enter, token: id, side: entrySide,
+                                                  fraction: ScreenGeometry.fraction(position.y, in: rect))))
+        return true
+    }
     var onOtherEdge: ((ScreenSide) -> Void)?
     var onEdgeProgress: ((CGPoint?, ScreenSide, Double) -> Void)?
     var onLayout: ((ScreenLayout) -> Void)?
@@ -609,6 +660,7 @@ final class MouseSharing {
                          desktopShortcuts: enabled && supportsSecureDockSwipe ? advertisedDesktopShortcuts : nil, switchAtPointer: true))
     }
     private func protectActiveInput() {
+        if relaying { endSession(reason: .disabled); return }
         if mode == .receiving && !keyboardPausedForSecureInput { pausedKeyboardToken = localKeyboardOffer ?? token }
         localKeyboardOffer = nil
         peerKeyboardOffer = nil
@@ -690,7 +742,7 @@ final class MouseSharing {
             if native, remoteEnabled != (packet.enabled == true) || remoteOffReason != reason {
                 logger.notice("input_peer_enabled value=\(packet.enabled == true, privacy: .public) reason=\(reason?.rawValue ?? (packet.enabled == true ? "ready" : "unknown"), privacy: .public)")
             }
-            peerSupportsNumberedSwitch = packet.switchAtPointer == true
+            peerSupportsNumberedSwitch = packet.switchAtPointer == true || windowsPeer
             remoteOffReason = reason
             remoteEnabled = packet.enabled == true
             remoteDesktopShortcuts = packet.desktopShortcuts
@@ -752,6 +804,7 @@ final class MouseSharing {
         guard let token, token == packet.token, enabled else { return }
         observeSecureInput()
         guard self.token == token else { return }
+        if relaying && packet.kind == .switchDesktop { return }
         if packet.kind == .switchDesktop {
             if let side = packet.side { performDesktopStep(side, now: now) }
             return
@@ -822,6 +875,13 @@ final class MouseSharing {
             onChange?()
         case .input:
             guard mode == .receiving, !returningFile, draggedFileName == nil || (packet.action == .move && !fileDropReleased) else { return }
+            if let route = relay {
+                guard route.accepted else { return }
+                var input = packet
+                input.token = route.id
+                forward(FeaturePacket(mouse: input))
+                return
+            }
             if keyboardPausedForSecureInput {
                 guard packet.action == .move || ((packet.action == .down || packet.action == .up) && packet.button == 0) else { return }
                 var mouse = packet
@@ -1016,7 +1076,7 @@ final class MouseSharing {
     }
     func receiveGesture(_ packet: DockSwipePacket, from sender: String, now: Date = Date()) {
         flushPresentation()
-        guard draggedFileName == nil, enabled, remoteEnabled, gesturesSupported, mode == .receiving,
+        guard !relaying, draggedFileName == nil, enabled, remoteEnabled, gesturesSupported, mode == .receiving,
               sender == peer, packet.token == token, (try? packet.validate()) != nil else { return }
         observeSecureInput()
         guard mode == .receiving, token == packet.token, !keyboardPausedForSecureInput || supportsSecureDockSwipe else { return }
@@ -1073,7 +1133,7 @@ final class MouseSharing {
             // The local app saw these modifiers go down. Give it their releases as well.
             sourceShortcutModifiers = modifiers
             localHeldKeys.removeAll()
-            requestHandoff(at: point, rect: rect, now: Date(), atPointer: true)
+            requestHandoff(at: point, rect: rect, now: Date(), atPointer: !windowsPeer)
         } else if destination != side && mode != .local {
             endSession(reason: .returnShortcut)
         }
@@ -1192,6 +1252,12 @@ final class MouseSharing {
         guard keyboardActive, !remoteSecureInputBlocked, !secureInputBlocked || localBrowserField,
               packet.token == (localKeyboardOffer ?? token) else { return }
         lastHeard = now
+        if let route = relay {
+            guard route.accepted else { return }
+            forward(FeaturePacket(keyboard: KeyboardPacket(token: route.id, action: packet.action, keyCode: packet.keyCode,
+                                                          flags: packet.flags, isRepeat: packet.isRepeat)))
+            return
+        }
         switch packet.action {
         case .down:
             if packet.isRepeat { guard pressedKeys.contains(packet.keyCode) else { return } }
@@ -1214,6 +1280,13 @@ final class MouseSharing {
     }
     func tick(now: Date = Date()) {
         guard enabled else { restoreIfReady(); return }
+        if let route = relay {
+            if now.timeIntervalSince(route.heard) > (route.accepted ? 2 : 1) { endSession(reason: .timeout); return }
+            if route.accepted && now.timeIntervalSince(route.beat) >= 0.4 {
+                relay?.beat = now
+                forward(FeaturePacket(mouse: MousePacket(kind: .heartbeat, token: route.id)))
+            }
+        }
         if !active { pruneStaleLocalHeldKeys() }
         if active {
             let uptime = ProcessInfo.processInfo.systemUptime
@@ -1311,6 +1384,7 @@ final class MouseSharing {
                 edgePush = EdgePush()
             }
             position = entryRect.contains(next) ? next : ScreenGeometry.project(next, displays: displays())
+            if tryRelay(packet, now: now) { return }
             let pickup = !pressed.isEmpty && packet.flags == 0 && canPickUpRemoteDrag && acceptsEdge(position, entryRect)
             draggingAtReturnEdge = pickup &&
                 ScreenGeometry.fileExit(at: position, side: entrySide, displays: displays()) == entryRect
@@ -1412,6 +1486,7 @@ final class MouseSharing {
         }
     }
     func endSession(notify: Bool = true, fraction: Double? = nil, reason: MouseEndReason = .stopped, byPeer: Bool = false) {
+        closeRelay()
         let old = mode, oldToken = token, wasAtPointer = requestedAtPointer
         requestedAtPointer = false
         pausedKeyboardToken = nil

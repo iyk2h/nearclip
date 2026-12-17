@@ -481,3 +481,4 @@
 
 "Finish the current transfer or dialog, then pair again." = "진행 중인 전송이나 대화상자를 마친 뒤 다시 연결하세요.";
 "Finish comparing the codes on both devices." = "두 기기의 숫자를 확인한 뒤 연결을 마치세요.";
+"Allow %1$@ to control %2$@ through this Mac" = "이 Mac을 통해 %1$@에서 %2$@ 제어 허용";

@@ -173,6 +173,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var sessions: [String: LocalTransport] = [:]
     private var computers: [String: SavedComputer] = [:]
     private var groupClipboard = false
+    private var relayMenu: NSMenuItem?
+    private var relayPair: (source: String, target: String, id: String)? {
+        guard computers.count == 2,
+              let pc = computers.first(where: { $0.value.windows == true })?.key,
+              let mac = computers.keys.first(where: { $0 != pc }),
+              let a = try? PairCode.group(mac), let b = try? PairCode.group(pc) else { return nil }
+        return (mac, pc, a + "." + b)
+    }
+    private func refreshRelay() {
+        guard let menu = relayMenu else { return }
+        menu.isHidden = true
+        guard let route = relayPair, let a = computers[route.source], let b = computers[route.target] else { return }
+        menu.title = ui("Allow %1$@ to control %2$@ through this Mac", a.name, b.name)
+        menu.representedObject = route.id
+        menu.isHidden = false
+        menu.state = UserDefaults.standard.string(forKey: "inputRelayPair") == route.id ? .on : .off
+    }
+    @objc private func toggleRelay(_ sender: NSMenuItem) {
+        guard !preview, let route = relayPair, sender.representedObject as? String == route.id else { return }
+        if sender.state == .on {
+            UserDefaults.standard.removeObject(forKey: "inputRelayPair")
+            if mouse.relaying { mouse.endSession() }
+        } else {
+            guard !mouse.active else { return }
+            UserDefaults.standard.set(route.id, forKey: "inputRelayPair")
+        }
+        refreshRelay()
+    }
+    private func relaySender(_ side: ScreenSide) -> MouseSharing.RelaySend? {
+        guard !preview, !switching, !awaitingWake, !terminating, !access.isOpen, !updateWorkInProgress,
+              let route = relayPair, code == route.source, hasConsent(code), hasConsent(route.target),
+              UserDefaults.standard.string(forKey: "inputRelayPair") == route.id,
+              sideFor(route.target) == side, let session = sessions[route.target], !session.selected,
+              session.availability?.enabled == true, session.availability?.keyboardEnabled == true,
+              let pc = session.currentPeers.first, pc.inputReady, pc.features.contains("windows-keys-v1"),
+              pc.device == computers[route.target]?.device else { return nil }
+        return { [weak session] packet, done in
+            guard let session else { done(false); return }
+            session.relayInput(packet, connection: pc.connection, completion: done)
+        }
+    }
     private var recentCopies: [UUID] = []
     private var extraDevices = DeviceList()
     private var deviceRows: [String] = []
@@ -180,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var mappingPicker = NSPopUpButton()
     private var pairInput = false
     private var incomingMap: Int {
-        ModifierMap.index(computers[code]?.mapping, windows: computers[code]?.windows == true)
+        mouse?.relaying == true ? 0 : ModifierMap.index(computers[code]?.mapping, windows: computers[code]?.windows == true)
     }
     private func refreshMapping() {
         let windows = computers[code]?.windows == true
@@ -337,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         guard let computerMenu, let menu = computerMenu.submenu else { return }
         computerMenu.isHidden = computers.isEmpty
         menu.removeAllItems()
-        defer { showSavedDevices() }
+        defer { showSavedDevices(); refreshRelay() }
         for (key, profile) in computers.sorted(by: { $0.value.name.localizedStandardCompare($1.value.name) == .orderedAscending }) {
             let online = sessions[key]?.peerCount == 1
             let duplicate = computers.values.filter { $0.name == profile.name }.count > 1
@@ -635,6 +676,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
         menu.addItem(computerMenu)
+        relayMenu = item("", #selector(toggleRelay(_:)), menu: menu)
+        refreshRelay()
         menuPair = item(ui("Pair a Device…"), #selector(pairMac), menu: menu)
         menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: menu)
         menu.addItem(.separator())
@@ -1322,6 +1365,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             transport.groupClipboard = groupClipboard
             transport.mayRestartLegacy = { [weak self] in self?.updateWorkInProgress == false }
             transport.onEntry = { [weak self] in self?.routeInput(key) }
+            transport.onStandbyMouse = { [weak self, weak transport] packet in
+                guard let self, let transport, self.sessions[key] === transport,
+                      self.mouse.relaying, self.relayPair?.target == key else { return }
+                if packet.kind == .availability && (packet.enabled != true || packet.keyboardEnabled != true) {
+                    self.mouse.endSession(reason: .disabled)
+                } else { self.mouse.relayReply(packet) }
+            }
             sessions[key] = transport
             if transport.selected { self.transport = transport }
             transport.onListening = { [weak self, weak transport] port in
@@ -1357,7 +1407,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             transport.onPeerDetails = { [weak self, weak transport] peers in
                 guard let self, let transport, self.sessions[key] === transport else { return }
                 if let peer = peers.first, peer.features.contains("windows-keys-v1"), self.computers[key]?.windows != true {
-                    self.computers[key]?.windows = true; self.storeProfile(key); self.refreshMapping()
+                    self.computers[key]?.windows = true; self.storeProfile(key); self.refreshMapping(); self.refreshRelay()
+                }
+                if self.mouse.relaying, self.relayPair?.target == key, peers.first?.inputReady != true {
+                    self.mouse.endSession(reason: .connectionChanged)
                 }
                 if self.transport === transport { self.updateFeaturePeer(peers) }
                 else if peers.first?.inputReady == true { self.standby(key) }
@@ -2248,6 +2301,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             if session?["CGSSessionScreenIsLocked"] as? Bool == true { mouse.suspend(.screenLock) }
             restoreInputChoice()
         }
+        mouse.relayDestination = { [weak self] side in self?.relaySender(side) }
         mouse.onOtherEdge = { [weak self] side in
             guard let self, self.sessions.count > 1 else { return }
             let matches = self.sessions.filter { !$0.value.selected && $0.value.availability?.enabled == true && self.hasConsent($0.key) && self.sideFor($0.key) == side }
@@ -2745,6 +2799,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             // reconnects. Keep the same-peer local opt-in, never the old token.
             mouse.setPeer(nil)
             let saved = computers[code]?.layout.flatMap { try? JSONDecoder().decode(ScreenLayout.self, from: $0) }
+            mouse.windowsPeer = next?.features.contains("windows-keys-v1") == true
             if next?.inputReady == true {
                 mouse.setPeer(next?.features.contains(SharingFeature.mouse) == true ? next?.device : nil, savedLayout: saved,
                               supportsKeyboard: next?.features.contains(SharingFeature.keyboard) == true,

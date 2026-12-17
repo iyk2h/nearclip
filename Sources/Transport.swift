@@ -994,6 +994,14 @@ final class LocalTransport {
     var mayRestartLegacy: () -> Bool = { false }
     private var inlineUntil: TimeInterval = 0
     var onEntry: (() -> Void)?
+    var onStandbyMouse: ((MousePacket) -> Void)?
+    func relayInput(_ packet: FeaturePacket, connection: UUID, completion: @escaping (Bool) -> Void) {
+        guard !selected, packet.usesInputChannel, packet.keyboard != nil ||
+                [.enter, .input, .heartbeat, .leave].contains(packet.mouse?.kind),
+              let link = links.values.first(where: { $0.inputReady && $0.id == connection })
+        else { completion(false); return }
+        link.sendFeature(packet, completion: completion)
+    }
     func advertiseStandby(_ packet: MousePacket) {
         guard !selected, packet.kind == .availability, let link = links.values.first(where: { $0.inputReady }) else { return }
         link.sendFeature(FeaturePacket(mouse: packet)) { _ in }
@@ -1383,6 +1391,7 @@ final class LocalTransport {
             guard let self, let peer = link.remote?.device, self.currentPeers.first?.connection == link.id else { return }
             if packet.mouse?.kind == .availability { self.availability = packet.mouse }
             if packet.mouse?.kind == .layout { self.remoteLayout = packet.mouse }
+            if !self.selected, let mouse = packet.mouse { self.onStandbyMouse?(mouse) }
             if !self.selected && packet.mouse?.kind == .enter && packet.mouse?.draggedFileName == nil { self.onEntry?() }
             if self.selected { self.onFeature?(peer, packet); return }
             // Standby peers retain control metadata only. Never queue content for later delivery.
