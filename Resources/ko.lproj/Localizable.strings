@@ -15,8 +15,6 @@
 "Ask each time" = "닫을 때 물어보기";
 "Builds match" = "양쪽 버전 같음";
 "Builds match · %1$@" = "양쪽 버전 같음 · %1$@";
-"Can't see your Mac?" = "Mac이 보이지 않나요?";
-"Can't see your Mac? ▾" = "Mac이 보이지 않나요? ▾";
 "Cancel" = "취소";
 "Cancel Connection" = "연결 취소";
 "Cancel Transfer" = "전송 취소";
@@ -44,7 +42,6 @@
 "Compare the codes" = "양쪽 숫자를 확인하세요";
 "Compare the six digits on both Macs." = "양쪽의 6자리 숫자를 확인하세요.";
 "Compare the six digits on both Macs.\nConfirm on both to start sharing." = "두 Mac에 표시된 숫자가 같은지 확인하세요.\n양쪽에서 확인해야 공유를 시작해요.";
-"Pairing is open for two minutes. Confirm on both devices to add and select the new computer." = "2분 동안 연결 요청을 받아요. 양쪽에서 확인하면 새 기기를 추가하고 선택해요.";
 "Confirm the connection to start sharing." = "연결을 확인하면 복사한 내용이 공유돼요.";
 "Connect" = "연결";
 "Connect a Mac to arrange screens" = "연결하면 화면을 배치할 수 있어요";
@@ -126,7 +123,6 @@
 "Hide Connection Help ▴" = "연결 도움말 접기 ▴";
 "Hide NearClip" = "NearClip 가리기";
 "Hide Others" = "기타 가리기";
-"On Windows, choose this Mac in NearClip.\nOn a paired Mac, choose Add Device." = "Windows에서는 NearClip에서 이 Mac을 선택하세요.\n이미 연결된 Mac에서는 ‘기기 추가…’을 누르세요.";
 "Images can be up to 128 MiB and 40 million pixels." = "이미지는 128MiB, 4천만 화소까지 공유할 수 있어요.";
 "Input Monitoring" = "입력 모니터링";
 "Input connection · " = "입력 전용 연결 · ";
@@ -434,7 +430,6 @@
 "Pair a Device…" = "기기 페어링…";
 "Forget Selected Device…" = "페어링 해제…";
 "Forget %1$@?" = "‘%1$@’ 페어링을 해제할까요?";
-"Choose Connect and compare the codes on both Macs. After pairing, open NearClip from the menu bar." = "연결을 누르고 두 Mac의 숫자를 비교하세요. 페어링 후에는 메뉴 막대에서 NearClip을 열 수 있어요.";
 "Connected · %1$@" = "연결됨 · %1$@";
 "Paused · %1$@" = "공유 일시정지 · %1$@";
 "Offline · %1$@" = "오프라인 · %1$@";
@@ -473,3 +468,13 @@
 "Automatic" = "자동";
 "Keyboard mapping" = "키보드 매핑";
 "Share the clipboard with all connected devices" = "연결된 모든 기기와 클립보드 공유";
+
+"Windows: Open NearClip and select this Mac. If it’s missing, enter the address below on the PC.\nMac: Choose Add Device on the other Mac." = "Windows에서는 NearClip을 열고 이 Mac을 선택하세요. 목록에 없으면 PC에 아래 주소를 입력하세요.\nMac에서는 상대 Mac의 ‘기기 추가’를 누르세요.";
+
+"%1$@ left · Confirm only if the six digits match." = "%1$@ 남음 · 양쪽의 여섯 자리 숫자가 같을 때만 승인하세요.";
+
+"Confirm only if the six digits match on both devices." = "양쪽의 여섯 자리 숫자가 같을 때만 승인하세요.";
+
+"Connection Help" = "연결 도움말";
+
+"Connection Help ▾" = "연결 도움말 ▾";
