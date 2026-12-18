@@ -194,7 +194,6 @@
 "Open NearClip on the other computer" = "다른 컴퓨터에서도 NearClip을 켜주세요";
 "Open NearClip on the other Mac and join the same network." = "같은 네트워크에서 상대 Mac의 NearClip을 켜주세요.";
 "Open NearClip…" = "NearClip 열기…";
-"Open Screen Layout to review permissions." = "권한 확인 필요 · 화면 배치를 펼쳐 허용 상태를 확인하세요.";
 "Opening the update window…" = "업데이트 창을 열고 있어요…";
 "Other Mac ← This Mac" = "상대 Mac ← 이 Mac";
 "Other Mac: macOS %1$@ · " = "상대 macOS %1$@ · ";
@@ -509,3 +508,5 @@
 "Android controls and shortcuts" = "Android 제어 및 단축키";
 "%1$@ to switch" = "%1$@ 전환";
 "⌥Esc to return" = "⌥Esc 복귀";
+"Devices" = "기기";
+"Allow %1$@ in System Settings." = "시스템 설정에서 %1$@ 권한을 허용하세요.";

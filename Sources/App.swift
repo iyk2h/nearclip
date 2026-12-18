@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var permissionActions: NSView!
     private var inlinePermissionActions: NSView!
     private var inlineNetworkSettings: NSButton!
+    private var connectionNoticeRow: NSStackView!
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
     private let phone = PhoneLink()
     private var phoneItem: NSMenuItem?
@@ -381,8 +382,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let b = button(entry.title, action: #selector(pickDevice(_:)))
             b.identifier = (entry.representedObject as? String).map { NSUserInterfaceItemIdentifier($0) }
             b.lineBreakMode = .byTruncatingTail
+            b.isBordered = false
+            b.contentTintColor = .secondaryLabelColor
+            b.isHidden = !sessions.contains { key, session in
+                session.peerCount == 1 && (try? PairCode.group(key)) == entry.representedObject as? String
+            }
             extraDevices.addArrangedSubview(b)
         }
+        extraDevices.isHidden = extraDevices.arrangedSubviews.allSatisfy { $0.isHidden }
     }
     @objc private func pickDevice(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let entry = computerMenu.submenu?.items.first(where: { $0.representedObject as? String == id }), entry.isEnabled else { return }
@@ -529,7 +536,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var mouseDisclosure: NSButton!
     private var permissionLabel = NSTextField(wrappingLabelWithString: "")
     private var mouseSetupError: String?
-    private var permissions = MousePermissions(accessibility: false, posting: false, monitoring: false)
+    private let permissionLog = Logger(subsystem: "dev.nearclip.mac", category: "permissions")
+    private var reportedPermissions = false
+    private var permissions = MousePermissions(accessibility: false, posting: false, monitoring: false) {
+        didSet {
+            guard !preview, !reportedPermissions || permissions != oldValue else { return }
+            reportedPermissions = true
+            let p = permissions
+            permissionLog.notice("input_permissions accessibility=\(p.accessibility, privacy: .public) posting=\(p.posting, privacy: .public) monitoring=\(p.monitoring, privacy: .public)")
+        }
+    }
     private var mainStack: NSStackView!
     private var peerLabel = NSTextField(labelWithString: "")
     private var peerDetail = NSTextField(wrappingLabelWithString: "")
@@ -759,9 +775,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuConnectionIssue.isHidden = true
         item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
         menu.addItem(.separator())
+        let devices = NSMenu(title: ui("Devices"))
+        devices.autoenablesItems = false
+        let devicesItem = NSMenuItem(title: devices.title, action: nil, keyEquivalent: "")
+        devicesItem.submenu = devices
+        menu.addItem(devicesItem)
         computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
-        menu.addItem(computerMenu)
+        devices.addItem(computerMenu)
         phoneShortcut.toggle = { [weak self] in
             guard let self, self.phone.connected else { return }
             if self.controllingPhone { self.phone.returnToMac() }
@@ -769,7 +790,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         phoneControlMenu = item(ui("Control Android"), #selector(controlAndroid), menu:menu)
         phoneControlMenu?.isHidden = true
-        phoneItem = item(ui("Connect Android…"), #selector(connectPhone), menu:menu)
+        phoneItem = item(ui("Connect Android…"), #selector(connectPhone), menu: devices)
         phone.persistPairing = !preview
         phone.take = { [weak self] in
             guard let self, self.enabled, !self.mouse.active, self.pairing?.busy != true, self.verificationAlert == nil, !self.awaitingWake,
@@ -806,9 +827,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             }
             self.updateSharingUI()
         }
-        relayMenu = item("", #selector(toggleRelay(_:)), menu: menu)
+        relayMenu = item("", #selector(toggleRelay(_:)), menu: devices)
         refreshRelay()
-        menuPair = item(ui("Pair a Device…"), #selector(pairMac), menu: menu)
+        menuPair = item(ui("Pair a Device…"), #selector(pairMac), menu: devices)
         menu.addItem(.separator())
         menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
         menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
@@ -832,12 +853,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         item(ui("Screen Layout…"), #selector(showSharing), menu: input)
         menuMouseStop = item(ui("Stop Input Sharing  %1$@", mouse.bindings.stop.label), #selector(stopInput), menu: input)
         menu.addItem(.separator())
-        menuFind = item(ui("Find Mac Again"), #selector(retry), menu: menu)
+        menuFind = item(ui("Find Mac Again"), #selector(retry), menu: devices)
         item(ui("Settings…"), #selector(showSettings), menu: menu, key: ",")
         crashMenu = item(ui("Review Crash Report…"), #selector(reviewCrash), menu: menu)
         crashMenu.isHidden = true
         updateMenus = [item(ui("Check for Updates…"), #selector(checkUpdates), menu: menu)]
-        menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: menu)
+        devices.addItem(.separator())
+        menuForget = item(ui("Forget Selected Device…"), #selector(forgetPairing), menu: devices)
         menu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: menu, key: "q")
         menu.autoenablesItems = false
@@ -1123,13 +1145,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         fileProgress.style = .bar; fileProgress.isHidden = true
         mouseDisclosure = button(ui("Screen Layout ▸"), action: #selector(toggleMouseDetails))
         mouseDisclosure.controlSize = .small
+        mouseDisclosure.setAccessibilityLabel(ui("Screen Layout"))
         permissionLabel.font = .systemFont(ofSize: 11); permissionLabel.textColor = .secondaryLabelColor
         permissionLabel.maximumNumberOfLines = 3
         permissionActions = row([button(ui("Accessibility"), action: #selector(accessibilitySettings)), button(ui("Input Monitoring"), action: #selector(inputSettings)), button(ui("Check Again"), action: #selector(recheckPermissions)), flexible(NSView())])
         gestureHint.font = .systemFont(ofSize: 11); gestureHint.textColor = .secondaryLabelColor
         gestureHint.maximumNumberOfLines = 3
         mouseDetails = column([
-            separator(), row([flexible(label(ui("Screen Layout"), size: 12, weight: .semibold)), swapScreens]),
+            separator(),
             overview, arrangement, arrangementHint, gestureHint, permissionLabel, permissionActions
         ], spacing: 8)
         mouseDetails.isHidden = true
@@ -1153,7 +1176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let guidanceRow = row([indent, flexible(guidance)])
         inputGuidance = guidanceRow
         let inputRow = column([
-            row([symbol("keyboard", size: 20), flexible(column([inputTitle, inputStatusRow], spacing: 3)), mouseDisclosure, mouseToggle]),
+            row([symbol("keyboard", size: 20), flexible(column([inputTitle, inputStatusRow], spacing: 3)), swapScreens, mouseDisclosure, mouseToggle]),
             guidanceRow, inlinePermissionActions, mouseDetails
         ], spacing: 8)
         fileActions = row([fileCancel, revealButton, flexible(NSView())]); fileActions.isHidden = true
@@ -1283,7 +1306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let helpButton = button(ui("Help"), action: #selector(help)); helpButton.controlSize = .small
         let quitButton = button(ui("Quit"), action: #selector(quit)); quitButton.controlSize = .small
         let footer = row([label("v" + version + " · " + buildNumber + " beta", size: 11, color: .secondaryLabelColor), flexible(NSView()), helpButton, quitButton])
-        let connectionNoticeRow = row([flexible(connectionHint), inlineNetworkSettings])
+        connectionNoticeRow = row([flexible(connectionHint), inlineNetworkSettings])
         connectionNoticeRow.alignment = .centerY
         let stack = column([heading, connectionNoticeRow, bodyScroll, footer], spacing: 14)
         mainStack = stack
@@ -1834,6 +1857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else if !peers.isEmpty { activityLabel.stringValue = lastActivity }
         else { activityLabel.stringValue = ui("Text and images sync after you connect.") }
         connectionHint.isHidden = (!peers.isEmpty && !busy) || (!access.isOpen && !access.hasTrustedPeer)
+        connectionNoticeRow?.isHidden = connectionHint.isHidden
         connectionHint.stringValue = networkNote ?? (busy ? ui("Compare the six digits on both Macs.") : ui("Open NearClip on the other Mac and join the same network."))
         inlineNetworkSettings?.isHidden = connectionHint.isHidden || networkNote != NetworkNotice.localNetworkDenied.message
         sharingActions?.isHidden = !access.hasTrustedPeer && peers.isEmpty
@@ -2109,6 +2133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard value else { print("FAIL: " + text); fflush(stdout); exit(1) }
             print("PASS: " + text)
         }
+        require(menuPair.menu !== statusItem.menu && menuForget.menu === menuPair.menu && relayMenu?.menu === menuPair.menu, "pairing, relay and removal stay in Devices")
         require(statusItem.menu?.items.contains(where: { $0.action == #selector(quit) }) == true, "menu bar exposes quit")
         let original = code
         let pcCode = "BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB"
@@ -3415,6 +3440,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText
         permissionLabel.isHidden = permissions.granted
         preferencesPermissions.stringValue = permissionLabel.stringValue
+        for row in [permissionActions, inlinePermissionActions].compactMap({ $0 as? NSStackView }) {
+            for button in row.arrangedSubviews.compactMap({ $0 as? NSButton }) {
+                if button.action == #selector(accessibilitySettings) { button.isHidden = permissions.accessibility && permissions.posting }
+                if button.action == #selector(inputSettings) { button.isHidden = permissions.monitoring }
+            }
+        }
         permissionActions?.isHidden = permissions.granted
         inlinePermissionActions?.isHidden = permissions.granted || !mouse.sharingRequested || mouseDetailsExpanded
         peerVersionLabel.isHidden = featurePeer == nil
@@ -3435,11 +3466,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuSendFile?.isEnabled = fileButton.isEnabled
         menuRetryFiles?.isEnabled = fileButton.isEnabled && unsent?.peer == featurePeer?.device
         fileActions?.isHidden = fileCancel.isHidden && revealButton.isHidden
+        swapScreens.isHidden = !mouseDetailsExpanded || !supportsMouse || mouse.active
         swapScreens.isEnabled = supportsMouse && !mouse.active
         mouseToggle.isEnabled = mouse.sharingRequested || (enabled && supportsMouse) || offlineInputDevice != nil
         inputTitle.stringValue = featurePeer?.features.contains(SharingFeature.keyboard) == true || !supportsMouse ? ui("Mouse & Keyboard") : ui("Mouse")
         mouseToggle.state = mouse.sharingRequested ? .on : .off
-        inputShortcuts.isHidden = !mouse.sharingRequested || mouseDetailsExpanded
+        inputShortcuts.isHidden = !mouse.sharingRequested || mouseDetailsExpanded || !permissions.granted
         let bindings = mouse.bindings
         let switchHint = mouse.peerSupportsNumberedSwitch && mouse.enabled && mouse.remoteEnabled ? bindings.switchHint : ""
         let returnHint = ui("%1$@ return · %2$@ turn off sharing", bindings.bringBack.label, bindings.stop.label)
@@ -3482,7 +3514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             if mouse.offReason == .tapTimeout {
                 mouseHint.stringValue = ui("Restoring input on this Mac…")
             } else {
-                mouseHint.stringValue = permissions.granted && mouse.offReason != .permissions ? ui("Preference saved. Sharing resumes when this Mac reconnects.") : ui("Open Screen Layout to review permissions.")
+                mouseHint.stringValue = ui("Preference saved. Sharing resumes when this Mac reconnects.")
             }
         }
         else if offlineInputDevice != nil { mouseHint.stringValue = ui("Turn on sharing now to start when your paired Mac reconnects.") }
@@ -3499,7 +3531,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         else {
             mouseHint.stringValue = mouse.side == .left ? ui("Move the pointer through the left edge to the other Mac.") : ui("Move the pointer through the right edge to the other Mac.")
         }
-        mouseHint.isHidden = (inputStatus == .ready && mouse.inputPauseMessage == nil && !controllingPhone)
+        if inputStatus == .permission { mouseHint.stringValue = ui("Allow %1$@ in System Settings.", permissions.missing.joined(separator: " · ")) }
+        mouseHint.isHidden = (mouseDetailsExpanded && inputStatus == .permission) || (inputStatus == .ready && mouse.inputPauseMessage == nil && !controllingPhone)
         inputGuidance.isHidden = mouseHint.isHidden && inputShortcuts.isHidden
         fileLabel.isHidden = (fileLabel.stringValue == Self.fileHint && fileProgress.isHidden && fileActions.isHidden)
         menuMouseToggle?.state = mouse.sharingRequested ? .on : .off

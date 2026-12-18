@@ -31,6 +31,14 @@ if not re.fullmatch(r'\d+\.\d+\.\d+', version) or not re.fullmatch(r'\d+', build
 if info['CFBundleIdentifier'] != 'dev.nearclip.mac':
     raise SystemExit('Unexpected app identifier')
 subprocess.run(['codesign', '--verify', '--deep', '--strict', str(a.app)], check=True)
+# Builds 108 and 109 share this macOS identity. A matching Sparkle key
+# alone cannot preserve macOS permissions across a certificate rotation.
+if not a.test_local:
+    requirement = 'identifier "dev.nearclip.mac" and certificate root = H"625c291acbbe0e28ced7a7134a58a4f1e9ed3c3b"'
+    subprocess.run(['codesign', '--verify', '--strict', '--test-requirement', '='+requirement, str(a.app)], check=True)
+    designated = subprocess.check_output(['codesign', '-d', '-r-', str(a.app)], stderr=subprocess.STDOUT, text=True)
+    if 'designated => '+requirement not in designated.splitlines():
+        raise SystemExit('Signing requirement changed. Review macOS permission migration before publishing.')
 # Do not sign metadata for one app while uploading a different archive.
 def bundle_digest(path):
     digest = hashlib.sha256()

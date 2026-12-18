@@ -291,9 +291,10 @@ final class DeviceOverview: NSView {
     override var isFlipped: Bool { true }
     override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: 84) }
     func show(_ topology: DeviceTopology, local: DeviceTopology.Node, selected: String) {
-        isHidden = topology.neighbors.count < 2 && !topology.neighbors.contains { $0.platform == .android }
+        let live = topology.neighbors.filter { $0.connected }
+        isHidden = live.count < 2 && !live.contains { $0.platform == .android }
         guard !isHidden else { return }
-        nodes = topology.ordered(.left) + [local] + topology.ordered(.right) + topology.ordered(.top)
+        nodes = (topology.ordered(.left) + [local] + topology.ordered(.right) + topology.ordered(.top)).filter { $0.connected }
         self.selected = selected
         setAccessibilityElement(true)
         setAccessibilityLabel(nodes.map(\.name).joined(separator: " · "))

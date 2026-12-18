@@ -4,7 +4,7 @@ import Carbon
 import OSLog
 import QuartzCore
 
-struct MousePermissions {
+struct MousePermissions: Equatable {
     let accessibility: Bool
     let posting: Bool
     let monitoring: Bool
