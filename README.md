@@ -8,7 +8,7 @@ NearClip is free and ad-free. Transfers are encrypted. NearClip keeps no clipboa
 
 | Computer / Device | Download | Requirements |
 | --- | --- | --- |
-| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip-releases/releases/download/v0.4.4-build104/NearClip-0.4.4-build104-macOS.dmg) · [Build 104 notes](https://github.com/iyk2h/nearclip-releases/releases/tag/v0.4.4-build104) | macOS 13 or later · Apple silicon or Intel |
+| Mac | [**NearClip for Mac (.dmg)**](https://github.com/iyk2h/nearclip-releases/releases/download/v0.5.2-build107/NearClip-0.5.2-build107-macOS.dmg) · [Build 107 notes](https://github.com/iyk2h/nearclip-releases/releases/tag/v0.5.2-build107) | macOS 13 or later · Apple silicon or Intel |
 | Windows PC | [**NearClip for Windows (.exe)**](https://github.com/iyk2h/nearclip-releases/releases/download/windows-preview/NearClip.exe) · [Preview notes and SHA-256](https://github.com/iyk2h/nearclip-releases/releases/tag/windows-preview) | Windows 10 or 11 · x64 · Preview |
 | Android (experimental) | [**NearClip for Android (.apk)**](https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk) · [Android setup guide](android/README.md) | Android 13 or later |
 
