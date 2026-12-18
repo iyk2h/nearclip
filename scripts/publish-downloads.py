@@ -162,6 +162,7 @@ def main():
         require(not args.publish,'Missing artifact directory')
         return
     if args.publish:
+        os.environ['GH_TOKEN'] = ''.join(os.environ.get('GH_TOKEN','').split())
         require(os.environ.get('GH_TOKEN'), 'Set NEARCLIP_RELEASES_TOKEN with Contents write on '+REPO)
         require(os.environ.get('GITHUB_REF') == 'refs/tags/'+args.tag and os.environ.get('GITHUB_EVENT_NAME') == 'push', 'Tag push required')
     with tempfile.TemporaryDirectory() as tmp:

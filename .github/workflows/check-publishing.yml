@@ -26,6 +26,9 @@ jobs:
           GH_TOKEN: ${{ secrets.NEARCLIP_RELEASES_TOKEN }}
         run: |
           : "${GH_TOKEN:?Missing NEARCLIP_RELEASES_TOKEN}"
+          export GH_TOKEN="$(printf '%s' "$GH_TOKEN" | tr -d '[:space:]')"
+          gh api user --silent
+          gh api repos/iyk2h/nearclip-releases --silent
           git clone --depth=1 --branch main https://github.com/iyk2h/nearclip-releases.git "$RUNNER_TEMP/public"
           cd "$RUNNER_TEMP/public"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --dry-run origin HEAD:refs/heads/nearclip-access-check
