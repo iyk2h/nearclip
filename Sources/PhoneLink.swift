@@ -39,12 +39,16 @@ struct PhoneMovement {
     static func clamp(_ value: Double) -> Double {
         value.isFinite ? min(3, max(0.25, value)) : 1
     }
-    mutating func move(_ dx: Double, _ dy: Double, speed: Double) -> String? {
+    mutating func moveDelta(_ dx: Double, _ dy: Double, speed: Double) -> (Int, Int)? {
         let scale = Self.clamp(speed)
         x += dx * scale; y += dy * scale
         let ix = Int(x), iy = Int(y)
         x -= Double(ix); y -= Double(iy)
-        return ix == 0 && iy == 0 ? nil : "move \(ix) \(iy)"
+        return ix == 0 && iy == 0 ? nil : (ix, iy)
+    }
+    mutating func move(_ dx: Double, _ dy: Double, speed: Double) -> String? {
+        guard let (ix, iy) = moveDelta(dx, dy, speed: speed) else { return nil }
+        return "move \(ix) \(iy)"
     }
 }
 
@@ -214,6 +218,7 @@ final class PhoneShortcut {
 
 private final class PhonePad: NSPanel {
     var send: (String)->Void = { _ in }
+    var sendMove: (Int, Int) -> Void = { _, _ in }
     var take: ()->Bool = { false }
     var releaseInput: ()->Void = {}
     private(set) var captured = false
@@ -313,7 +318,7 @@ private final class PhonePad: NSPanel {
             }
             let dx = event.getDoubleValueField(.mouseEventDeltaX)
             let dy = event.getDoubleValueField(.mouseEventDeltaY)
-            if let motion = movement.move(dx, dy, speed: speed) { send(motion) }
+            if let (ix, iy) = movement.moveDelta(dx, dy, speed: speed) { sendMove(ix, iy) }
             scheduleCursorPin()
             return nil
         case .leftMouseDown:
@@ -410,6 +415,7 @@ private final class PhonePad: NSPanel {
         let hasTap = installMouseTap()
         positionPanel(on: activeScreen, fullscreen: !hasTap)
         previous = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
         orderFrontRegardless()
         makeKeyAndOrderFront(nil)
         if !isKeyWindow {
@@ -420,7 +426,6 @@ private final class PhonePad: NSPanel {
                 makeKeyAndOrderFront(nil)
             }
         }
-        NSApp.activate(ignoringOtherApps: true)
         guard isKeyWindow, makeFirstResponder(editor) else {
             NSLog("NearClip PhonePad.capture failed: isKeyWindow=\(isKeyWindow)")
             removeMouseTap()
@@ -561,7 +566,7 @@ private final class PhonePad: NSPanel {
         switch event.type {
         case .mouseMoved,.leftMouseDragged:
             guard mouseTap == nil else { return }
-            if let motion = movement.move(event.deltaX, event.deltaY, speed:speed) { send(motion) }
+            if let (ix, iy) = movement.moveDelta(event.deltaX, event.deltaY, speed: speed) { sendMove(ix, iy) }
             if let target = captureTarget, let loc = CGEvent(source: nil)?.location,
                abs(loc.x - target.x) > 1.5 || abs(loc.y - target.y) > 1.5 {
                 _ = CGWarpMouseCursorPosition(target)
@@ -607,12 +612,18 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     private var listener: NWListener?
     private var reconnectListener: NWListener?
     private var socket: NWConnection?
+    private var pendingIncoming: NWConnection?
     private var invitation: NSWindow?
     private var pad: PhonePad?
     private var cipher: PhoneCipher?
     private var timer: Timer?
     private var pending = 0
     private var suspended = false
+    private var paused = false
+    private var moveAccX = 0
+    private var moveAccY = 0
+    private var moveFlushWork: DispatchWorkItem?
+    private var lastMoveSent: TimeInterval = 0
     var switchChord: PhoneHotkey? = .default {
         didSet {
             pad?.switchChord = switchChord
@@ -650,12 +661,16 @@ final class PhoneLink: NSObject, NSWindowDelegate {
     private static func tcpParameters(localEndpoint: NWEndpoint? = nil) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 5
+        tcp.keepaliveInterval = 2
+        tcp.keepaliveCount = 3
         let params = NWParameters(tls: nil, tcp: tcp)
         if let localEndpoint { params.requiredLocalEndpoint = localEndpoint }
         return params
     }
     func listenForSaved() {
-        guard persistPairing, !suspended, !connected, listener == nil, reconnectListener == nil,
+        guard persistPairing, !suspended, !paused, listener == nil, reconnectListener == nil,
               let secret = loadSavedSecret(),
               let fixedPort = NWEndpoint.Port(rawValue: Self.defaultPort) else { return }
         guard let server = try? NWListener(using: Self.tcpParameters(), on: fixedPort) else { return }
@@ -671,30 +686,35 @@ final class PhoneLink: NSObject, NSWindowDelegate {
             }
         }
         server.newConnectionHandler = { [weak self, weak server] client in
-            guard let self, let server, self.reconnectListener === server, self.socket == nil else { client.cancel(); return }
+            guard let self, let server, self.reconnectListener === server else { client.cancel(); return }
             self.handleIncoming(client, secret: secret, fromQR: false)
         }
         server.start(queue: .main)
     }
     private func handleIncoming(_ client: NWConnection, secret: Data, fromQR: Bool) {
-        self.socket = client
+        pendingIncoming?.cancel()
+        pendingIncoming = client
         let challenge = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
         let session = PhoneCipher(secret:secret,challenge:challenge)
         client.start(queue:.main)
         client.send(content:challenge, completion:.contentProcessed { _ in })
         DispatchQueue.main.asyncAfter(deadline:.now()+5) { [weak self, weak client] in
-            guard let self, let client, self.socket === client, !self.connected else { return }
-            self.socket = nil; client.cancel()
+            guard let self, let client, self.pendingIncoming === client else { return }
+            self.pendingIncoming = nil; client.cancel()
         }
         client.receive(minimumIncompleteLength:32, maximumLength:32) { [weak self,weak client] data,_,_,error in
-            guard let self, let client, self.socket === client else { return }
-            guard error == nil, let data, session.accepts(data) else { self.socket=nil; client.cancel(); return }
+            guard let self, let client, self.pendingIncoming === client else { return }
+            guard error == nil, let data, session.accepts(data) else {
+                self.pendingIncoming = nil; client.cancel(); return
+            }
+            self.pendingIncoming = nil
             if fromQR { self.saveSecret(secret) }
             self.startControl(client,session)
         }
     }
     func open(address: String, inline: Bool = false) throws {
         suspended = false
+        paused = false
         stop(resumeSaved: false)
         reconnectListener?.cancel(); reconnectListener = nil
         let secret = SymmetricKey(size:.bits256).withUnsafeBytes { Data($0) }
@@ -778,33 +798,92 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         invitation = w; w.delegate=self; w.center(); NSApp.activate(ignoringOtherApps:true); w.makeKeyAndOrderFront(nil)
     }
     func windowWillClose(_ notification: Notification) { if notification.object as? NSWindow === invitation { stop() } }
+    private func resetMoveQueue() {
+        moveFlushWork?.cancel()
+        moveFlushWork = nil
+        moveAccX = 0
+        moveAccY = 0
+        lastMoveSent = 0
+    }
+    private func enqueueMove(_ dx: Int, _ dy: Int) {
+        moveAccX += dx
+        moveAccY += dy
+        guard connected, pending < 48 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastMoveSent
+        if elapsed >= 0.008 && moveFlushWork == nil {
+            flushPendingMove(now: now)
+        } else if moveFlushWork == nil {
+            let delay = max(0.002, 0.008 - elapsed)
+            let work = DispatchWorkItem { [weak self] in
+                self?.flushPendingMove()
+            }
+            moveFlushWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+    private func flushPendingMove(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        moveFlushWork?.cancel()
+        moveFlushWork = nil
+        guard connected, pending < 48, (moveAccX != 0 || moveAccY != 0) else { return }
+        let dx = moveAccX, dy = moveAccY
+        moveAccX = 0; moveAccY = 0
+        lastMoveSent = now
+        sendRaw("move \(dx) \(dy)")
+    }
     private func startControl(_ client:NWConnection,_ session:PhoneCipher) {
-        listener?.cancel(); listener=nil; reconnectListener?.cancel(); reconnectListener=nil
+        listener?.cancel(); listener=nil
         invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
         inlineCode=nil; inline=false
-        cipher=session
+        if let oldSocket = socket, oldSocket !== client {
+            timer?.invalidate(); timer = nil
+            pad?.relinquish(); pad?.orderOut(nil); pad = nil
+            cipher = nil; pending = 0
+            resetMoveQueue()
+            socket = nil
+            oldSocket.cancel()
+        }
+        self.socket = client
+        cipher = session
+        resetMoveQueue()
         let pad = PhonePad(contentRect:.zero,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         pad.switchChord = switchChord
         pad.speed = speed; pad.isReleasedWhenClosed=false; pad.take=take; pad.releaseInput=releaseInput
         pad.send = { [weak self] in self?.send($0) }
+        pad.sendMove = { [weak self] dx, dy in self?.enqueueMove(dx, dy) }
         self.pad=pad; pad.arm(); send("ready"); sendShortcutLabel()
         client.receive(minimumIncompleteLength:1,maximumLength:1) { [weak self,weak client] _,_,_,_ in
             if let client, self?.socket === client { self?.stop() }
         }
-        let beat = Timer(timeInterval:1,repeats:true) { [weak self] _ in self?.send("ping") }
-        timer=beat; RunLoop.main.add(beat,forMode:.common); onChange()
+        let beat = Timer(timeInterval:2,repeats:true) { [weak self] _ in self?.send("ping") }
+        timer=beat; RunLoop.main.add(beat,forMode:.common)
+        if reconnectListener == nil { listenForSaved() }
+        onChange()
     }
     private func send(_ event:String) {
+        if event == "ping" && pending > 0 { return }
+        if event == "down" || event == "up" || event == "scroll_start" || event == "scroll" || event == "hscroll" || event == "exit" {
+            flushPendingMove()
+        }
+        sendRaw(event)
+    }
+    private func sendRaw(_ event: String) {
         guard let client=socket, cipher != nil else { return }
-        guard pending < 128, let bytes = try? cipher?.seal(event) else { stop(); return }
+        guard pending < 256, let bytes = try? cipher?.seal(event) else { stop(); return }
         pending += 1
         client.send(content:bytes,completion:.contentProcessed { [weak self, weak client] error in
             guard let self, let client, self.socket === client else { return }
             self.pending -= 1
-            if error != nil { self.stop() }
+            if error != nil {
+                self.stop()
+            } else if self.pending < 24 && (self.moveAccX != 0 || self.moveAccY != 0) {
+                self.flushPendingMove()
+            }
         })
     }
     func disconnectByUser() {
+        flushPendingMove()
+        resetMoveQueue()
         if let client = socket, cipher != nil, let bytes = try? cipher?.seal("bye") {
             let disconnecting = client
             cipher = nil; pending = 0; timer?.invalidate(); timer = nil
@@ -821,17 +900,31 @@ final class PhoneLink: NSObject, NSWindowDelegate {
         }
         stop()
     }
+    func pauseForSleep() {
+        paused = true
+        pendingIncoming?.cancel(); pendingIncoming = nil
+        stop(resumeSaved: false)
+        reconnectListener?.cancel(); reconnectListener = nil
+    }
+    func resumeSaved() {
+        guard paused else { return }
+        paused = false
+        listenForSaved()
+    }
     func suspend() {
         suspended = true
+        pendingIncoming?.cancel(); pendingIncoming = nil
         stop(resumeSaved: false)
         reconnectListener?.cancel(); reconnectListener = nil
     }
     func stop(resumeSaved: Bool = true) {
         inlineCode=nil; inline=false
+        resetMoveQueue()
+        pendingIncoming?.cancel(); pendingIncoming = nil
         cipher=nil; pending=0; timer?.invalidate(); timer=nil
         pad?.relinquish(); pad?.orderOut(nil); pad=nil
         invitation?.delegate=nil; invitation?.orderOut(nil); invitation=nil
         socket?.cancel(); socket=nil; listener?.cancel(); listener=nil; onChange()
-        if resumeSaved && !suspended { listenForSaved() }
+        if resumeSaved && !suspended && !paused { listenForSaved() }
     }
 }

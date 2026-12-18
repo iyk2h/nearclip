@@ -4,6 +4,10 @@ import android.accessibilityservice.*;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.os.*;
 import android.text.InputType;
 import android.util.Log;
@@ -32,21 +36,32 @@ public final class PhoneControl extends AccessibilityService {
     private float scrollX, scrollY, pendingScrollDx, pendingScrollDy;
     private GestureDescription.StrokeDescription activeStroke;
     private Runnable scrollIdleEnd;
+    private boolean liveDragging, dragEnding, dragInFlight;
+    private float dragCurX, dragCurY, dragTargetX, dragTargetY;
+    private GestureDescription.StrokeDescription dragStroke;
+    private ConnectivityManager cm;
+    private ConnectivityManager.NetworkCallback wifiCallback;
     private int reconnectAttempt;
     private Runnable reconnectTask;
     private String connectedHost, composedText = "", switchShortcut = "⌃⌥3";
     private float x, y, sx, sy;
     private long downAt, scrollAt, hscrollAt;
 
+    private boolean isScreenReadyForSession() {
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        PowerManager pm = getSystemService(PowerManager.class);
+        return (km == null || !km.isKeyguardLocked()) && (pm == null || pm.isInteractive());
+    }
+
     private final BroadcastReceiver sessionReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             String action = i.getAction();
             if (Intent.ACTION_SCREEN_OFF.equals(action)) {
                 disconnectSession(false);
-            } else if (Intent.ACTION_USER_PRESENT.equals(action)) {
-                if (autoReconnect && hasSavedPairing() && !connected && !connecting) {
+            } else if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) {
+                if (autoReconnect && hasSavedPairing() && !connected && !connecting && isScreenReadyForSession()) {
                     reconnectAttempt = 0;
-                    scheduleReconnect(400);
+                    scheduleReconnect(300);
                 }
             }
         }
@@ -100,12 +115,10 @@ public final class PhoneControl extends AccessibilityService {
 
     private void scheduleReconnect(long delayMs) {
         cancelReconnect();
-        if (!autoReconnect || !hasSavedPairing()) return;
+        if (!autoReconnect || !hasSavedPairing() || !isScreenReadyForSession()) return;
         reconnectTask = () -> {
             reconnectTask = null;
-            if (!autoReconnect || connected || connecting) return;
-            KeyguardManager km = getSystemService(KeyguardManager.class);
-            if (km != null && km.isKeyguardLocked()) return;
+            if (!autoReconnect || connected || connecting || !isScreenReadyForSession()) return;
             String invite = savedInvite();
             if (invite != null) startConnection(invite);
         };
@@ -113,7 +126,7 @@ public final class PhoneControl extends AccessibilityService {
     }
 
     private long nextBackoffMs() {
-        int[] steps = {2000, 3000, 5000, 8000, 10000};
+        int[] steps = {500, 1000, 2000, 3000, 5000};
         int idx = Math.min(reconnectAttempt++, steps.length - 1);
         return steps[idx];
     }
@@ -143,12 +156,33 @@ public final class PhoneControl extends AccessibilityService {
             ? msg("Mac(" + savedHost() + ") 재연결 준비됨", "Ready to reconnect to Mac (" + savedHost() + ")")
             : msg("QR 스캔 준비됨", "Ready to scan");
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
         registerReceiver(sessionReceiver, filter, RECEIVER_NOT_EXPORTED);
+        cm = getSystemService(ConnectivityManager.class);
+        if (cm != null) {
+            wifiCallback = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network network) {
+                    main.post(() -> {
+                        if (autoReconnect && hasSavedPairing() && !connected && !connecting && isScreenReadyForSession()) {
+                            reconnectAttempt = 0;
+                            scheduleReconnect(300);
+                        }
+                    });
+                }
+            };
+            try {
+                cm.registerNetworkCallback(
+                    new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+                    wifiCallback
+                );
+            } catch (RuntimeException ignored) {
+                wifiCallback = null;
+            }
+        }
         notifyUI();
-        KeyguardManager km = getSystemService(KeyguardManager.class);
-        if (hasSavedPairing() && (km == null || !km.isKeyguardLocked())) {
-            scheduleReconnect(400);
+        if (hasSavedPairing() && isScreenReadyForSession()) {
+            scheduleReconnect(300);
         }
     }
 
@@ -159,6 +193,10 @@ public final class PhoneControl extends AccessibilityService {
         stop();
         if (instance == this) {
             try { unregisterReceiver(sessionReceiver); } catch (RuntimeException ignored) {}
+            if (cm != null && wifiCallback != null) {
+                try { cm.unregisterNetworkCallback(wifiCallback); } catch (RuntimeException ignored) {}
+                wifiCallback = null;
+            }
             instance = null;
         }
         notifyUI();
@@ -204,6 +242,7 @@ public final class PhoneControl extends AccessibilityService {
         composedText = "";
         switchShortcut = "⌃⌥3";
         resetScrollState();
+        resetDragState();
         if (pointer != null) {
             try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
             pointer = null;
@@ -238,9 +277,10 @@ public final class PhoneControl extends AccessibilityService {
         new Thread(() -> {
             final boolean[] endedByPeer = {false};
             try (client) {
-                client.connect(Channel.address(invite), 4500);
-                client.setSoTimeout(4500);
+                client.connect(Channel.address(invite), 4000);
+                client.setSoTimeout(10000);
                 client.setTcpNoDelay(true);
+                client.setKeepAlive(true);
                 DataInputStream input = new DataInputStream(client.getInputStream());
                 Channel link = new Channel(Base64.getDecoder().decode(invite.split("[|]")[3]), input, client.getOutputStream());
                 if (!"ready".equals(link.read(input))) throw new IOException();
@@ -370,6 +410,62 @@ public final class PhoneControl extends AccessibilityService {
         }
     }
 
+    private void resetDragState() {
+        liveDragging = false;
+        dragEnding = false;
+        dragInFlight = false;
+        dragStroke = null;
+    }
+
+    private void pumpDrag() {
+        if (dragInFlight || (!liveDragging && !dragEnding)) return;
+        if (dragEnding) {
+            if (dragStroke != null) {
+                Path path = new Path();
+                path.moveTo(dragCurX, dragCurY);
+                if (Math.hypot(dragTargetX - dragCurX, dragTargetY - dragCurY) >= 1f) {
+                    path.lineTo(dragTargetX, dragTargetY);
+                }
+                GestureDescription.StrokeDescription fin = dragStroke.continueStroke(path, 0, 20, false);
+                dragStroke = null;
+                liveDragging = false;
+                dragEnding = false;
+                dragInFlight = true;
+                dispatchGesture(new GestureDescription.Builder().addStroke(fin).build(), new GestureResultCallback() {
+                    @Override public void onCompleted(GestureDescription g) {
+                        dragInFlight = false;
+                    }
+                    @Override public void onCancelled(GestureDescription g) {
+                        resetDragState();
+                    }
+                }, null);
+            } else {
+                resetDragState();
+            }
+            return;
+        }
+        if (dragStroke != null && Math.hypot(dragTargetX - dragCurX, dragTargetY - dragCurY) < 1f) return;
+        Path path = new Path();
+        path.moveTo(dragCurX, dragCurY);
+        path.lineTo(dragTargetX, dragTargetY);
+        dragCurX = dragTargetX;
+        dragCurY = dragTargetY;
+        GestureDescription.StrokeDescription next = dragStroke == null
+            ? new GestureDescription.StrokeDescription(path, 0, 20, true)
+            : dragStroke.continueStroke(path, 0, 20, true);
+        dragStroke = next;
+        dragInFlight = true;
+        dispatchGesture(new GestureDescription.Builder().addStroke(next).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) {
+                dragInFlight = false;
+                pumpDrag();
+            }
+            @Override public void onCancelled(GestureDescription g) {
+                resetDragState();
+            }
+        }, null);
+    }
+
     private void resetScrollState() {
         if (scrollIdleEnd != null) {
             main.removeCallbacks(scrollIdleEnd);
@@ -497,6 +593,7 @@ public final class PhoneControl extends AccessibilityService {
             Log.d("NearClip", "cmd=exit");
             composedText = "";
             resetScrollState();
+            resetDragState();
             if (pointer != null) {
                 try { wm.removeView(pointer); } catch (RuntimeException ignored) {}
                 pointer = null;
@@ -540,6 +637,7 @@ public final class PhoneControl extends AccessibilityService {
 
         switch (cmd) {
         case "move": {
+            if (pointer == null) return;
             String[] coords = arg.split(" ");
             if (coords.length < 2) return;
             try {
@@ -549,22 +647,41 @@ public final class PhoneControl extends AccessibilityService {
                 WindowManager.LayoutParams p = (WindowManager.LayoutParams) pointer.getLayoutParams();
                 p.x = (int) x - dp(11); p.y = (int) y - dp(11);
                 wm.updateViewLayout(pointer, p);
+                if (held) {
+                    if (!liveDragging && Math.hypot(x - sx, y - sy) >= dp(8)) {
+                        liveDragging = true;
+                        dragCurX = sx;
+                        dragCurY = sy;
+                        dragTargetX = x;
+                        dragTargetY = y;
+                        pumpDrag();
+                    } else if (liveDragging) {
+                        dragTargetX = x;
+                        dragTargetY = y;
+                        pumpDrag();
+                    }
+                }
             } catch (NumberFormatException ignored) {}
             break;
         }
         case "down":
             composedText = "";
+            resetDragState();
             held = true; sx = x; sy = y; downAt = SystemClock.uptimeMillis();
             break;
         case "up":
             if (held) {
                 held = false;
-                double moved = Math.hypot(sx - x, sy - y);
-                long heldMs = SystemClock.uptimeMillis() - downAt;
-                int dur = moved < dp(6)
-                    ? (heldMs >= 420 ? (int) Math.min(Math.max(heldMs, 550), 900) : 40)
-                    : (int) Math.max(120, Math.min(320, (moved / getResources().getDisplayMetrics().density) * 0.8));
-                drag(sx, sy, x, y, dur);
+                if (liveDragging) {
+                    dragEnding = true;
+                    dragTargetX = x;
+                    dragTargetY = y;
+                    pumpDrag();
+                } else {
+                    long heldMs = SystemClock.uptimeMillis() - downAt;
+                    int dur = heldMs >= 420 ? (int) Math.min(Math.max(heldMs, 550), 900) : 40;
+                    drag(x, y, x, y, dur);
+                }
             }
             break;
         case "back":

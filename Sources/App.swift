@@ -2046,11 +2046,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     @objc private func retry() {
         if resumeAfterSleepIfNeeded() { refresh(); return }
+        phone.resumeSaved()
         if sessions.isEmpty { restartTransport() } else { for session in sessions.values { session.reconnectNow(refreshDiscovery: true) } }
         if access.isOpen { searchAgain() }
         refresh()
     }
-    @objc private func willSleep() { phone.stop();
+    @objc private func willSleep() { phone.pauseForSleep();
         awaitingWake = true
         mouse?.suspend(.sleep); files.disconnected(); sync?.stop(); stopSessions(); pairing?.stop(); sync?.connected = false
     }
@@ -2060,16 +2061,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         guard awaitingWake, !terminating else { return false }
         awaitingWake = false
         sync?.baseline(); sync?.start(); restartTransport(); mouse?.reconcileSuspensions(); mouse?.resume(.sleep)
+        phone.resumeSaved()
         if access.isOpen { pairing?.start() }
         return true
     }
-    @objc private func didWake() { resumeAfterSleepIfNeeded() }
-    @objc private func displaySlept() { phone.stop(); mouse?.suspend(.displaySleep) }
-    @objc private func displayWoke() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.displaySleep) }
-    @objc private func sessionDeactivated() { phone.stop(); mouse?.suspend(.inactiveSession) }
-    @objc private func sessionActivated() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.inactiveSession) }
-    @objc private func screenLocked() { phone.stop(); mouse?.suspend(.screenLock) }
-    @objc private func screenUnlocked() { resumeAfterSleepIfNeeded(); mouse?.reconcileSuspensions(); mouse?.resume(.screenLock) }
+    @objc private func didWake() { resumeAfterSleepIfNeeded(); phone.resumeSaved() }
+    @objc private func displaySlept() { phone.pauseForSleep(); mouse?.suspend(.displaySleep) }
+    @objc private func displayWoke() { resumeAfterSleepIfNeeded(); phone.resumeSaved(); mouse?.reconcileSuspensions(); mouse?.resume(.displaySleep) }
+    @objc private func sessionDeactivated() { phone.pauseForSleep(); mouse?.suspend(.inactiveSession) }
+    @objc private func sessionActivated() { resumeAfterSleepIfNeeded(); phone.resumeSaved(); mouse?.reconcileSuspensions(); mouse?.resume(.inactiveSession) }
+    @objc private func screenLocked() { phone.pauseForSleep(); mouse?.suspend(.screenLock) }
+    @objc private func screenUnlocked() { resumeAfterSleepIfNeeded(); phone.resumeSaved(); mouse?.reconcileSuspensions(); mouse?.resume(.screenLock) }
     @objc private func accessibilityDisplayChanged() {
         updateSharingUI()
         arrangement.needsDisplay = true
