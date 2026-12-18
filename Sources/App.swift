@@ -129,7 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if inline { renewInvitation() }
         do { try phone.open(address:address, inline:inline) } catch { alert(error.localizedDescription) }
     }
-    private let overview = DeviceOverview()
+    private let selectedIcon = NSImageView()
+    private var addDeviceBtn: NSButton!
     private let arrangement = ScreenArrangementView(frame: .zero)
     private var swapScreens: NSButton!
     private let arrangementHint = NSTextField(wrappingLabelWithString: ui("Drag the screens to match your desk."))
@@ -291,15 +292,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var incomingMap: Int {
         mouse?.relaying == true ? 0 : ModifierMap.index(computers[code]?.mapping, windows: computers[code]?.windows == true)
     }
-    private func refreshMapping() {
-        let windows = computers[code]?.windows == true
-        mappingLabel.stringValue = ui("Keyboard mapping") + " · " + (pairedName ?? ui("Offline"))
-        mappingLabel.lineBreakMode = .byTruncatingTail
+    private func mappingTitles(_ windows: Bool) -> [String] {
         let labels = windows ? "Win · Alt · Ctrl" : "⌘ · ⌥ · ⌃"
         let symbols = [55:"⌘",58:"⌥",59:"⌃"]
         let items = [ui("Automatic") + (windows ? "  (Ctrl → ⌘)" : "  (⌘ → ⌘)")] + ModifierMap.choices.map { keys in
             labels + "   →   " + keys.map { symbols[$0]! }.joined(separator:" · ")
         }
+        return items
+    }
+    private func mappingButton(_ group: String? = nil) -> NSButton {
+        let gear = button("", action: #selector(openMapping(_:)))
+        gear.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: ui("Keyboard mapping"))
+        gear.isBordered = false
+        gear.identifier = group.map { NSUserInterfaceItemIdentifier($0) }
+        gear.toolTip = ui("Keyboard mapping")
+        return gear
+    }
+    @objc private func openMapping(_ sender: NSButton) {
+        guard let group = sender.identifier?.rawValue ?? (try? PairCode.group(code)),
+              let key = computers.keys.first(where: { (try? PairCode.group($0)) == group }),
+              let profile = computers[key] else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(withTitle: ui("Keyboard mapping") + " · " + profile.name, action: nil, keyEquivalent: "").isEnabled = false
+        for (index, title) in mappingTitles(profile.windows == true).enumerated() {
+            let choice = menu.addItem(withTitle: title, action: #selector(setMapping(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.representedObject = group
+            choice.tag = index
+            choice.state = index == (profile.mapping ?? -1) + 1 ? .on : .off
+            choice.isEnabled = mouse?.active != true && !switching
+        }
+        menu.popUp(positioning: nil, at: .zero, in: sender)
+    }
+    @objc private func setMapping(_ sender: NSMenuItem) {
+        guard mouse?.active != true, !switching, let group = sender.representedObject as? String,
+              let key = computers.keys.first(where: { (try? PairCode.group($0)) == group }),
+              (0...ModifierMap.choices.count).contains(sender.tag) else { return }
+        computers[key]?.mapping = sender.tag == 0 ? nil : sender.tag - 1
+        storeProfile(key)
+        refreshMapping()
+    }
+    private func refreshMapping() {
+        let windows = computers[code]?.windows == true
+        mappingLabel.stringValue = ui("Keyboard mapping") + " · " + (pairedName ?? ui("Offline"))
+        mappingLabel.lineBreakMode = .byTruncatingTail
+        let items = mappingTitles(windows)
         if mappingPicker.itemTitles != items { mappingPicker.removeAllItems(); mappingPicker.addItems(withTitles: items) }
         mappingPicker.selectItem(at: computers[code]?.mapping == nil ? 0 : incomingMap+1)
         mappingPicker.isEnabled = computers[code] != nil && mouse?.active != true
@@ -373,23 +411,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private func showSavedDevices() {
         refreshMapping()
         let entries = computerMenu.submenu?.items.filter { $0.state == .off } ?? []
-        let names = entries.map { $0.title + ($0.representedObject as? String ?? "") }
+        selectedIcon.image = NSImage(systemSymbolName: computers[code]?.windows == true ? "desktopcomputer" : "laptopcomputer", accessibilityDescription: nil)
+        var profiles = [String: SavedComputer]()
+        for (key, profile) in computers {
+            if let group = try? PairCode.group(key) { profiles[group] = profile }
+        }
+        let names = entries.compactMap { entry -> String? in
+            guard let group = entry.representedObject as? String else { return nil }
+            return group + entry.title + (profiles[group]?.windows == true ? "pc" : "mac")
+        }
         guard names != deviceRows else { return }
         deviceRows = names
         extraDevices.arrangedSubviews.forEach { extraDevices.removeArrangedSubview($0); $0.removeFromSuperview() }
-        extraDevices.isHidden = entries.isEmpty
         for entry in entries {
-            let b = button(entry.title, action: #selector(pickDevice(_:)))
-            b.identifier = (entry.representedObject as? String).map { NSUserInterfaceItemIdentifier($0) }
-            b.lineBreakMode = .byTruncatingTail
-            b.isBordered = false
-            b.contentTintColor = .secondaryLabelColor
-            b.isHidden = !sessions.contains { key, session in
-                session.peerCount == 1 && (try? PairCode.group(key)) == entry.representedObject as? String
+            guard let group = entry.representedObject as? String, let profile = profiles[group] else { continue }
+            let online = sessions.contains { key, session in
+                session.peerCount == 1 && (try? PairCode.group(key)) == group
             }
-            extraDevices.addArrangedSubview(b)
+            let action = button(online ? ui("Switch") : ui("Connect"), action: #selector(pickDevice(_:)))
+            action.controlSize = .small
+            action.identifier = NSUserInterfaceItemIdentifier(group)
+            let suffix = " · " + (online ? ui("Connected") : ui("Offline"))
+            let name = label(String(entry.title.dropLast(suffix.count)), size: 13, color: online ? .labelColor : .secondaryLabelColor, weight: .medium)
+            let detail = label(online ? ui("Connected") : ui("Offline"), size: 11, color: .secondaryLabelColor)
+            name.lineBreakMode = .byTruncatingTail
+            let line = row([symbol(profile.windows == true ? "desktopcomputer" : "laptopcomputer", size: 20),
+                            flexible(column([name, detail], spacing: 2)), action, mappingButton(group)])
+            extraDevices.addArrangedSubview(line)
+            line.widthAnchor.constraint(equalTo: extraDevices.widthAnchor).isActive = true
         }
-        extraDevices.isHidden = extraDevices.arrangedSubviews.allSatisfy { $0.isHidden }
+        extraDevices.isHidden = extraDevices.arrangedSubviews.isEmpty
     }
     @objc private func pickDevice(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let entry = computerMenu.submenu?.items.first(where: { $0.representedObject as? String == id }), entry.isEnabled else { return }
@@ -517,6 +568,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var deviceList: NSStackView!
     private var discoveryView: NSView!
     private var trustedView: NSView!
+    private var devicePanel: NSView!
     private var advancedView: NSView!
     private var advancedButton: NSButton!
     private var advanced = false
@@ -531,6 +583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private let crashStatus = NSTextField(wrappingLabelWithString: "")
     private static let crashCutoffKey = "checkCrashReportsSince"
     private var statusSummary: NSView!
+    private var layoutWindow: NSWindow!
     private var mouseDetails: NSView!
     private var mouseDetailsExpanded = false
     private var mouseDisclosure: NSButton!
@@ -775,14 +828,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuConnectionIssue.isHidden = true
         item(ui("Open NearClip…"), #selector(showWindow), menu: menu)
         menu.addItem(.separator())
-        let devices = NSMenu(title: ui("Devices"))
+        let devices = NSMenu(title: ui("Manage Devices"))
         devices.autoenablesItems = false
         let devicesItem = NSMenuItem(title: devices.title, action: nil, keyEquivalent: "")
         devicesItem.submenu = devices
         menu.addItem(devicesItem)
+        devicesItem.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
         computerMenu = NSMenuItem(title: ui("Switch Device"), action: nil, keyEquivalent: "")
         computerMenu.submenu = NSMenu(); computerMenu.submenu?.autoenablesItems = false
-        devices.addItem(computerMenu)
+        menu.insertItem(computerMenu, at: menu.index(of: devicesItem))
         phoneShortcut.toggle = { [weak self] in
             guard let self, self.phone.connected else { return }
             if self.controllingPhone { self.phone.returnToMac() }
@@ -804,6 +858,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self.syncPhoneShortcut()
             self.phoneControlMenu?.isHidden = !self.phone.connected
             self.phoneControlRow?.isHidden = !self.phone.connected
+            self.devicePanel?.isHidden = !self.access.hasTrustedPeer && !self.phone.connected
             self.unpairedAndroidButton?.isHidden = self.phone.connected
             self.updateStatusBarIcon()
             self.updateWindowSize()
@@ -832,20 +887,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuPair = item(ui("Pair a Device…"), #selector(pairMac), menu: devices)
         menu.addItem(.separator())
         menuToggle = item(ui("Pause Sharing"), #selector(toggleSharing), menu: menu)
-        menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: menu)
+        menuSendFile = item(ui("Send File…"), #selector(sendFile), menu: devices)
         menuTransfer = item("", #selector(showWindow), menu: menu)
         menuTransfer?.isHidden = true
         menuRetryFiles = item(ui("Retry Unsent Items…"), #selector(retryFiles), menu: menu)
         menuRetryFiles.isHidden = true
         menuFileNotice = item("", #selector(showWindow), menu: menu)
         menuFileNotice.isHidden = true
-        menuSend = item(ui("Send Current Clipboard"), #selector(sendNow), menu: menu)
-        menuSend.isHidden = true
+        menuSend = item(ui("Send Current Clipboard"), #selector(sendNow), menu: devices)
         let input = NSMenu(title: ui("Mouse & Keyboard"))
         input.autoenablesItems = false
         let inputItem = NSMenuItem(title: input.title, action: nil, keyEquivalent: "")
         inputItem.submenu = input
-        menu.addItem(inputItem)
+        devices.addItem(inputItem)
         menuMouseToggle = item(ui("Share Mouse & Keyboard"), #selector(toggleMouseFromMenu), menu: input)
         menuScreenOrder = NSMenuItem(title: ui("Screen Layout · Waiting for a Mac"), action: nil, keyEquivalent: "")
         input.addItem(menuScreenOrder)
@@ -863,6 +917,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menu.addItem(.separator())
         item(ui("Quit NearClip"), #selector(quit), menu: menu, key: "q")
         menu.autoenablesItems = false
+        for entry in menu.items {
+            let icon: String?
+            switch entry.action {
+            case #selector(showWindow): icon = "macwindow"
+            case #selector(showSettings): icon = "gearshape"
+            case #selector(toggleSharing): icon = "pause.circle"
+            case #selector(checkUpdates): icon = "arrow.triangle.2.circlepath"
+            default: icon = entry === computerMenu ? "arrow.left.arrow.right" : nil
+            }
+            if let icon { entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil) }
+        }
         statusItem.menu = menu
         let main = NSMenu()
         let appMenu = NSMenu(); let appItem = NSMenuItem(); appItem.submenu = appMenu; main.addItem(appItem)
@@ -991,8 +1056,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let settingsButton = button(ui("Settings"), action: #selector(showSettings))
         settingsButton.controlSize = .small
         settingsButton.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: nil)
-        settingsButton.imagePosition = .imageLeading
-        statusLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        settingsButton.imagePosition = .imageOnly
+        settingsButton.isBordered = false
+        settingsButton.toolTip = ui("Settings")
+        settingsButton.setAccessibilityLabel(ui("Settings"))
+        statusLabel.font = .systemFont(ofSize: 13, weight: .medium)
         activityLabel.font = .systemFont(ofSize: 11); activityLabel.textColor = .secondaryLabelColor
         activityLabel.maximumNumberOfLines = 2
         statusIcon = symbol("circle.dotted", size: 16)
@@ -1008,7 +1076,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inlineNetworkSettings.controlSize = .small
         inlineNetworkSettings.isHidden = true
         statusSummary = row([statusIcon, flexible(statusLabel), pauseButton])
-        let heading = row([flexible(statusSummary), settingsButton])
+        let heading = row([flexible(label(ui("Devices"), size: 21, weight: .bold)), settingsButton])
+        heading.alignment = .centerY
 
         cancelButton = button(ui("Stop Searching"), action: #selector(cancelDiscovery))
         cancelButton.controlSize = .small
@@ -1080,25 +1149,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         peerLabel.lineBreakMode = .byTruncatingTail
         peerDetail.font = .systemFont(ofSize: 11); peerDetail.textColor = .secondaryLabelColor
         extraDevices.orientation = .vertical; extraDevices.alignment = .leading; extraDevices.isHidden = true
-        let addDeviceBtn = button(ui("Add Device…"), action: #selector(openDiscovery))
+        addDeviceBtn = button(ui("Add Device…"), action: #selector(openDiscovery))
         addDeviceBtn.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         addDeviceBtn.imagePosition = .imageLeading
         addDeviceBtn.toolTip = ui("Pair a Mac, Windows PC or Android phone")
-        addDeviceBtn.controlSize = .small
-        trustedView = panel(column([row([
-            symbol("laptopcomputer", size: 20), flexible(column([peerLabel, peerDetail], spacing: 4)),
-            addDeviceBtn
-        ]), extraDevices], spacing: 6))
+        addDeviceBtn.controlSize = .regular
+        heading.insertArrangedSubview(addDeviceBtn, at: 1)
+        selectedIcon.contentTintColor = .controlAccentColor
+        selectedIcon.imageScaling = .scaleProportionallyUpOrDown
+        selectedIcon.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        selectedIcon.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        trustedView = column([row([
+            selectedIcon, flexible(column([peerLabel, peerDetail], spacing: 2)), mappingButton()
+        ]), extraDevices], spacing: 14)
+        extraDevices.spacing = 12
         unpairedAndroidButton = button(ui("Connect Android"), action: #selector(connectPhone))
         unpairedAndroidButton.controlSize = .small
         unpairedAndroidButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
         unpairedAndroidButton.imagePosition = .imageLeading
         unpairedView = row([button(ui("Pair a Device…"), action: #selector(pairMac)), unpairedAndroidButton, flexible(NSView())])
-        overview.choose = { [weak self] group in
-            if group == "phone" { self?.controlAndroid(); return }
-            guard let self, !self.controllingPhone, !self.mouse.active, let entry = self.computerMenu.submenu?.items.first(where: { $0.representedObject as? String == group }), entry.isEnabled else { return }
-            self.switchComputer(entry)
-        }
         arrangement.heightAnchor.constraint(equalToConstant: 164).isActive = true
         arrangement.onAlign = { [weak self] in self?.mouse.setVerticalOffset($0) }
         arrangement.onSelect = { [weak self] rect, slot in
@@ -1143,7 +1212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         fileLabel.maximumNumberOfLines = 2
         fileProgress.isIndeterminate = false; fileProgress.minValue = 0; fileProgress.maxValue = 1
         fileProgress.style = .bar; fileProgress.isHidden = true
-        mouseDisclosure = button(ui("Screen Layout ▸"), action: #selector(toggleMouseDetails))
+        mouseDisclosure = button(ui("Screen Layout…"), action: #selector(showSharing))
         mouseDisclosure.controlSize = .small
         mouseDisclosure.setAccessibilityLabel(ui("Screen Layout"))
         permissionLabel.font = .systemFont(ofSize: 11); permissionLabel.textColor = .secondaryLabelColor
@@ -1151,10 +1220,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         permissionActions = row([button(ui("Accessibility"), action: #selector(accessibilitySettings)), button(ui("Input Monitoring"), action: #selector(inputSettings)), button(ui("Check Again"), action: #selector(recheckPermissions)), flexible(NSView())])
         gestureHint.font = .systemFont(ofSize: 11); gestureHint.textColor = .secondaryLabelColor
         gestureHint.maximumNumberOfLines = 3
+        layoutWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 280),
+                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        layoutWindow.isReleasedWhenClosed = false
+        layoutWindow.title = ui("Screen Layout")
+        layoutWindow.delegate = self
+        let done = button(ui("Done"), action: #selector(toggleMouseDetails))
+        done.keyEquivalent = "\r"
+        let canvas = WindowBackground()
+        layoutWindow.contentView = canvas
         mouseDetails = column([
-            separator(),
-            overview, arrangement, arrangementHint, gestureHint, permissionLabel, permissionActions
-        ], spacing: 8)
+            row([flexible(label(ui("Screen Layout"), size: 17, weight: .semibold)), swapScreens]),
+            arrangement, arrangementHint, gestureHint, permissionLabel, permissionActions,
+            row([flexible(NSView()), done])
+        ], spacing: 12)
+        mouseDetails.translatesAutoresizingMaskIntoConstraints = false
+        canvas.addSubview(mouseDetails)
+        NSLayoutConstraint.activate([
+            mouseDetails.leadingAnchor.constraint(equalTo: canvas.leadingAnchor, constant: 20),
+            mouseDetails.trailingAnchor.constraint(equalTo: canvas.trailingAnchor, constant: -20),
+            mouseDetails.topAnchor.constraint(equalTo: canvas.topAnchor, constant: 18)
+        ])
         mouseDetails.isHidden = true
         peerVersionLabel.font = .systemFont(ofSize: 11); peerVersionLabel.textColor = .secondaryLabelColor
         peerVersionLabel.maximumNumberOfLines = 3
@@ -1176,15 +1262,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         let guidanceRow = row([indent, flexible(guidance)])
         inputGuidance = guidanceRow
         let inputRow = column([
-            row([symbol("keyboard", size: 20), flexible(column([inputTitle, inputStatusRow], spacing: 3)), swapScreens, mouseDisclosure, mouseToggle]),
-            guidanceRow, inlinePermissionActions, mouseDetails
+            row([symbol("keyboard", size: 20), flexible(column([inputTitle, inputStatusRow], spacing: 3)), mouseDisclosure, mouseToggle]),
+            guidanceRow, inlinePermissionActions
         ], spacing: 8)
         fileActions = row([fileCancel, revealButton, flexible(NSView())]); fileActions.isHidden = true
         let fileRow = column([
             row([symbol("arrow.up.doc", size: 20), flexible(column([label(ui("Files"), size: 13, weight: .semibold), fileLabel, retryFile], spacing: 5)), fileButton]),
             fileProgress, fileActions
         ], spacing: 8)
-        let sharing = panel(column([clipboardRow, separator(), inputRow, separator(), fileRow], spacing: 12))
+        let sharing = panel(column([inputRow, separator(), clipboardRow, separator(), fileRow], spacing: 10))
         sharingContent = sharing
         closePicker.addItems(withTitles: [ui("Ask each time"), ui("Keep running in the menu bar"), ui("Quit NearClip on close")])
         closePicker.selectItem(at: closeBehavior.rawValue); closePicker.target = self; closePicker.action = #selector(changeCloseBehavior)
@@ -1258,6 +1344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             (ui("Privacy"), panel(column([clipboard, separator(), reports]))),
             (ui("Connection"), panel(column([diagnostics, separator(), permissionsPane])))
         ])
+        preferencesWindow.title += " · NearClip " + version + " (" + buildNumber + ")"
         preferencesWindow.delegate = self
         let storedSpeed = preview ? 1.0 : (UserDefaults.standard.object(forKey:"androidPointerSpeed") as? Double ?? 1.0)
         phone.speed = PhoneMovement.clamp(storedSpeed)
@@ -1286,13 +1373,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             row([flexible(NSView()), phoneDisconnectBtn])
         ], spacing: 8)
         phoneOptions.isHidden = true
-        phoneControlRow = panel(column([
+        phoneControlRow = column([
             row([symbol("smartphone", size: 20), flexible(column([label("Android", size: 13, weight: .semibold), phoneHint], spacing: 3)),
                  phoneOptionsButton, phoneControlBtn]),
             phoneOptions
-        ], spacing: 8))
+        ], spacing: 8)
         phoneControlRow.isHidden = true
-        bodyContent = column([phoneControlRow, column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
+        devicePanel = panel(column([trustedView, phoneControlRow], spacing: 14))
+        bodyContent = column([column([devicePanel, discoveryView, unpairedView], spacing: 10), sharing], spacing: 12, flipped: true)
         bodyScroll = NSScrollView(); bodyScroll.drawsBackground = false
         bodyScroll.hasVerticalScroller = true; bodyScroll.autohidesScrollers = true
         bodyScroll.documentView = bodyContent
@@ -1304,8 +1392,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         ])
         bodyHeight = bodyScroll.heightAnchor.constraint(equalToConstant: 260); bodyHeight.isActive = true
         let helpButton = button(ui("Help"), action: #selector(help)); helpButton.controlSize = .small
-        let quitButton = button(ui("Quit"), action: #selector(quit)); quitButton.controlSize = .small
-        let footer = row([label("v" + version + " · " + buildNumber + " beta", size: 11, color: .secondaryLabelColor), flexible(NSView()), helpButton, quitButton])
+
+        let footer = row([flexible(statusSummary), helpButton])
+        helpButton.title = ""
+        helpButton.controlSize = .regular
+        helpButton.bezelStyle = .helpButton
+        helpButton.toolTip = ui("Help")
+        helpButton.setAccessibilityLabel(ui("Help"))
         connectionNoticeRow = row([flexible(connectionHint), inlineNetworkSettings])
         connectionNoticeRow.alignment = .centerY
         let stack = column([heading, connectionNoticeRow, bodyScroll, footer], spacing: 14)
@@ -1534,6 +1627,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             pairedInputDevice = "B0000000-0000-0000-0000-000000000001"
         }
         if CommandLine.arguments.contains("--connected") { peers = ["Studio MacBook Pro"]; lastActivity = ui("Received text · 14:32:08") }
+        if CommandLine.arguments.contains("--devices") {
+            computers[code] = SavedComputer(name: "Studio MacBook Pro", device: UUID().uuidString, port: 0)
+            let pc = "BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB-BBBB"
+            computers[pc] = SavedComputer(name: "Office PC", device: UUID().uuidString, port: 0)
+            computers[pc]?.windows = true
+            rebuildComputerMenu()
+        }
         if CommandLine.arguments.contains("--nearby") {
             candidates = [("A1B20000-0000-0000-0000-000000000001", "Studio MacBook Pro"), ("C3D40000-0000-0000-0000-000000000002", "Design Mac mini")]
             rebuildDevices()
@@ -1865,7 +1965,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         updateInvitationHint()
         if !access.isOpen && phone.inline { phone.stop() }
         discoveryView?.isHidden = !access.isOpen
-        trustedView?.isHidden = access.isOpen || !access.hasTrustedPeer
+        trustedView?.isHidden = !access.hasTrustedPeer
+        devicePanel?.isHidden = !access.hasTrustedPeer && phoneControlRow?.isHidden != false
+        addDeviceBtn?.isHidden = access.isOpen || !access.hasTrustedPeer
         unpairedView?.isHidden = access.isOpen || access.hasTrustedPeer
         advancedView?.isHidden = !advanced
         advancedButton?.title = advanced ? ui("Hide Connection Help ▴") : ui("Connection Help ▾")
@@ -1873,8 +1975,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         cancelButton?.title = busy ? ui("Cancel Connection") : ui("Stop Searching")
         copyAddressButton?.isEnabled = hasLocalAddress && access.isOpen
         peerLabel.stringValue = peers.first ?? pairedName ?? ui("Saved Mac")
-        peerDetail.isHidden = !peers.isEmpty
-        peerDetail.stringValue = peers.isEmpty ? ui("Waiting to reconnect") : ""
+        peerDetail.isHidden = false
+        peerDetail.stringValue = peers.isEmpty ? ui("Waiting to reconnect") : ui("Selected")
         menuFind?.isHidden = !peers.isEmpty || !access.hasTrustedPeer
         for view in deviceList?.arrangedSubviews ?? [] {
             (view as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = !busy }
@@ -1895,6 +1997,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         menuForget?.isHidden = !access.hasTrustedPeer
         menuForget?.isEnabled = access.hasTrustedPeer && !busy && !confirmingForget
         preferencesForget?.isEnabled = menuForget?.isEnabled ?? false
+        menuToggle?.image = NSImage(systemSymbolName: enabled ? "pause.circle" : "play.circle", accessibilityDescription: nil)
         menuToggle?.title = enabled ? ui("Pause Sharing") : ui("Resume Sharing")
         toggle?.state = enabled ? .on : .off
         statusItem?.button?.toolTip = "NearClip · " + (transferTooltip ?? menuText)
@@ -2133,6 +2236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             guard value else { print("FAIL: " + text); fflush(stdout); exit(1) }
             print("PASS: " + text)
         }
+        require(computerMenu.menu === statusItem.menu, "device switching is one menu away")
         require(menuPair.menu !== statusItem.menu && menuForget.menu === menuPair.menu && relayMenu?.menu === menuPair.menu, "pairing, relay and removal stay in Devices")
         require(statusItem.menu?.items.contains(where: { $0.action == #selector(quit) }) == true, "menu bar exposes quit")
         let original = code
@@ -2144,6 +2248,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         computers[pcCode]?.windows = true
         selectComputer(pcCode)
         require(incomingMap == 1 && extraDevices.arrangedSubviews.count == 1, "Windows mapping is automatic and the second device is visible")
+        require(!extraDevices.isHidden, "offline computers stay visible")
+        let choice = NSMenuItem()
+        choice.representedObject = try? PairCode.group(original)
+        choice.tag = 3
+        setMapping(choice)
+        require(code == pcCode && computers[original]?.mapping == 2 && incomingMap == 1, "editing another computer leaves the current connection intact")
+        choice.tag = 0
+        setMapping(choice)
+        require(computers[original]?.mapping == nil, "automatic mapping can be restored per device")
         mappingPicker.selectItem(at: 4); changeMapping()
         require(incomingMap == 3, "the mapping picker updates the active peer")
         require(computerMenu.submenu?.items.count == 2 && computerMenu.submenu?.items.first(where: { $0.state == .on })?.title.hasPrefix("Windows PC") == true, "only the selected Windows PC has a checkmark")
@@ -2167,7 +2280,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         toggleSharing(); require(!enabled && statusLabel.stringValue == ui("Sharing paused"), "pause updates visible state")
         toggleSharing(); require(enabled, "resume updates sharing state")
         require(mouseDetails.isHidden, "mouse details start collapsed on the main screen")
-        showSharing(); require(!mouseDetails.isHidden && fileButton.superview != nil, "file and mouse controls are reachable without tabs")
+        showSharing(); require(mouseDetails.window === layoutWindow && layoutWindow.isVisible && !mouseDetails.isHidden && fileButton.superview != nil, "file and mouse controls are reachable without tabs")
         toggleMouseDetails(); require(mouseDetails.isHidden, "mouse arrangement can collapse independently")
         toggleMouseDetails()
         directDrop = true
@@ -2586,8 +2699,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             NSApp.activate(ignoringOtherApps: true)
         }
     }
-    @objc private func showSharing() { showWindow(); mouseDetailsExpanded = true; recheckPermissions(); mouseToggle.scrollToVisible(mouseToggle.bounds) }
-    @objc private func toggleMouseDetails() { mouseDetailsExpanded.toggle(); recheckPermissions() }
+    private func sizeLayoutWindow() {
+        guard mouseDetailsExpanded, let canvas = layoutWindow?.contentView else { return }
+        canvas.layoutSubtreeIfNeeded()
+        let height = ceil(mouseDetails.fittingSize.height) + 36
+        if abs(canvas.bounds.height - height) > 1 {
+            layoutWindow.setContentSize(NSSize(width: 520, height: height))
+        }
+    }
+    @objc private func showSharing() {
+        showWindow()
+        mouseDetailsExpanded = true
+        recheckPermissions()
+        sizeLayoutWindow()
+        if !layoutWindow.isVisible { layoutWindow.center() }
+        layoutWindow.makeKeyAndOrderFront(nil)
+    }
+    @objc private func toggleMouseDetails() {
+        if !mouseDetailsExpanded { showSharing(); return }
+        mouseDetailsExpanded = false
+        layoutWindow.orderOut(nil)
+        updateSharingUI()
+    }
     @objc private func recheckPermissions() {
         permissions = preview ? MousePermissions(accessibility: true, posting: true, monitoring: true) : MouseSharing.permissions
         mouse.reconcileSuspensions()
@@ -2641,10 +2774,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender === preferencesWindow {
-            if !window.isVisible { NSApp.setActivationPolicy(.accessory) }
+        if sender === layoutWindow {
+            mouseDetailsExpanded = false
+            updateSharingUI()
             return true
         }
+        if sender === preferencesWindow {
+            if !window.isVisible && !layoutWindow.isVisible { NSApp.setActivationPolicy(.accessory) }
+            return true
+        }
+        if layoutWindow.isVisible { toggleMouseDetails() }
         if phone.inline { phone.stop() }
         if closeBehavior == .quit { quit(); return false }
         if closeBehavior == .keepRunning {
@@ -3435,8 +3574,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if !preview && (mouse.offReason == .permissions || (!mouse.enabled && mouse.sharingRequested)) {
             permissions = MouseSharing.permissions
         }
+        defer { sizeLayoutWindow() }
         mouseDetails?.isHidden = !mouseDetailsExpanded
-        mouseDisclosure?.title = mouseDetailsExpanded ? ui("Screen Layout ▾") : ui("Screen Layout ▸")
+
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText
         permissionLabel.isHidden = permissions.granted
         preferencesPermissions.stringValue = permissionLabel.stringValue
@@ -3487,9 +3627,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             inputStatusLabel.stringValue = "Android"
             inputStatusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
         }
-        if mouseDetailsExpanded {
-            overview.show(topology, local:.init(id:"", name:deviceName, platform:.mac, edge:.top, displays:mouse.displays(), connected:true, allowsInput:true), selected:controllingPhone ? "phone" : ((try? PairCode.group(code)) ?? ""))
-        }
         arrangement.update(peerID: supportsMouse ? featurePeer?.connection.uuidString : nil,
                            localName: preview ? "My MacBook" : deviceName,
                            peerName: featurePeer?.name ?? ui("other Mac"), side: mouse.side,
@@ -3503,8 +3640,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         } else if !mouse.active && mouse.hasDisplayMap && (mouse.displays().count > 1 || mouse.peerDisplays.count > 1) {
             arrangementHint.stringValue = ui("Click a display with a free edge to switch there. Drag to swap Macs.")
         }
-        arrangementHint.isHidden = !mouse.active
-        arrangement.toolTip = arrangementHint.stringValue
+        arrangementHint.isHidden = !supportsMouse
+        arrangement.setAccessibilityHelp(arrangementHint.stringValue)
         if featurePeer != nil && featurePeer?.inputReady == false {
             mouseHint.stringValue = mouse.sharingRequested
                 ? ui("Input sharing starts when input reconnects. Clipboard and files are still available.")
@@ -3573,7 +3710,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         }
         do { try mouse.setEnabled(requested) }
         catch {
-            mouseDetailsExpanded = true
             mouseToggle.state = .off; mouseSetupError = error.localizedDescription
             if !preview { MouseSharing.requestPermissions() }
         }
@@ -3734,7 +3870,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             let size = edgePreview.frame.size
             window.contentView = edgePreview; window.setContentSize(size)
         }
-        let previewWindow: NSWindow = CommandLine.arguments.contains("--settings") ? preferencesWindow : window
+        sizeLayoutWindow()
+        if CommandLine.arguments.contains("--devices") {
+            for entry in statusItem.menu?.items ?? [] where !entry.isHidden && !entry.isSeparatorItem {
+                print("Menu · " + entry.title)
+            }
+        }
+        let previewWindow: NSWindow = CommandLine.arguments.contains("--settings") ? preferencesWindow : (mouseDetailsExpanded ? layoutWindow : window)
         previewWindow.contentView?.layoutSubtreeIfNeeded()
         guard let index = CommandLine.arguments.firstIndex(of: "--render-preview"), CommandLine.arguments.count > index + 1,
               let view = previewWindow.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { NSApp.terminate(nil); return }

@@ -34,7 +34,7 @@ final class ScreenArrangementView: NSView {
         setAccessibilityElement(true); setAccessibilityRole(.group)
         setAccessibilityLabel(ui("Screen layout"))
         setAccessibilityHelp(ui("Use Swap Screens to switch the left and right Macs."))
-        toolTip = ui("Drag a screen to rearrange it, or use the left and right arrow keys.")
+        setAccessibilityHelp(ui("Drag a screen to rearrange it, or use the left and right arrow keys."))
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -278,53 +278,5 @@ final class ScreenArrangementView: NSView {
     private func drawText(_ text: String, rect: NSRect, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor) {
         let style = NSMutableParagraphStyle(); style.alignment = .center; style.lineBreakMode = .byTruncatingTail
         (text as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: style])
-    }
-}
-
-// Keep the detailed pair editor below the overview. An unknown monitor count
-// stays a single outline until the remote computer reports its geometry.
-final class DeviceOverview: NSView {
-    private var nodes = [DeviceTopology.Node]()
-    private var selected = ""
-    private var targets = [(CGRect,String)]()
-    var choose: ((String) -> Void)?
-    override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { .init(width: NSView.noIntrinsicMetric, height: 84) }
-    func show(_ topology: DeviceTopology, local: DeviceTopology.Node, selected: String) {
-        let live = topology.neighbors.filter { $0.connected }
-        isHidden = live.count < 2 && !live.contains { $0.platform == .android }
-        guard !isHidden else { return }
-        nodes = (topology.ordered(.left) + [local] + topology.ordered(.right) + topology.ordered(.top)).filter { $0.connected }
-        self.selected = selected
-        setAccessibilityElement(true)
-        setAccessibilityLabel(nodes.map(\.name).joined(separator: " · "))
-        needsDisplay = true
-    }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if let id = targets.first(where: { $0.0.contains(point) })?.1, !id.isEmpty, id != selected { choose?(id) }
-    }
-    override func draw(_ dirtyRect: NSRect) {
-        targets.removeAll()
-        guard !nodes.isEmpty else { return }
-        let w = bounds.width / CGFloat(nodes.count)
-        for (index, node) in nodes.enumerated() {
-            let slot = CGRect(x: CGFloat(index)*w,y: 0,width:w,height:84)
-            if node.connected { targets.append((slot,node.id)) }
-            let frames = node.platform == .android ? [CGRect(x:0,y:0,width:9,height:18)] : node.displays.isEmpty ? [CGRect(x:0,y:0,width:16,height:10)] : node.displays
-            let all = frames.reduce(CGRect.null) { $0.union($1) }
-            let scale = min(48/all.height,max(1,w-18)/all.width)
-            let color: NSColor = !node.connected ? .tertiaryLabelColor : node.id == selected ? .controlAccentColor : .secondaryLabelColor
-            for r in frames {
-                let rect = CGRect(x:slot.midX+(r.minX-all.midX)*scale,y:30+(r.minY-all.midY)*scale,width:r.width*scale,height:r.height*scale)
-                let path = NSBezierPath(roundedRect:rect,xRadius:3,yRadius:3)
-                color.withAlphaComponent(0.12).setFill(); path.fill()
-                color.setStroke(); path.stroke()
-            }
-            let style = NSMutableParagraphStyle(); style.alignment = .center; style.lineBreakMode = .byTruncatingTail
-            (node.name as NSString).draw(in: CGRect(x:slot.minX+3,y:60,width:max(1,w-6),height:20),
-                withAttributes:[.font:NSFont.systemFont(ofSize:11,weight:.medium),.foregroundColor:color,.paragraphStyle:style])
-        }
     }
 }
