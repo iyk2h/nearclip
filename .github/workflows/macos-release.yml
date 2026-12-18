@@ -1,0 +1,63 @@
+name: macOS release
+on:
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import CI code-signing certificate
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/build.keychain-db"
+          kc_pass="$(openssl rand -hex 24)"
+          printf '%s' "$kc_pass" > "$RUNNER_TEMP/kc.pass"
+          chmod 600 "$RUNNER_TEMP/kc.pass"
+          security create-keychain -p "$kc_pass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kc_pass" "$kc"
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 -d > "$RUNNER_TEMP/cert.p12"
+          chmod 600 "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$kc"
+          security list-keychains -d user -s "$kc"
+          security default-keychain -d user -s "$kc"
+          rm -f "$RUNNER_TEMP/cert.p12"
+      - name: Package and verify macOS release
+        env:
+          SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+        run: |
+          rm -rf build/release
+          bash scripts/package.sh build/release
+          lipo build/release/NearClip.app/Contents/MacOS/NearClip -verify_arch arm64
+          lipo build/release/NearClip.app/Contents/MacOS/NearClip -verify_arch x86_64
+          codesign -dvv build/release/NearClip.app 2>&1 | grep -E "Authority|Identifier|TeamIdentifier"
+          codesign --verify --deep --strict build/release/NearClip.app
+          bash scripts/verify-updater.sh build/release/NearClip.app
+          printf '%s' "$SPARKLE_EDDSA_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key"
+          chmod 600 "$RUNNER_TEMP/sparkle.key"
+          SPARKLE_ED_KEY_FILE="$RUNNER_TEMP/sparkle.key" python3 scripts/prepare-update.py \
+            build/release/NearClip.app build/release/NearClip-*-macOS.zip build/release/appcast.xml
+          rm -f "$RUNNER_TEMP/sparkle.key"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NearClip-macOS-Release
+          path: |
+            build/release/NearClip-*-macOS.dmg
+            build/release/NearClip-*-macOS.zip
+            build/release/SHA256SUMS.txt
+            build/release/appcast.xml
+      - name: Clean up temporary signing files
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/kc.pass" "$RUNNER_TEMP/sparkle.key"

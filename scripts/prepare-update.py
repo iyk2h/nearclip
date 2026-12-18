@@ -53,7 +53,21 @@ with tempfile.TemporaryDirectory(prefix='nearclip-release-verify-') as temporary
 
 vendor_root = pathlib.Path(subprocess.check_output(['bash', str(ROOT / 'scripts/fetch-sparkle.sh')], text=True).strip())
 vendor = vendor_root / 'bin'
-public = subprocess.check_output([str(vendor / 'generate_keys'), '--account', 'dev.nearclip.updates', '-p'], text=True).strip()
+key_file = pathlib.Path(os.environ.get('SPARKLE_ED_KEY_FILE', str(pathlib.Path.home() / '.config/nearclip/sparkle-eddsa.key')))
+if key_file.is_file():
+    swift_derive = (
+        'import CryptoKit\n'
+        'import Foundation\n'
+        'let p = ProcessInfo.processInfo.environment["SPARKLE_ED_KEY_FILE"]!\n'
+        'let s = try String(contentsOfFile: p, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)\n'
+        'guard let raw = Data(base64Encoded: s), raw.count >= 32 else { exit(2) }\n'
+        'let k = try Curve25519.Signing.PrivateKey(rawRepresentation: raw.prefix(32))\n'
+        'print(k.publicKey.rawRepresentation.base64EncodedString())\n'
+    )
+    public = subprocess.check_output(['xcrun', 'swift', '-'], input=swift_derive, text=True,
+                                     env={**os.environ, 'SPARKLE_ED_KEY_FILE': str(key_file)}).strip()
+else:
+    public = subprocess.check_output([str(vendor / 'generate_keys'), '--account', 'dev.nearclip.updates', '-p'], text=True).strip()
 if public != info['SUPublicEDKey']:
     raise SystemExit('Signing key does not match the public key in the app')
 url = a.download_url or f'https://github.com/iyk2h/nearclip-releases/releases/download/v{version}-build{build}/{a.archive.name}'
@@ -67,7 +81,6 @@ if a.test_local:
     valid = valid or (parsed.scheme == 'http' and parsed.hostname == '127.0.0.1')
 if not valid:
     raise SystemExit('Unexpected download URL')
-key_file = pathlib.Path(os.environ.get('SPARKLE_ED_KEY_FILE', str(pathlib.Path.home() / '.config/nearclip/sparkle-eddsa.key')))
 sign = [str(vendor / 'sign_update'), '--ed-key-file', str(key_file)] if key_file.is_file() else [str(vendor / 'sign_update'), '--account', 'dev.nearclip.updates']
 signature = subprocess.check_output(sign + ['-p', str(a.archive)], text=True).strip()
 if len(base64.b64decode(signature, validate=True)) != 64:
