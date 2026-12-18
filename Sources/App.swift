@@ -64,7 +64,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var connectionHint = NSTextField(wrappingLabelWithString: "")
     private let phone = PhoneLink()
     private var phoneItem: NSMenuItem?
-    private var mainAndroidButton: NSButton!
     private var unpairedAndroidButton: NSButton!
     private struct StoredPhoneShortcut: Codable { let chord: InputChord? }
     private static let phoneShortcutKey = "androidSwitchShortcut.v1"
@@ -73,6 +72,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var phoneSwitchChord: InputChord? = AppDelegate.defaultPhoneSwitchChord
     private var phoneShortcutButton: NSButton!
     private var phoneShortcutsSummary: NSTextField!
+    private var phoneOptions: NSStackView!
+    private var phoneOptionsButton: NSButton!
+    @objc private func togglePhoneOptions(_ sender: NSButton) {
+        phoneOptions.isHidden.toggle()
+        sender.title = phoneOptions.isHidden ? ui("Options ▸") : ui("Options ▾")
+        updateWindowSize()
+    }
     private let phoneHint = NSTextField(labelWithString:"")
     private let phoneSpeedValue = NSTextField(labelWithString:"")
     private var phoneControlRow: NSView!
@@ -83,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phone.switchChord = hotkey
         phoneShortcut.enable(phone.connected && hotkey != nil && !preview, chord: hotkey)
         let activeLabel = effective?.label
-        phoneHint.stringValue = activeLabel.map { ui("Android · %1$@ to switch", $0) } ?? ui("Android · ⌥Esc to return")
+        phoneHint.stringValue = activeLabel.map { ui("%1$@ to switch", $0) } ?? ui("⌥Esc to return")
         phoneControlMenu?.title = ui("Control Android") + (activeLabel.map { "  " + $0 } ?? "")
         phoneShortcutsSummary?.stringValue = activeLabel.map {
             ui("⌘1 Home · ⌘2 Apps · ⌘3 Alerts · Esc/⌘[ Back · %1$@/⌥Esc Return", $0)
@@ -529,6 +535,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var peerDetail = NSTextField(wrappingLabelWithString: "")
     private let pairingHint = NSTextField(wrappingLabelWithString: "")
     private var inputShortcuts: NSTextField!
+    private var inputGuidance: NSView!
     private var bindingButtons: [ShortcutAction: NSButton] = [:]
     private var restoreShortcutsButton: NSButton!
     private let languageHint = NSTextField(wrappingLabelWithString: ui("Reopen NearClip to use the new language."))
@@ -776,14 +783,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             self.syncPhoneShortcut()
             self.phoneControlMenu?.isHidden = !self.phone.connected
             self.phoneControlRow?.isHidden = !self.phone.connected
-            self.mainAndroidButton?.isHidden = self.phone.connected
             self.unpairedAndroidButton?.isHidden = self.phone.connected
             self.updateStatusBarIcon()
             self.updateWindowSize()
             let action = self.phone.connected ? ui("Disconnect Android") : ui("Cancel Android pairing")
             self.phoneItem?.title = self.phone.running ? action : ui("Connect Android…")
             self.androidButton?.title = self.phone.running ? action : ui("Android QR Code")
-            self.mainAndroidButton?.title = self.phone.running && !self.phone.connected ? action : ui("Connect Android")
             self.unpairedAndroidButton?.title = self.phone.running && !self.phone.connected ? action : ui("Connect Android")
             if let image = self.phone.inlineCode {
                 if self.previousQRSharing == nil { self.previousQRSharing = self.window.sharingType }
@@ -1054,14 +1059,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         peerDetail.font = .systemFont(ofSize: 11); peerDetail.textColor = .secondaryLabelColor
         extraDevices.orientation = .vertical; extraDevices.alignment = .leading; extraDevices.isHidden = true
         let addDeviceBtn = button(ui("Add Device…"), action: #selector(openDiscovery))
+        addDeviceBtn.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        addDeviceBtn.imagePosition = .imageLeading
+        addDeviceBtn.toolTip = ui("Pair a Mac, Windows PC or Android phone")
         addDeviceBtn.controlSize = .small
-        mainAndroidButton = button(ui("Connect Android"), action: #selector(connectPhone))
-        mainAndroidButton.controlSize = .small
-        mainAndroidButton.image = NSImage(systemSymbolName: "qrcode", accessibilityDescription: nil)
-        mainAndroidButton.imagePosition = .imageLeading
         trustedView = panel(column([row([
-            symbol("laptopcomputer", size: 26), flexible(column([peerLabel, peerDetail], spacing: 4)),
-            mainAndroidButton, addDeviceBtn
+            symbol("laptopcomputer", size: 20), flexible(column([peerLabel, peerDetail], spacing: 4)),
+            addDeviceBtn
         ]), extraDevices], spacing: 6))
         unpairedAndroidButton = button(ui("Connect Android"), action: #selector(connectPhone))
         unpairedAndroidButton.controlSize = .small
@@ -1143,9 +1147,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         inlinePermissionActions = row([button(ui("Accessibility"), action: #selector(accessibilitySettings)), button(ui("Input Monitoring"), action: #selector(inputSettings)), button(ui("Check Again"), action: #selector(recheckPermissions)), flexible(NSView())])
         inlinePermissionActions.isHidden = true
         inputShortcuts = label(ui("%1$@ return · %2$@ turn off sharing", mouse.bindings.bringBack.label, mouse.bindings.stop.label), size: 11, color: .secondaryLabelColor)
+        let guidance = column([mouseHint, inputShortcuts], spacing: 4)
+        let indent = NSView()
+        indent.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        let guidanceRow = row([indent, flexible(guidance)])
+        inputGuidance = guidanceRow
         let inputRow = column([
             row([symbol("keyboard", size: 20), flexible(column([inputTitle, inputStatusRow], spacing: 3)), mouseDisclosure, mouseToggle]),
-            mouseHint, inlinePermissionActions, inputShortcuts, mouseDetails
+            guidanceRow, inlinePermissionActions, mouseDetails
         ], spacing: 8)
         fileActions = row([fileCancel, revealButton, flexible(NSView())]); fileActions.isHidden = true
         let fileRow = column([
@@ -1241,14 +1250,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         phoneDisconnectBtn.controlSize = .small
         phoneHint.font = .systemFont(ofSize: 11)
         phoneHint.textColor = .secondaryLabelColor
-        phoneShortcutsSummary = label("", size: 11, color: .tertiaryLabelColor)
+        phoneShortcutsSummary = label("", size: 11, color: .secondaryLabelColor)
         phoneShortcutsSummary.maximumNumberOfLines = 2
         syncPhoneShortcut()
-        phoneControlRow = panel(column([
-            row([symbol("smartphone", size: 20), flexible(column([label("Android", size: 13, weight: .semibold), phoneHint], spacing: 2)),
-                 phoneControlBtn, phoneDisconnectBtn]),
+        phoneOptionsButton = button(ui("Options ▸"), action: #selector(togglePhoneOptions(_:)))
+        phoneOptionsButton.controlSize = .small
+        phoneOptionsButton.setAccessibilityLabel(ui("Android controls and shortcuts"))
+        phoneOptions = column([
+            separator(),
             row([label(ui("Pointer speed"), size: 12, color: .secondaryLabelColor), flexible(speed), phoneSpeedValue]),
-            phoneShortcutsSummary
+            phoneShortcutsSummary,
+            row([flexible(NSView()), phoneDisconnectBtn])
+        ], spacing: 8)
+        phoneOptions.isHidden = true
+        phoneControlRow = panel(column([
+            row([symbol("smartphone", size: 20), flexible(column([label("Android", size: 13, weight: .semibold), phoneHint], spacing: 3)),
+                 phoneOptionsButton, phoneControlBtn]),
+            phoneOptions
         ], spacing: 8))
         phoneControlRow.isHidden = true
         bodyContent = column([phoneControlRow, column([discoveryView, trustedView, unpairedView], spacing: 0), sharing], spacing: 12, flipped: true)
@@ -1501,6 +1519,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if CommandLine.arguments.contains("--invite") { access.open() }
         hasLocalAddress = true
         if CommandLine.arguments.contains("--paused") { enabled = false }
+        if CommandLine.arguments.contains("--android-preview") {
+            phoneControlRow.isHidden = false
+            if CommandLine.arguments.contains("--phone-options") { togglePhoneOptions(phoneOptionsButton) }
+        }
         if CommandLine.arguments.contains("--sharing") { mouseDetailsExpanded = true }
         if !peers.isEmpty {
             featurePeer = ConnectedPeer(device: "B0000000-0000-0000-0000-000000000001", name: peers[0], connection: UUID(), features: Set(SharingFeature.supported), appVersion: AppVersion.current)
@@ -1827,8 +1849,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         cancelButton?.title = busy ? ui("Cancel Connection") : ui("Stop Searching")
         copyAddressButton?.isEnabled = hasLocalAddress && access.isOpen
         peerLabel.stringValue = peers.first ?? pairedName ?? ui("Saved Mac")
-        peerDetail.stringValue = peers.isEmpty ? ui("Waiting to reconnect") : ui("Reconnects automatically")
         peerDetail.isHidden = !peers.isEmpty
+        peerDetail.stringValue = peers.isEmpty ? ui("Waiting to reconnect") : ""
         menuFind?.isHidden = !peers.isEmpty || !access.hasTrustedPeer
         for view in deviceList?.arrangedSubviews ?? [] {
             (view as? NSStackView)?.arrangedSubviews.compactMap { $0 as? NSButton }.forEach { $0.isEnabled = !busy }
@@ -2430,6 +2452,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             require(!access.isOpen && discoveryView.isHidden, "trusted peer hides new pairing controls")
             openDiscovery(); require(access.isOpen && !discoveryView.isHidden, "explicit action opens new pairing")
             showWindow()
+            require(phoneOptions.isHidden, "Android options start collapsed")
+            togglePhoneOptions(phoneOptionsButton)
+            require(!phoneOptions.isHidden && phoneOptionsButton.title == ui("Options ▾"), "Android options reveal speed and shortcuts")
+            togglePhoneOptions(phoneOptionsButton)
+            require(phoneOptions.isHidden && phoneOptionsButton.title == ui("Options ▸"), "Android options collapse without disconnecting")
             require(!androidButton.isHiddenOrHasHiddenAncestor, "Add Device offers an Android QR code during computer discovery")
             androidButton.performClick(nil)
             let qrDeadline = Date().addingTimeInterval(4)
@@ -3473,6 +3500,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             mouseHint.stringValue = mouse.side == .left ? ui("Move the pointer through the left edge to the other Mac.") : ui("Move the pointer through the right edge to the other Mac.")
         }
         mouseHint.isHidden = (inputStatus == .ready && mouse.inputPauseMessage == nil && !controllingPhone)
+        inputGuidance.isHidden = mouseHint.isHidden && inputShortcuts.isHidden
         fileLabel.isHidden = (fileLabel.stringValue == Self.fileHint && fileProgress.isHidden && fileActions.isHidden)
         menuMouseToggle?.state = mouse.sharingRequested ? .on : .off
         menuMouseToggle?.isEnabled = mouse.sharingRequested || mouseToggle.isEnabled

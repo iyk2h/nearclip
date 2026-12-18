@@ -199,7 +199,6 @@
 "Other Mac ← This Mac" = "상대 Mac ← 이 Mac";
 "Other Mac: macOS %1$@ · " = "상대 macOS %1$@ · ";
 "Paired Mac" = "연결 관리";
-"Reconnects automatically" = "자동으로 다시 연결해요";
 "Pairing cancelled. Try again on both Macs." = "연결이 취소됐어요. 두 Mac에서 다시 시도해 주세요.";
 "Pairing failed. Try again." = "연결 확인에 실패했어요. 다시 시도해 주세요.";
 "Pairing message exceeds the size limit." = "연결 메시지가 너무 커요.";
@@ -504,3 +503,9 @@
 "Switch to Android" = "Android 전환";
 "Nav & Clipboard" = "이동 · 클립보드 · 실행 취소";
 "Word & Line" = "단어 · 줄 단위 이동/삭제";
+"Pair a Mac, Windows PC or Android phone" = "Mac, Windows PC 또는 Android 휴대폰 연결";
+"Options ▸" = "옵션 ▸";
+"Options ▾" = "옵션 ▾";
+"Android controls and shortcuts" = "Android 제어 및 단축키";
+"%1$@ to switch" = "%1$@ 전환";
+"⌥Esc to return" = "⌥Esc 복귀";

@@ -2,12 +2,10 @@
 
 ## Requirements
 
-Use macOS 13 or later and Apple's Command Line Tools. No package manager or third-party runtime is required.
+Use macOS 13 or later and Apple's Command Line Tools. Start in the source directory. The build downloads Sparkle and checks its SHA-256 digest.
 
 ```sh
 xcode-select --install
-git clone https://github.com/iyk2h/nearclip.git
-cd nearclip
 python3 scripts/setup-local-signing.py
 bash build.sh
 open build/NearClip.app

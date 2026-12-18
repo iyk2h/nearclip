@@ -13,3 +13,12 @@ module-cache/
 *.keychain-db
 __pycache__/
 *.pyc
+
+# Local signing material and development overrides
+*.jks
+*.keystore
+*.p8
+*.mobileprovision
+.env
+.env.*
+!.env.example
