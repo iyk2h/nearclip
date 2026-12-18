@@ -2646,7 +2646,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         return false
     }
     @objc private func about() {
-        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "NearClip", .applicationVersion: version, .credits: NSAttributedString(string: ui("Free for personal and internal business use. Redistribution and resale require permission."))])
+        NSApp.orderFrontStandardAboutPanel(options: [.applicationName: "NearClip", .applicationVersion: version, .credits: NSAttributedString(string: ui("Open source under the MIT License."))])
     }
     @objc private func quit() { automaticRestartRequested = false; NSApp.terminate(nil) }
     @objc private func help() {

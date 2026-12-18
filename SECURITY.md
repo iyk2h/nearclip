@@ -54,7 +54,7 @@ Build 15 records fixed control/connection reason codes, counts, queue waits, and
 
 ## Update checks
 
-Build 17 can request public release metadata from `api.github.com` once a day. The setting can be disabled. Requests use an ephemeral session with no cookies or credential store; they do not contain a device ID, peer identity, pairing key, clipboard, file, or input content. GitHub receives normal connection metadata such as the public IP address. HTTP redirects are rejected. Download links must use HTTPS and the exact `github.com/iyk2h/nearclip/releases/download/` path. A daily check reads release metadata. If the user enables **Install updates when idle**, NearClip also starts the signed updater when it finds a newer version. Drafts, malformed versions, unsupported assets, and older versions cannot become an offered upgrade.
+Build 17 can request public release metadata from `api.github.com` once a day. The setting can be disabled. Requests use an ephemeral session with no cookies or credential store; they do not contain a device ID, peer identity, pairing key, clipboard, file, or input content. GitHub receives normal connection metadata such as the public IP address. HTTP redirects are rejected. Download links must use HTTPS and the exact `github.com/iyk2h/nearclip-releases/releases/download/` path. A daily check reads release metadata. If the user enables **Install updates when idle**, NearClip also starts the signed updater when it finds a newer version. Drafts, malformed versions, unsupported assets, and older versions cannot become an offered upgrade.
 
 ## In-app updates
 

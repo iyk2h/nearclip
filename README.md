@@ -1,12 +1,16 @@
 # NearClip
 
-I built NearClip to answer a question I kept running into at my desk. Could I pick up a screenshot on one Mac, pull it back to the other with the same mouse, and drop it straight into a draft?
+Use one mouse and keyboard across two computers. Pick up a screenshot in Finder on one Mac, bring it back across the screen edge and drop it into a draft on the other.
+
+**Free · MIT licensed · No ads · No account**
+
+[Download for Mac](https://github.com/iyk2h/nearclip-releases#download) · [Windows preview](https://github.com/iyk2h/nearclip-releases/releases/download/windows-preview/NearClip.exe) · [Android preview](https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk)
 
 [![Two Macs pair, share text and drag a screenshot from Finder into a draft](docs/media/nearclip-connected.gif)](https://raw.githubusercontent.com/iyk2h/nearclip-releases/main/media/nearclip-connected.mp4)
 
 *Select the preview for the 40-second film with sound. It shows Mac build 79. The two screens were composited from recordings and app previews. [How the demo was made](docs/media/README.md)*
 
-[Download NearClip](https://github.com/iyk2h/nearclip-releases#download) · [Set up a pair](docs/USAGE.md) · [Build locally](docs/DEVELOPMENT.md) · [Test notes](docs/VALIDATION.md)
+[Set up a pair](docs/USAGE.md) · [Build locally](docs/DEVELOPMENT.md) · [Test notes](docs/VALIDATION.md)
 
 ## One keyboard, one active destination
 
@@ -45,6 +49,14 @@ bash test.sh
 
 The [security notes](SECURITY.md) describe pairing, permissions and what crosses the network. NearClip is experimental and has not had an independent security audit.
 
+## Try it on your desk
+
+Pair two devices on the same network and try a clipboard transfer before enabling pointer control. If NearClip earns a spot on your desk, a GitHub star helps others find it.
+
+To [report a problem](https://github.com/iyk2h/nearclip/issues/new/choose), include both operating systems, both app versions and which direction you were moving. Leave out pairing codes, device names and clipboard contents.
+
 ## License
 
-NearClip is free for personal and internal business use. See the [license](LICENSE) for redistribution terms and the [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies. Earlier MIT releases retain their original terms.
+[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+Official binaries and signed update feeds live in [nearclip-releases](https://github.com/iyk2h/nearclip-releases). Earlier downloads retain the license shipped with each build.
