@@ -1,0 +1,31 @@
+name: Check release automation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/publish-downloads.py'
+      - 'Tests/test_publish.py'
+      - '.github/workflows/check-publishing.yml'
+      - '.github/workflows/macos-release.yml'
+      - '.github/workflows/android.yml'
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 Tests/test_publish.py
+      - name: Check public repository write access without publishing
+        env:
+          GH_TOKEN: ${{ secrets.NEARCLIP_RELEASES_TOKEN }}
+        run: |
+          : "${GH_TOKEN:?Missing NEARCLIP_RELEASES_TOKEN}"
+          git clone --depth=1 --branch main https://github.com/iyk2h/nearclip-releases.git "$RUNNER_TEMP/public"
+          cd "$RUNNER_TEMP/public"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --dry-run origin HEAD:refs/heads/nearclip-access-check

@@ -1,12 +1,13 @@
 name: Android preview
 on:
   push:
+    tags: ['android-v*']
     branches: [main]
     paths: ['android/**', '.github/workflows/android.yml']
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 permissions:
   contents: read
 jobs:
@@ -15,6 +16,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a matching release tag on main
+        if: github.ref_type == 'tag'
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          python3 scripts/publish-downloads.py "$GITHUB_REF_NAME"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -26,6 +35,9 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            : "${ANDROID_KEYSTORE_BASE64:?}" "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_KEY_PASSWORD:?}"
+          fi
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           jar="$sdk/platforms/android-35/android.jar"
           if [[ ! -f "$jar" ]]; then
@@ -44,10 +56,41 @@ jobs:
             trap 'rm -f "$PWD/build/android/release.jks"' EXIT
           fi
           ANDROID_JAR="$jar" ANDROID_BUILD_TOOLS="$tools" bash android/build.sh
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            apk=build/android/NearClip-debug.apk
+            signer=$("$tools/apksigner" verify --print-certs "$apk" | awk '/Signer #1 certificate SHA-256 digest:/ { print $NF }')
+            [[ "$signer" == a5a730e1b085027e2d8ea8f89355ea49cde45e202478d0ad52dcc0221f3b2c80 ]]
+            "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='dev.nearclip.phone' " "$RUNNER_TEMP/badging"
+            grep -F "versionName='${GITHUB_REF_NAME#android-v}'" "$RUNNER_TEMP/badging"
+          fi
           mkdir -p dist
           cp build/android/NearClip-debug.apk dist/NearClip-Android.apk
           shasum -a 256 dist/NearClip-Android.apk || sha256sum dist/NearClip-Android.apk
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
+          if-no-files-found: error
           name: NearClip-Android
           path: dist/NearClip-Android.apk
+
+  publish:
+    needs: android
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: nearclip-public-downloads
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: NearClip-Android
+          path: signed
+      - name: Publish verified artifacts and update download metadata
+        env:
+          GH_TOKEN: ${{ secrets.NEARCLIP_RELEASES_TOKEN }}
+        run: python3 scripts/publish-downloads.py "$GITHUB_REF_NAME" --dist signed --publish
