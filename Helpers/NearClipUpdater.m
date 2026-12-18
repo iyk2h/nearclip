@@ -51,7 +51,7 @@ static BOOL retryableUpdateError(NSError *error) {
 }
 @end
 
-static NSString * const Feed = @"https://raw.githubusercontent.com/iyk2h/nearclip-releases/main/updates/appcast.xml";
+static NSString * const Feed = @"https://raw.githubusercontent.com/iyk2h/nearclip/main/updates/appcast.xml";
 static BOOL validHost(NSURL *url) {
     SecCodeRef own = NULL; SecStaticCodeRef ownStatic = NULL, host = NULL;
     SecRequirementRef requirement = NULL, hostRequirement = NULL; CFStringRef raw = NULL;
@@ -210,7 +210,7 @@ done:
     BOOL hasTraversal = [url.pathComponents containsObject:@".."] ||
         [lowerAbs containsString:@"%2e%2e"] || [lowerAbs containsString:@"%2f.."] || [lowerAbs containsString:@"..%2f"];
     BOOL trusted = !hasTraversal && [url.scheme isEqualToString:@"https"] && [url.host isEqualToString:@"github.com"] &&
-        [url.path hasPrefix:@"/iyk2h/nearclip-releases/releases/download/"] && !url.user && !url.password && !url.port && !url.query && !url.fragment;
+        [url.path hasPrefix:@"/iyk2h/nearclip/releases/download/"] && !url.user && !url.password && !url.port && !url.query && !url.fragment;
 #ifdef NEARCLIP_UPDATE_TESTING
     trusted = trusted || ([url.scheme isEqualToString:@"http"] && [url.host isEqualToString:@"127.0.0.1"]);
 #endif

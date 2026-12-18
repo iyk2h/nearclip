@@ -1,6 +1,6 @@
 # Using NearClip
 
-[Downloads and installation](https://github.com/iyk2h/nearclip-releases#download) · [Android setup](../android/README.md)
+[Downloads and installation](https://github.com/iyk2h/nearclip#nearclip) · [Android setup](../android/README.md)
 
 ## Connect your computers
 
@@ -35,7 +35,7 @@ With the default keyboard mapping, press **⌘⇧3** on the controlling Mac to s
 
 ## Update NearClip
 
-Open **Preferences → Check for Updates** on each computer. On Windows Preview 1–3, quit NearClip and replace the EXE once using the [Windows download](https://github.com/iyk2h/nearclip-releases#download). Preview 3 can detect an update but fail to install it.
+Open **Preferences → Check for Updates** on each computer. On Windows Preview 1–3, quit NearClip and replace the EXE once using the [Windows download](https://github.com/iyk2h/nearclip#nearclip). Preview 3 can detect an update but fail to install it.
 
 <details>
 <summary>Mac-to-Mac shortcuts, file limits and preferences</summary>

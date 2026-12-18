@@ -24,7 +24,7 @@ func crashReportTests() throws {
     let parsed = CrashReport.parse(valid)
     try Check.that(parsed?.summary == expected, "crash summary includes only approved fields and NearClip frame offsets")
     let url = parsed.flatMap { URLComponents(url: $0.issueDraft, resolvingAgainstBaseURL: false) }
-    try Check.that(url?.host == "github.com" && url?.path == "/iyk2h/nearclip-releases/issues/new" &&
+    try Check.that(url?.host == "github.com" && url?.path == "/iyk2h/nearclip/issues/new" &&
         url?.queryItems?.first(where: { $0.name == "body" })?.value == expected, "GitHub draft receives exactly the reviewed summary")
     try Check.that(try CrashReport.parse(ips(bundle: "another.app")) == nil, "another app's crash is excluded")
     try Check.that(try CrashReport.parse(ips(kind: "288")) == nil, "non-crash diagnostics are excluded")

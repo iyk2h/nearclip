@@ -4,9 +4,9 @@ Use one mouse and keyboard across two computers. Pick up a screenshot in Finder 
 
 **Free · MIT licensed · No ads · No account**
 
-[Download for Mac](https://github.com/iyk2h/nearclip-releases#download) · [Windows preview](https://github.com/iyk2h/nearclip-releases/releases/download/windows-preview/NearClip.exe) · [Android preview](https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk)
+[Download for Mac](https://github.com/iyk2h/nearclip/releases/download/v0.5.3-build108/NearClip-0.5.3-build108-macOS.dmg) · [Windows preview](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Android preview](https://github.com/iyk2h/nearclip/releases/download/android-preview/NearClip-Android.apk)
 
-[![Two Macs pair, share text and drag a screenshot from Finder into a draft](docs/media/nearclip-connected.gif)](https://raw.githubusercontent.com/iyk2h/nearclip-releases/main/media/nearclip-connected.mp4)
+[![Two Macs pair, share text and drag a screenshot from Finder into a draft](docs/media/nearclip-connected.gif)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
 *Select the preview for the 40-second film with sound. It shows Mac build 79. The two screens were composited from recordings and app previews. [How the demo was made](docs/media/README.md)*
 
@@ -59,4 +59,4 @@ To [report a problem](https://github.com/iyk2h/nearclip/issues/new/choose), incl
 
 [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-Official binaries and signed update feeds live in [nearclip-releases](https://github.com/iyk2h/nearclip-releases). Earlier downloads retain the license shipped with each build.
+[All releases](https://github.com/iyk2h/nearclip/releases) · [Update feeds](updates/) Earlier downloads retain the license shipped with each build.

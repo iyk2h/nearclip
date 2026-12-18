@@ -27,8 +27,8 @@ import org.json.*;
 @SuppressWarnings("deprecation")
 public class Main extends Activity {
     private static final int REQ_CAMERA = 1;
-    private static final String RELEASE_API = "https://api.github.com/repos/iyk2h/nearclip-releases/releases/tags/android-preview";
-    private static final String APK_DOWNLOAD_URL = "https://github.com/iyk2h/nearclip-releases/releases/download/android-preview/NearClip-Android.apk";
+    private static final String RELEASE_API = "https://api.github.com/repos/iyk2h/nearclip/releases/tags/android-preview";
+    private static final String APK_DOWNLOAD_URL = "https://github.com/iyk2h/nearclip/releases/download/android-preview/NearClip-Android.apk";
 
     Camera camera;
     private boolean resumed;

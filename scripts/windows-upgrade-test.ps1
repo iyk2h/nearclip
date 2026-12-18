@@ -18,7 +18,7 @@ public static class TestDialog {
 '@
 $exe=Join-Path $env:RUNNER_TEMP 'NearClip upgrade.exe'
 if ($Candidate) { Copy-Item $Candidate $exe -Force } else {
-curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip-releases/releases/download/windows-v0.1.2-preview3/NearClip.exe -o $exe
+curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.2-preview3/NearClip.exe -o $exe
 if ($LASTEXITCODE -or (Get-FileHash $exe).Hash -ne '76675b6145fd1eff6fc55b36a6328edf84f5cfae502a6819754aec842004daec') {throw 'Preview 3 mismatch'}
 }
 function Invoke-Button($root,$property,$value){

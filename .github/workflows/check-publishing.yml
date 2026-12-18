@@ -13,6 +13,8 @@ permissions:
   contents: read
 jobs:
   check:
+    permissions:
+      contents: write
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 4
@@ -23,12 +25,11 @@ jobs:
       - run: python3 Tests/test_publish.py
       - name: Check public repository write access without publishing
         env:
-          GH_TOKEN: ${{ secrets.NEARCLIP_RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          : "${GH_TOKEN:?Missing NEARCLIP_RELEASES_TOKEN}"
+          : "${GH_TOKEN:?Missing GitHub token}"
           export GH_TOKEN="$(printf '%s' "$GH_TOKEN" | tr -d '[:space:]')"
-          gh api user --silent
-          gh api repos/iyk2h/nearclip-releases --silent
-          git clone --depth=1 --branch main https://github.com/iyk2h/nearclip-releases.git "$RUNNER_TEMP/public"
+          gh api repos/iyk2h/nearclip --silent
+          git clone --depth=1 --branch main https://github.com/iyk2h/nearclip.git "$RUNNER_TEMP/public"
           cd "$RUNNER_TEMP/public"
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push --dry-run origin HEAD:refs/heads/nearclip-access-check

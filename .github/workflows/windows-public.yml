@@ -19,7 +19,7 @@ jobs:
         run: |
           $feed = Get-Content updates/windows.json -Raw | ConvertFrom-Json
           $meta = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($feed.payload)) | ConvertFrom-Json
-          $url = 'https://github.com/iyk2h/nearclip-releases/releases/download'
+          $url = 'https://github.com/iyk2h/nearclip/releases/download'
           $folder = Join-Path $env:RUNNER_TEMP "다운로드 폴더"
           New-Item -Type Directory $folder | Out-Null
           $exe = Join-Path $folder 'NearClip (1).exe'
@@ -108,7 +108,7 @@ jobs:
       - name: Upgrade the published Preview 11 to Preview 12
         if: matrix.test == 'released-upgrade' && env.PREVIEW == '12'
         run: |
-          curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip-releases/releases/download/windows-v0.1.10-preview11/NearClip.exe -o previous.exe
+          curl.exe -fsSL --retry 3 https://github.com/iyk2h/nearclip/releases/download/windows-v0.1.10-preview11/NearClip.exe -o previous.exe
           if ($LASTEXITCODE -or (Get-FileHash previous.exe).Hash -ne 'dd9a103cd8d95f41c4638ce415ab1c4ba6408ae5f520342f3de1b92f03d63f1c') { throw 'Preview 11 mismatch' }
           ./scripts/windows-upgrade-test.ps1 -Expected $env:TEST_EXE -Candidate previous.exe
       - name: Verify Preview 3 migration and documented manual fallback

@@ -16,7 +16,7 @@ args = parser.parse_args()
 version = ET.parse("windows/NearClip.csproj").findtext("PropertyGroup/Version")
 tag = f"windows-v{version}-preview{args.preview}"
 digest = hashlib.sha256(args.exe.read_bytes()).hexdigest()
-assets = json.loads(subprocess.check_output(["gh", "api", f"repos/iyk2h/nearclip-releases/releases/tags/{tag}"]))["assets"]
+assets = json.loads(subprocess.check_output(["gh", "api", f"repos/iyk2h/nearclip/releases/tags/{tag}"]))["assets"]
 if not any(a["name"] == "NearClip.exe" and a["digest"] == "sha256:" + digest for a in assets):
     raise SystemExit("Release file does not match the local Windows executable")
 path = Path("updates/windows.json")

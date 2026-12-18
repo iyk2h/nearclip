@@ -12,7 +12,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
-REPO = 'iyk2h/nearclip-releases'
+REPO = 'iyk2h/nearclip'
 ROOT = Path(__file__).resolve().parents[1]
 APK = 'NearClip-Android.apk'
 ANDROID = 'android-preview'
@@ -74,7 +74,7 @@ def publish_mac(tag, files):
         require(draft['draft'], 'Release is no longer a draft')
         run('gh','release','upload',tag,'-R',REPO,*files,'--clobber')
         verify_assets(api('releases/'+rid), files)
-        api('releases/'+rid,'-X','PATCH','-F','draft=false','-F','prerelease=true')
+        api('releases/'+rid,'-X','PATCH','-F','draft=false','-F','prerelease=false','-f','make_latest=true')
     verify_assets(release(tag), files)
 
 
@@ -132,7 +132,7 @@ def prepare(tag, dist, public):
         require(sums.read_text().splitlines() == [digest(f)+'  '+f.name for f in files], 'Mac checksum mismatch')
         files.append(sums)
         feed.write_bytes(new.read_bytes())
-        for filename in ('README.md','README.ko.md'):
+        for filename in ('README.md',):
             path = public/filename
             text,count = re.subn(re.escape(BASE)+r'v[\d.]+-build\d+/NearClip-[\d.]+-build\d+-macOS\.dmg',
                                  BASE+tag+'/'+files[0].name,path.read_text())
@@ -163,13 +163,13 @@ def main():
         return
     if args.publish:
         os.environ['GH_TOKEN'] = ''.join(os.environ.get('GH_TOKEN','').split())
-        require(os.environ.get('GH_TOKEN'), 'Set NEARCLIP_RELEASES_TOKEN with Contents write on '+REPO)
+        require(os.environ.get('GH_TOKEN'), 'Set GH_TOKEN with Contents write on '+REPO)
         require(os.environ.get('GITHUB_REF') == 'refs/tags/'+args.tag and os.environ.get('GITHUB_EVENT_NAME') == 'push', 'Tag push required')
     with tempfile.TemporaryDirectory() as tmp:
         public = Path(tmp)/'public'
         run('git','clone','--depth=1','--branch','main','https://github.com/'+REPO+'.git',public)
         files = prepare(args.tag,args.dist.resolve(),public)
-        run('git','add','README.md','README.ko.md','updates',cwd=public)
+        run('git','add','README.md','updates',cwd=public)
         run('git','-c','user.name=github-actions[bot]','-c','user.email=41898282+github-actions[bot]@users.noreply.github.com',
             'commit','-m','Publish '+args.tag,cwd=public)
         if not args.publish:

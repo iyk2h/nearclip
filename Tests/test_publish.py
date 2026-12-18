@@ -32,7 +32,7 @@ class Publishing(unittest.TestCase):
 
     def test_mac(self):
         tag = 'v0.5.3-build108'
-        for name in ('README.md','README.ko.md'):
+        for name in ('README.md',):
             (self.pub/name).write_text(p.BASE+'v0.5.2-build107/NearClip-0.5.2-build107-macOS.dmg')
         files = [self.dist/('NearClip-0.5.3-build108-macOS.'+ext) for ext in ('dmg','zip')]
         for f in files:
@@ -42,7 +42,7 @@ class Publishing(unittest.TestCase):
         (self.pub/'updates/appcast.xml').write_text(feed.replace('108','107'))
         (self.dist/'appcast.xml').write_text(feed)
         p.prepare(tag,self.dist,self.pub)
-        for name in ('README.md','README.ko.md'):
+        for name in ('README.md',):
             self.assertEqual((self.pub/name).read_text(),p.BASE+tag+'/'+files[0].name)
         self.assertEqual((self.pub/'updates/appcast.xml').read_text(),feed)
         with self.assertRaises(SystemExit):

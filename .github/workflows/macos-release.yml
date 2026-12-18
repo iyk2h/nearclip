@@ -75,6 +75,8 @@ jobs:
           rm -f "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/kc.pass" "$RUNNER_TEMP/sparkle.key"
 
   publish:
+    permissions:
+      contents: write
     needs: package
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
@@ -92,5 +94,5 @@ jobs:
           path: signed
       - name: Publish verified artifacts and update download metadata
         env:
-          GH_TOKEN: ${{ secrets.NEARCLIP_RELEASES_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 scripts/publish-downloads.py "$GITHUB_REF_NAME" --dist signed --publish

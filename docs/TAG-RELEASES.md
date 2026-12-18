@@ -1,6 +1,6 @@
 # Publishing NearClip
 
-Push a new tag to the private source repository after merging and testing on main.
+Push a new tag to the main repository after merging and testing on main.
 Manual workflow runs only build artifacts. Never put signing keys in the public repository.
 
 | Target | Example tag | Required change |
@@ -17,12 +17,10 @@ git push origin refs/tags/v0.5.3-build108
 
 Push one tag at a time. Check the publish job before pushing the next one.
 A signing job hands the installer to a separate Linux job. Only the publish
-step uses NEARCLIP_RELEASES_TOKEN, a fine-grained token with Contents read/write
-on iyk2h/nearclip-releases alone. Rotate it before expiry. Run Check release
-automation on main to test access without publishing.
+job gets write access through the built-in GitHub token.
 
 The Mac job verifies assets on a draft before publishing the beta. It then
-commits both public README links and the signed update feed together.
+commits the README download link and the signed update feed together.
 Android keeps the android-preview URL. The job stages the new files, swaps
 the names, verifies remote checksums and records updates/android.json.
 Android versions through 0.8 check the APK asset timestamp.
