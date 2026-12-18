@@ -3,20 +3,20 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
 --><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
   <channel>
     <title>NearClip updates</title>
-    <link>https://github.com/iyk2h/nearclip-releases/releases</link>
+    <link>https://github.com/iyk2h/nearclip/releases</link>
     <description>Signed NearClip beta updates for macOS.</description>
     <sparkle:bundleIdentifier>dev.nearclip.mac</sparkle:bundleIdentifier>
     <item>
-      <title>NearClip 0.5.2 · build 107 beta</title>
-      <pubDate>Fri, 18 Dec 2026 01:04:43 +0000</pubDate>
-      <sparkle:version>107</sparkle:version>
-      <sparkle:shortVersionString>0.5.2 (build 107)</sparkle:shortVersionString>
+      <title>NearClip 0.5.4 · build 109 beta</title>
+      <pubDate>Fri, 18 Dec 2026 08:04:59 +0000</pubDate>
+      <sparkle:version>109</sparkle:version>
+      <sparkle:shortVersionString>0.5.4 (build 109)</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
       <description>Update within NearClip, then restart. Pairing and settings are kept. Input sharing remains experimental.</description>
-      <enclosure url="https://github.com/iyk2h/nearclip-releases/releases/download/v0.5.2-build107/NearClip-0.5.2-build107-macOS.zip" sparkle:edSignature="MCcfiSAOsk/a4gwRl5fjeIYxxHAVbCe7LpNeMBItzyZ09rlBsgrw8T8IxAlUX8MeWDtVugRAE+UR/Em5/MVdAw==" length="4479126" type="application/octet-stream"></enclosure>
+      <enclosure url="https://github.com/iyk2h/nearclip/releases/download/v0.5.4-build109/NearClip-0.5.4-build109-macOS.zip" sparkle:edSignature="rObmzuQ6t4rghyk2BB7RuNLPZ+251+jTD3L4oCA93x8omca323fXUPOxSptZdojjkjizAnqMdXzkUcaVWq9UCQ==" length="4377372" type="application/octet-stream"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: qeSDFNZTbx/Z8/2eKU3v/yjBUaD/oENyDGT8GWaf8Hj1SHbsbU+53whTRznDM6KX7f1mWPAFBFzVFBTK+RNbAQ==
-length: 1437
+edSignature: RqP7NFUUNRWDC6ZrA9kms98zT5rLTUTnP3oiI/cHzZ20G/AsKKlAjpbviVqje6L/XiFnADICQWjObkRv2PDIDQ==
+length: 1419
 -->
