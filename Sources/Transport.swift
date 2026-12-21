@@ -338,7 +338,7 @@ final class PeerLink {
         guard authenticated, canRecoverInput, local.device > (remote?.device ?? "") else { close(.networkFailure); return }
         guard !closed, listenerRetryWork == nil else { return }
         inputListener?.stateUpdateHandler = nil; inputListener?.cancel(); inputListener = nil
-        let delay = min(8, 0.5 * pow(2, Double(min(listenerRetry, 4))))
+        let delay = listenerRetry == 0 ? 0.08 : min(8, 0.5 * pow(2, Double(min(listenerRetry, 4))))
         listenerRetry += 1
         logger.notice("input_listener_recovery attempt=\(self.listenerRetry, privacy: .public) bulk_preserved=true")
         let work = DispatchWorkItem { [weak self] in
@@ -449,7 +449,7 @@ final class PeerLink {
     }
     private func scheduleInputRetry() {
         guard canRecoverInput, !closed, retryInputWork == nil, local.device < (remote?.device ?? "") else { return }
-        let delay = min(8.0, 0.2 * pow(2, Double(min(inputRetry, 6))))
+        let delay = min(4.0, 0.2 * pow(2, Double(min(inputRetry, 6))))
         inputRetry += 1
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.closed else { return }
@@ -1114,12 +1114,14 @@ final class LocalTransport {
         guard running else { return }
         let changed = pathAvailable != available || interfaceChanged
         pathAvailable = available
+        // Duplicate satisfied callbacks must not cancel a pending recovery.
+        guard changed else { return }
         recoveryWork?.cancel(); recoveryWork = nil
-        if available && changed {
+        if available {
             connectionIssue = nil
             let work = DispatchWorkItem { [weak self] in self?.reconnectNow() }
             recoveryWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
         }
         publishStatus()
     }
@@ -1292,7 +1294,7 @@ final class LocalTransport {
     private func retrySoon(preferSaved: Bool) {
         guard running, peerCount == 0, retryWork == nil else { return }
         // One quick retry for a peer restarting or roaming, then the previous backoff.
-        let delay = retryCount == 0 ? 0.15 : min(4.0, 0.5 * pow(2, Double(min(retryCount, 3))))
+        let delay = retryCount == 0 ? 0.08 : min(4.0, 0.5 * pow(2, Double(min(retryCount, 3))))
         retryCount += 1
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.running else { return }

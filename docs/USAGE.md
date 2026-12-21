@@ -8,6 +8,10 @@ Put your computers on the same trusted network. Wi-Fi and Ethernet work together
 
 **Using three computers?** Pair both neighbors with the middle Mac. Select each neighbor and set its side under **Screen Layout**. Move through either edge to control the computer on that side. If two computers share an edge, choose one in the device list first. Return control and finish transfers before changing the destination. Windows connects to Macs and uses **Control Mac** for outgoing control.
 
+**Keep working when the middle Mac sleeps.** Pair the two outside computers directly as well. For example, on Mac A and Mac B, pair A with B, then use **Add Mac…** on Windows to pair the PC with each Mac. Enable input sharing for each connection you want to use. On Mac, open **Screen Layout** and drag a connected computer to either side of this Mac. Click a computer to edit its display alignment. Offline devices stay dimmed.
+
+If the selected computer disconnects, NearClip for Mac waits briefly and tries the most recently selected eligible direct connection. When several computers are ready and none has been selected this session, choose one under **Switch Device**. Active transfers and pairing take priority. A relay alone cannot work while its host is asleep. The default clipboard follows the selected computer.
+
 **From a second Mac to Windows.** With exactly one Mac and one PC paired to the middle Mac, enable Mouse & Keyboard on both connections. On the middle Mac (build 100 or later), open the menu bar and choose **Allow [Mac] to control [PC] through this Mac**. Enable this only for a pair you trust. The PC receives input over its existing connection to the middle Mac. Pairing a replacement device requires fresh permission.
 
 From the outside Mac, move across the middle Mac and push through the opposite edge. Move back through the PC’s entry edge to return one screen, or press **⌥Esc** on the original Mac to return all the way. Windows applies its keyboard mapping once. This route carries pointer and keyboard input only. Numbered shortcuts still refer to the selected pair.

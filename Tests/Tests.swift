@@ -504,4 +504,25 @@ func multiComputerTests() throws {
     waitFor({ outgoing.count == 3 })
     try Check.that(outgoing.sorted() == [0,1,2], "explicit clipboard group reaches all three authenticated computers")
     try Check.that(locals.compactMap { $0.currentPeers.first?.connection } == connections, "switches preserve all authenticated sockets")
+
+    // Complete a triangle with a separate pairing, then power off the hub.
+    let key = try PairCode.create()
+    let a = try LocalTransport(code: key, device: clients[0].device, name: "A", discovery: false)
+    let b = try LocalTransport(code: key, device: clients[1].device, name: "B", discovery: false)
+    defer { a.stop(); b.stop() }
+    a.expectedPeerDevice = b.device
+    b.expectedPeerDevice = a.device
+    a.onListening = { port in b.connectLoopback(port: port, expected: a.device) }
+    b.start(); a.start()
+    waitFor({ a.currentPeers.first?.inputReady == true && b.currentPeers.first?.inputReady == true }, seconds: 6)
+    let direct = a.currentPeers.first?.connection
+    try Check.that(direct != nil && allReady(), "triangle has an independent direct link before shutdown")
+    locals.forEach { $0.stop() }
+    waitFor({ clients.allSatisfy { $0.peerCount == 0 } })
+    var received = false
+    b.onFeature = { _, packet in received = packet.mouse?.kind == .availability }
+    a.sendFeature(FeaturePacket(mouse: MousePacket(kind: .availability, enabled: true)), to: b.device)
+    waitFor({ received })
+    try Check.that(received && clients.allSatisfy { $0.peerCount == 0 } && a.currentPeers.first?.connection == direct,
+                   "survivors exchange input metadata without redialing the powered-off hub")
 }

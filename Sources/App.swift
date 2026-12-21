@@ -240,6 +240,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private var sync: ClipboardSync!
     private var transport: LocalTransport?
     private var sessions: [String: LocalTransport] = [:]
+    private var recovery: DispatchWorkItem?
+    private var recentGroups = [String]()
+    private var selectionGraceUntil: TimeInterval = 0
+    private var routingEdge = false
+
+    private func scheduleReplacement() {
+        guard !preview, sessions.count > 1, peers.isEmpty, enabled, !awaitingWake, !terminating,
+              sessions.values.contains(where: { $0.peerCount == 1 }), recovery == nil else { return }
+        let work = DispatchWorkItem { [weak self, lost = code] in
+            guard let self else { return }
+            self.recovery = nil
+            guard self.code == lost, self.peers.isEmpty, self.enabled, !self.awaitingWake, !self.terminating,
+                  self.sessions[lost]?.peerCount == 0, !self.controllingPhone else { return }
+            if self.access.isOpen || self.switching || self.updateWorkInProgress {
+                self.scheduleReplacement()
+                return
+            }
+            guard let group = try? PairCode.group(lost),
+                  let next = self.topology.replacement(for: group, recent: self.recentGroups),
+                  let key = self.sessions.keys.first(where: { (try? PairCode.group($0)) == next.id }) else { return }
+            self.routeInput(key)
+        }
+        recovery = work
+        let grace = max(0.45, selectionGraceUntil - ProcessInfo.processInfo.systemUptime)
+        DispatchQueue.main.asyncAfter(deadline: .now() + grace, execute: work)
+    }
     private var computers: [String: SavedComputer] = [:]
     private var groupClipboard = false
     private var relayMenu: NSMenuItem?
@@ -394,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             return .init(id:id, name:profile.name, platform:profile.windows == true ? .windows : .mac,
                          edge:sideFor(key) == .left ? .left : .right,
                          displays:session?.remoteLayout?.displayFrames ?? [],
-                         connected:session?.peerCount == 1,
+                         connected:session?.peerCount == 1 || (preview && key == code && !peers.isEmpty),
                          allowsInput:hasConsent(key) && session?.availability?.enabled == true && session?.currentPeers.first?.inputReady == true)
         }
         guard phone.connected else { return DeviceTopology(neighbors:nodes) }
@@ -410,6 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     }
     private func showSavedDevices() {
         refreshMapping()
+        refreshNeighbors()
         let entries = computerMenu.submenu?.items.filter { $0.state == .off } ?? []
         selectedIcon.image = NSImage(systemSymbolName: computers[code]?.windows == true ? "desktopcomputer" : "laptopcomputer", accessibilityDescription: nil)
         var profiles = [String: SavedComputer]()
@@ -498,6 +525,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
            let peer = choice.peer(for: code), peer == pairedDevice { mouse.restoreConsent(for: peer) }
     }
     private func selectComputer(_ key: String) {
+        recovery?.cancel(); recovery = nil
         let previousKey = code
         switching = true
         clearTransfers(); mouse.setPeer(nil); mouse.stop()
@@ -534,9 +562,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if key == code { retry(); return }
         guard !updateWorkInProgress else { alert(ui("Finish the current transfer or return control before switching devices.")); return }
         if access.isOpen { cancelDiscovery() }
+        // A manual connection attempt gets time to authenticate.
+        selectionGraceUntil = sessions[key]?.peerCount == 1 ? 0 : ProcessInfo.processInfo.systemUptime + 5
         selectComputer(key)
     }
     private func stopSessions() {
+        recovery?.cancel(); recovery = nil
         let old = sessions; sessions.removeAll(); transport = nil
         for session in old.values { session.selected = false; session.stop() }
     }
@@ -583,6 +614,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
     private let crashStatus = NSTextField(wrappingLabelWithString: "")
     private static let crashCutoffKey = "checkCrashReportsSince"
     private var statusSummary: NSView!
+    private let neighborScroll = NSScrollView()
+    private let neighborStack = NSStackView()
+    private var neighborSignature = [String]()
     private var layoutWindow: NSWindow!
     private var mouseDetails: NSView!
     private var mouseDetailsExpanded = false
@@ -1229,9 +1263,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         done.keyEquivalent = "\r"
         let canvas = WindowBackground()
         layoutWindow.contentView = canvas
+        neighborStack.orientation = .horizontal
+        neighborStack.spacing = 6
+        neighborScroll.drawsBackground = false
+        neighborScroll.hasHorizontalScroller = true
+        neighborScroll.autohidesScrollers = true
+        neighborScroll.documentView = neighborStack
+        neighborScroll.heightAnchor.constraint(equalToConstant: 62).isActive = true
+        neighborScroll.isHidden = true
         mouseDetails = column([
             row([flexible(label(ui("Screen Layout"), size: 17, weight: .semibold)), swapScreens]),
-            arrangement, arrangementHint, gestureHint, permissionLabel, permissionActions,
+            neighborScroll, arrangement, arrangementHint, gestureHint, permissionLabel, permissionActions,
             row([flexible(NSView()), done])
         ], spacing: 12)
         mouseDetails.translatesAutoresizingMaskIntoConstraints = false
@@ -1815,7 +1857,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             transport.onEntry = { [weak self] in self?.routeInput(key) }
             transport.onStandbyMouse = { [weak self, weak transport] packet in
                 guard let self, let transport, self.sessions[key] === transport,
-                      self.mouse.relaying, self.relayPair?.target == key else { return }
+                      !transport.selected else { return }
+                if packet.kind == .availability && packet.enabled == true { self.scheduleReplacement() }
+                if packet.kind == .layout { self.refreshNeighbors() }
+                guard self.mouse.relaying, self.relayPair?.target == key else { return }
                 if packet.kind == .availability && (packet.enabled != true || packet.keyboardEnabled != true) {
                     self.mouse.endSession(reason: .disabled)
                 } else { self.mouse.relayReply(packet) }
@@ -1843,14 +1888,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
                 self.rebuildComputerMenu()
                 if self.transport === transport { self.updateConnectedMacs(names) }
                 else if self.groupClipboard { self.sync.connected = self.sessions.values.contains { $0.peerCount > 0 } }
-                if self.sessions.count > 1 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                        guard let self, self.peers.isEmpty, self.enabled, !self.awaitingWake, !self.terminating,
-                              !self.access.isOpen, !self.switching, !self.updateWorkInProgress else { return }
-                        let online = self.sessions.filter { $0.value.peerCount == 1 }
-                        if online.count == 1, let only = online.first?.key, only != self.code { self.selectComputer(only) }
-                    }
-                }
+                self.scheduleReplacement()
             }
             transport.onPeerDetails = { [weak self, weak transport] peers in
                 guard let self, let transport, self.sessions[key] === transport else { return }
@@ -1923,6 +1961,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
 
     private func updateConnectedMacs(_ names: [String]) {
         peers = names
+        if !names.isEmpty {
+            selectionGraceUntil = 0
+            recovery?.cancel(); recovery = nil
+            if let group = try? PairCode.group(code), recentGroups.first != group {
+                recentGroups.removeAll { $0 == group }
+                recentGroups.insert(group, at: 0)
+                recentGroups = Array(recentGroups.prefix(64))
+            }
+        }
         sync?.connected = !names.isEmpty || (groupClipboard && sessions.values.contains { $0.peerCount > 0 })
         if let name = names.first {
             networkNote = nil
@@ -2249,6 +2296,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         selectComputer(pcCode)
         require(incomingMap == 1 && extraDevices.arrangedSubviews.count == 1, "Windows mapping is automatic and the second device is visible")
         require(!extraDevices.isHidden, "offline computers stay visible")
+        mouseDetailsExpanded = true
+        refreshNeighbors()
+        require(!neighborScroll.isHidden && neighborStack.arrangedSubviews.count == 3, "layout includes both saved peers and this Mac")
+        require(neighborStack.arrangedSubviews.compactMap { $0 as? NeighborButton }.allSatisfy { !$0.isEnabled }, "offline layout targets cannot take control")
+        mouseDetailsExpanded = false
         let choice = NSMenuItem()
         choice.representedObject = try? PairCode.group(original)
         choice.tag = 3
@@ -2699,6 +2751,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             NSApp.activate(ignoringOtherApps: true)
         }
     }
+    private func refreshNeighbors() {
+        guard mouseDetailsExpanded else { return }
+        let map = topology
+        let left = map.ordered(.left), right = map.ordered(.right)
+        neighborScroll.isHidden = left.count + right.count < 2
+        guard !neighborScroll.isHidden else { neighborSignature = []; return }
+        let selected = (try? PairCode.group(code)) ?? ""
+        let signature = [selected, String(left.count), String(mouse.active || controllingPhone)] +
+            (left + right).map { $0.id + $0.name + String($0.connected) }
+        guard signature != neighborSignature else { return }
+        neighborSignature = signature
+        for view in neighborStack.arrangedSubviews { view.removeFromSuperview() }
+        let anchor = label(ui("this Mac"), size: 12, weight: .semibold)
+        anchor.alignment = .center
+        anchor.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        func add(_ node: DeviceTopology.Node) {
+            let tile = NeighborButton()
+            tile.wantsLayer = true
+            tile.anchor = anchor
+            tile.target = tile
+            tile.action = #selector(NeighborButton.selectPeer)
+            tile.title = node.name
+            tile.image = NSImage(systemSymbolName: node.platform == .windows ? "desktopcomputer" : "laptopcomputer", accessibilityDescription: nil)
+            tile.imagePosition = .imageAbove
+            tile.bezelStyle = .regularSquare
+            tile.imageScaling = .scaleProportionallyDown
+            tile.image = tile.image?.withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+            tile.font = .systemFont(ofSize: 11)
+            tile.lineBreakMode = .byTruncatingTail
+            tile.isEnabled = node.connected && !mouse.active && !controllingPhone
+            tile.contentTintColor = node.id == selected ? .controlAccentColor : .secondaryLabelColor
+            tile.setAccessibilityLabel(node.name + " · " + (node.connected ? ui("Connected") : ui("Offline")))
+            tile.widthAnchor.constraint(equalToConstant: 115).isActive = true
+            tile.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            tile.choose = { [weak self, id = node.id] side in
+                guard let self, !self.preview, !self.updateWorkInProgress, !self.awaitingWake,
+                      !self.access.isOpen, !self.controllingPhone, !self.switching,
+                      let key = self.sessions.keys.first(where: { (try? PairCode.group($0)) == id }),
+                      self.sessions[key]?.currentPeers.first?.inputReady == true else { return }
+                if self.code != key { self.selectComputer(key) }
+                if let side, self.mouse.side != side { self.mouse.setSide(side) }
+            }
+            neighborStack.addArrangedSubview(tile)
+        }
+        left.forEach(add)
+        neighborStack.addArrangedSubview(anchor)
+        right.forEach(add)
+        neighborStack.edgeInsets = NSEdgeInsets(top: 3, left: 0, bottom: 3, right: 0)
+        neighborStack.setFrameSize(neighborStack.fittingSize)
+        neighborStack.layoutSubtreeIfNeeded()
+        anchor.scrollToVisible(anchor.bounds)
+    }
     private func sizeLayoutWindow() {
         guard mouseDetailsExpanded, let canvas = layoutWindow?.contentView else { return }
         canvas.layoutSubtreeIfNeeded()
@@ -2849,11 +2953,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
             restoreInputChoice()
         }
         mouse.relayDestination = { [weak self] side in self?.relaySender(side) }
-        mouse.onOtherEdge = { [weak self] side in
-            guard let self, self.sessions.count > 1 else { return }
+        mouse.onOtherEdge = { [weak self] side, point, dx, dy in
+            guard let self, self.sessions.count > 1, !self.routingEdge else { return }
             guard let node = self.topology.destination(on: side == .left ? .left : .right),
                   let target = self.sessions.keys.first(where: { (try? PairCode.group($0)) == node.id }), target != self.code else { return }
-            DispatchQueue.main.async { [weak self] in self?.routeInput(target) }
+            self.routingEdge = true
+            DispatchQueue.main.async { [weak self, source = self.code] in
+                guard let self else { return }
+                defer { self.routingEdge = false }
+                guard source == self.code, self.sideFor(target) == side,
+                      !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                      let current = CGEvent(source: nil)?.location, abs(current.x - point.x) < 3 else { return }
+                self.routeInput(target)
+                if self.code == target && self.mouse.side == side {
+                    _ = self.mouse.localMove(point: current, dx: dx, dy: dy)
+                }
+            }
         }
         mouse.send = { [weak self] peer, packet, reply in
             guard let self, let transport = self.transport else { reply(false); return }
@@ -3574,7 +3689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPa
         if !preview && (mouse.offReason == .permissions || (!mouse.enabled && mouse.sharingRequested)) {
             permissions = MouseSharing.permissions
         }
-        defer { sizeLayoutWindow() }
+        defer { refreshNeighbors(); sizeLayoutWindow() }
         mouseDetails?.isHidden = !mouseDetailsExpanded
 
         permissionLabel.stringValue = permissions.granted ? ui("✓ Accessibility and Input Monitoring allowed") : permissions.statusText

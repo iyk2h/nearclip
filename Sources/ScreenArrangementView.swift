@@ -280,3 +280,31 @@ final class ScreenArrangementView: NSView {
         (text as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .paragraphStyle: style])
     }
 }
+
+// A compact map of direct links. The detailed editor below owns display geometry.
+final class NeighborButton: NSButton {
+    var choose: ((ScreenSide?) -> Void)?
+    weak var anchor: NSView?
+    private var start: CGPoint?
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        start = event.locationInWindow
+        highlight(true)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        guard let start else { return }
+        layer?.setAffineTransform(CGAffineTransform(translationX: event.locationInWindow.x - start.x, y: 0))
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { start = nil; highlight(false); layer?.setAffineTransform(.identity) }
+        guard let start, isEnabled, let anchor, let parent = superview else { return }
+        let point = parent.convert(event.locationInWindow, from: nil)
+        guard parent.bounds.contains(point) else { return }
+        if abs(event.locationInWindow.x - start.x) < 5 {
+            performClick(nil)
+        } else {
+            choose?(point.x < anchor.frame.midX ? .left : .right)
+        }
+    }
+    @objc func selectPeer() { choose?(nil) }
+}

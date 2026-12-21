@@ -821,10 +821,10 @@ func mousePacingTests() throws {
     for step in 1...9 {
         _ = mouse.localMove(point: .zero, dx: 1, dy: 2, now: now.addingTimeInterval(Double(step) / 1000))
     }
-    try Check.that(sent.map(\.dx) == [1, 4, 4], "1000 Hz motion flushes every four milliseconds under sustained load")
+    try Check.that(sent.map(\.dx) == [1, 2, 2, 2, 2], "1000 Hz motion flushes every two milliseconds under sustained load")
     mouse.tick(now: now.addingTimeInterval(0.009))
     var moves = sent.filter { $0.action == .move }
-    try Check.that(moves.count == 4 && moves.reduce(0) { $0 + $1.dx } == 10 && moves.reduce(0) { $0 + $1.dy } == 20,
+    try Check.that(moves.count == 6 && moves.reduce(0) { $0 + $1.dx } == 10 && moves.reduce(0) { $0 + $1.dy } == 20,
                    "timer drains the final movement sample without dropping distance")
     now = now.addingTimeInterval(0.010)
     _ = mouse.localMove(point: .zero, dx: 3, dy: 0, now: now)

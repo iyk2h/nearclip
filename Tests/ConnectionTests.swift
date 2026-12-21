@@ -230,6 +230,7 @@ func recoveryWakeTests() throws {
     client.networkPathChanged(available: false)
     try Check.that(note == NetworkNotice.unavailable.message, "disconnected client explains offline state without a permission prompt")
     server.start(); client.networkPathChanged(available: true)
+    client.networkPathChanged(available: true)
     waitFor({ client.peerCount == 1 }, seconds: 2)
     try Check.that(client.peerCount == 1 && connection != original && note == nil, "network restoration reconnects and authenticates before the periodic retry")
     for cycle in 1...3 {

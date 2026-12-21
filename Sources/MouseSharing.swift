@@ -352,7 +352,7 @@ final class MouseSharing {
         return true
     }
     var onPhoneEdge: ((CGPoint,Double,Double,Date) -> Bool)?
-    var onOtherEdge: ((ScreenSide) -> Void)?
+    var onOtherEdge: ((ScreenSide, CGPoint, Double, Double) -> Void)?
     var onEdgeProgress: ((CGPoint?, ScreenSide, Double) -> Void)?
     var onLayout: ((ScreenLayout) -> Void)?
     var onInput: ((MousePacket, CGPoint) -> Void)?
@@ -929,17 +929,17 @@ final class MouseSharing {
             if fileDragAnchor == nil && (dx != 0 || dy != 0) { sourceCursorNeedsPin = true }
             if pendingFlags != flags & 0x1E0000 { flushMove(force: true) }
             // Flush sustained 500–1000 Hz bursts on the next sample after
-            // 4 ms. A one-shot deadline drains the tail without extra
+            // 2 ms. A one-shot deadline drains the tail without extra
             // idle wakeups. A single outstanding move still applies backpressure.
             let elapsed = burstStarted.map { now.timeIntervalSince($0) } ?? .infinity
             pendingX = max(-4096, min(4096, pendingX + dx)); pendingY = max(-4096, min(4096, pendingY + dy)); pendingFlags = flags & 0x1E0000
             // A 125 or 240 Hz device already spaces its events. Send them on arrival;
             // only dense bursts need the timer. Socket backpressure still coalesces motion.
-            if elapsed >= 0.0039 || elapsed < 0 {
+            if elapsed >= 0.0019 || elapsed < 0 {
                 burstStarted = now
                 flushMove()
             } else {
-                scheduleTail(after: 0.004 - elapsed)
+                scheduleTail(after: 0.002 - elapsed)
             }
             return true
         }
@@ -958,7 +958,7 @@ final class MouseSharing {
         }
         if mode == .local, !buttonsDown, localHeldKeys.isEmpty, flags == 0, now >= cooldown,
            let onOtherEdge, ScreenGeometry.exit(at: point, deltaX: dx, side: side.opposite, displays: displays()) != nil {
-            onOtherEdge(side.opposite)
+            onOtherEdge(side.opposite, point, dx, dy)
             return false
         }
         guard mode == .local, remoteEnabled, !remoteSecureInputBlocked || protectedPointerAvailable, peer != nil, !buttonsDown, localHeldKeys.isEmpty || willPauseOnEntry, flags == 0, now >= cooldown,
@@ -1341,7 +1341,7 @@ final class MouseSharing {
         }
     }
     // A short burst can stop between maintenance ticks. Drain its tail on
-    // the same 4 ms deadline as continuous motion, only while data is pending.
+    // the same 2 ms deadline as continuous motion, only while data is pending.
     private func scheduleTail(after delay: TimeInterval) {
         guard native, tail == nil, movesInFlight == 0, pendingX != 0 || pendingY != 0 else { return }
         let work = DispatchWorkItem { [weak self, session = token] in

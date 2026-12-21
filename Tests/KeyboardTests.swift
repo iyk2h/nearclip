@@ -429,5 +429,8 @@ private func deviceTopologyTests() throws {
     let network = DeviceTopology(neighbors:[pc("a",.left),pc("b",.right),pc("c",.right),pc("d",.left,false),pc("e",.left,true,false)])
     try Check.that(network.destination(on:.left)?.id=="a","offline and disabled neighbors cannot receive input")
     try Check.that(network.destination(on:.right)==nil && network.destination(on:.right,preferred:"c")?.id=="c","ambiguous edges need explicit selection")
+    try Check.that(network.replacement(for:"a", recent:["a","d","e","c","b"])?.id == "c", "failover skips offline and unapproved computers")
+    try Check.that(network.replacement(for:"a", recent:[]) == nil, "ambiguous fallback never guesses from duplicate names")
+    try Check.that(DeviceTopology(neighbors:[pc("a",.left,false),pc("b",.right)]).replacement(for:"a",recent:[])?.id == "b", "one ready direct neighbor survives a shutdown")
     try Check.that(network.ordered(.right).map(\.id)==["b","c"],"same-name devices retain stable order")
 }

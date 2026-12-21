@@ -20,6 +20,15 @@ struct DeviceTopology {
         if let preferred, let selected = ready.first(where: { $0.id == preferred }) { return selected }
         return ready.count == 1 ? ready[0] : nil
     }
+    // Prefer a recently used direct connection. Never infer a route through
+    // an absent computer, or pick a target using its display name.
+    func replacement(for lost: String, recent: [String]) -> Node? {
+        let live = neighbors.filter { $0.id != lost && $0.platform != .android && $0.connected && $0.allowsInput }
+        for id in recent {
+            if let node = live.first(where: { $0.id == id }) { return node }
+        }
+        return live.count == 1 ? live.first : nil
+    }
     func ordered(_ edge: Edge) -> [Node] {
         neighbors.filter { $0.edge == edge }.sorted {
             $0.name == $1.name ? $0.id < $1.id : $0.name.localizedStandardCompare($1.name) == .orderedAscending
