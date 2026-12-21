@@ -4,7 +4,7 @@ Use one mouse and keyboard across two computers. Pick up a screenshot in Finder 
 
 **Free · MIT licensed · No ads · No account**
 
-[Download for Mac](https://github.com/iyk2h/nearclip/releases/download/v0.5.6-build111/NearClip-0.5.6-build111-macOS.dmg) · [Windows preview](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Android preview](https://github.com/iyk2h/nearclip/releases/download/android-preview/NearClip-Android.apk)
+[Download for Mac](https://github.com/iyk2h/nearclip/releases/download/v0.5.7-build112/NearClip-0.5.7-build112-macOS.dmg) · [Windows preview](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Android preview](https://github.com/iyk2h/nearclip/releases/download/android-preview/NearClip-Android.apk)
 
 [![Two Macs pair, share text and drag a screenshot from Finder into a draft](docs/media/nearclip-connected.gif)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
