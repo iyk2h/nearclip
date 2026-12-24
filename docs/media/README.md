@@ -1,5 +1,7 @@
 # NearClip walkthrough
 
+The [README animation](nearclip-drag.gif) zooms in on the two screens from 0:24.65 to 0:33.65. The [still image](nearclip-drop.png) shows the completed drop for readers who prefer reduced motion.
+
 The [40-second film with sound](nearclip-connected.mp4) and the [silent preview](nearclip-connected.gif) show the same steps in NearClip 0.4.4, build 79.
 
 | Start | In the film |

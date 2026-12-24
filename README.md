@@ -12,7 +12,11 @@
   <a href="https://github.com/iyk2h/nearclip/releases/download/android-preview/NearClip-Android.apk">Android preview</a>
 </p>
 
-![A photo moves from Finder on a laptop into a message on a second computer](docs/media/desk.svg)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/nearclip-drop.png">
+  <img width="100%" src="docs/media/nearclip-drag.gif" alt="A pointer drags Tidepool.png from Finder on the right Mac into a draft on the left. The original stays in Finder.">
+</picture>
+<p align="center"><sub>Drag from Finder on the right Mac. Drop into the draft on the left. &nbsp; · &nbsp; <a href="docs/media/README.md">How we filmed it</a></sub></p>
 
 <p align="center">
   Free and open source &nbsp; · &nbsp; No ads &nbsp; · &nbsp; No account &nbsp; · &nbsp; Local network
