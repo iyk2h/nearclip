@@ -1,62 +1,91 @@
-# NearClip
+<p align="center">
+  <img src="docs/media/nearclip-icon.png" width="84" alt="">
+</p>
+<h1 align="center">NearClip</h1>
+<p align="center">
+  <strong>One mouse and keyboard for the computers on your desk.</strong><br>
+  Move across screens, paste between computers and drag files from one Mac to another.
+</p>
+<p align="center">
+  <a href="https://github.com/iyk2h/nearclip/releases/download/v0.5.7-build112/NearClip-0.5.7-build112-macOS.dmg"><strong>Download for Mac</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe">Windows preview</a> &nbsp; · &nbsp;
+  <a href="https://github.com/iyk2h/nearclip/releases/download/android-preview/NearClip-Android.apk">Android preview</a>
+</p>
 
-Use one mouse and keyboard across two computers. Pick up a screenshot in Finder on one Mac, bring it back across the screen edge and drop it into a draft on the other.
+![A photo moves from Finder on a laptop into a message on a second computer](docs/media/desk.svg)
 
-**Free · MIT licensed · No ads · No account**
+<p align="center">
+  Free and open source &nbsp; · &nbsp; No ads &nbsp; · &nbsp; No account &nbsp; · &nbsp; Local network
+</p>
+<p align="center">
+  <a href="#quick-start">Quick start</a> &nbsp; / &nbsp;
+  <a href="#demo">Demo</a> &nbsp; / &nbsp;
+  <a href="docs/USAGE.md">User guide</a> &nbsp; / &nbsp;
+  <a href="https://github.com/iyk2h/nearclip/releases">Releases</a> &nbsp; / &nbsp;
+  <a href="https://github.com/iyk2h/nearclip/issues/new/choose">Feedback</a>
+</p>
 
-[Download for Mac](https://github.com/iyk2h/nearclip/releases/download/v0.5.7-build112/NearClip-0.5.7-build112-macOS.dmg) · [Windows preview](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Android preview](https://github.com/iyk2h/nearclip/releases/download/android-preview/NearClip-Android.apk)
+## Quick start
 
-[![Two Macs pair, share text and drag a screenshot from Finder into a draft](docs/media/nearclip-connected.gif)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
+Start with a Mac and install NearClip on each device you want to use. Keep them on the same trusted local network. Wi-Fi and Ethernet can share a network.
 
-*Select the preview for the 40-second film with sound. It shows Mac build 79. The two screens were composited from recordings and app previews. [How the demo was made](docs/media/README.md)*
+| Device | Requirements | What you can do |
+| :--- | :--- | :--- |
+| [Mac](docs/USAGE.md) · Beta | macOS 13+, Apple silicon or Intel | Share input, sync text and images, drag files between Macs and resume interrupted transfers. |
+| [Windows](windows/README.md) · Preview | Windows 10 or 11, x64 | Control a PC from your Mac, remap keys and share files. Keep the control window focused to drive the Mac from Windows. |
+| [Android](android/README.md) · Preview | Android 13+ | Scan a QR code, then use your Mac to tap, scroll and type on the unlocked phone. Watch the phone’s own screen. |
 
-[Set up a pair](docs/USAGE.md) · [Build locally](docs/DEVELOPMENT.md) · [Test notes](docs/VALIDATION.md)
+### Connect two Macs
 
-## One keyboard, one active destination
+1. **Pair.** Open NearClip on both Macs. Choose the other Mac and confirm that the six digits match on both screens. If you already have a pairing, choose **Add Device**.
+2. **Arrange.** Turn on **Mouse & Keyboard** on both Macs. Grant the requested Accessibility and Input Monitoring permissions, then open **Screen Layout** and drag the screens into place.
+3. **Move.** Push the pointer through the shared edge. Try copying a line of text on one Mac and pasting it on the other. Press **⌥ Esc** to bring the pointer home.
 
-NearClip runs on a local network without an account. A Mac can keep several peers connected. Only one device gets pointer and keyboard input at a time. The screen layout decides where the pointer goes when it crosses an edge.
+<p align="center">
+  <img src="docs/media/desktop-preview.png" width="43%" alt="NearClip Devices window with a Mac selected, an offline PC and Android controls">
+  &nbsp;
+  <img src="docs/media/screen-layout.png" width="52%" alt="Screen Layout showing saved computers above the selected pair">
+</p>
+<p align="center"><sub>Mac app previews with sample devices</sub></p>
 
-| Pair | What I built | Where it stops |
-| --- | --- | --- |
-| Mac ↔ Mac | Edge switching, clipboard sync, Finder drops and resumable transfers | The receiving app decides whether to accept a drop. |
-| Mac ↔ Windows | Keyboard mapping, pointer control, clipboard and file sharing | [Windows](windows/README.md) uses a focused control window for the return trip to Mac. |
-| Mac → Android | QR pairing, pointer gestures and text entry over Wi-Fi | The [phone](android/README.md) must be unlocked. You look at its own screen. |
+**Three computers on your desk?** A Mac can keep several connections open. The keyboard and pointer control one device at a time. Pair the two outside computers directly if you want to keep working while the middle Mac sleeps. [Direct connections and relay setup →](docs/USAGE.md#connect-your-computers)
 
-There is one experimental three-computer route. A middle Mac can relay input from a second Mac to a Windows PC with explicit permission. The two outer computers depend on that Mac staying connected. [Routing and permissions](docs/USAGE.md#connect-your-computers)
+## Demo
 
-## Three bugs that shaped the design
+Pick up a screenshot in Finder, move back across the screen edge and drop it into a draft. If the app declines the drop, NearClip keeps the transferred file available for a manual retry.
 
-**A large copy made the mouse feel slow.** File data and input have different timing needs. NearClip binds a separate input connection to the authenticated session. When both peers support it, pointer motion can also travel in encrypted datagrams. [Transport](Sources/Transport.swift) · [Motion packets](Sources/MotionDatagram.swift)
+[![Two Macs pair, share text and drag Tidepool.png into a draft](docs/media/nearclip-connected.gif)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
 
-**The file arrived, but the draft was empty.** Receiving bytes and getting a drop accepted are separate events. NearClip checks the target at release and keeps a verified file available for a manual retry if the drop fails. It never repeats the attachment on its own. [Finder integration](Sources/FinderFileDrop.swift) · [Transfer state](Sources/FileTransfer.swift)
+<p align="center"><sub>40 seconds · Mac build 79 · Earlier interface · <a href="docs/media/README.md">How we made the demo</a></sub></p>
 
-**Waking a Mac sometimes meant restarting the app.** I reproduced a missed discovery announcement using two local peers. The reconnect test now restarts one listener without sending a new discovery result. The other side has to find it using the port it learned earlier. [Reproduction and measurements](docs/VALIDATION.md)
+## Under the hood
 
-## Inside the Mac app
+The Mac app uses Swift and AppKit, Windows uses C# and WPF, and Android uses Java and an accessibility service. All three share [protocol test fixtures](protocol/README.md).
 
-<p align="center"><img src="docs/media/desktop-preview.png" width="480" alt="Mac sharing window with a paired phone, another Mac, clipboard activity and input controls"></p>
+- **Pointer latency.** A separate input connection keeps mouse events out of the file transfer queue. Compatible peers can also send [encrypted motion datagrams](Sources/MotionDatagram.swift).
+- **File delivery.** NearClip tracks [file transfer](Sources/FileTransfer.swift) and [drop acceptance](Sources/FinderFileDrop.swift) separately. It never retries an attachment without your input.
+- **Reconnection.** NearClip remembers the last working port so it can reconnect even if it misses a discovery announcement. [Reproduction and measurements](docs/VALIDATION.md)
 
-*Development preview with sample devices. The public build may have a different layout.*
+<details>
+<summary><strong>Build and test locally</strong></summary>
 
-The Mac client uses Swift and AppKit. Windows uses C# and WPF. Android uses Java and an accessibility service. A shared [protocol fixture](protocol/README.md) lets the implementations check the same encrypted file frames.
-
-To run the protocol check with Node 20 or later and the Mac suite with Xcode Command Line Tools, use the repository root.
+With Node.js 20+ and Xcode Command Line Tools installed, run these commands from the repository root on macOS.
 
 ```sh
 node protocol/interop.mjs
 bash test.sh
 ```
 
-The [security notes](SECURITY.md) describe pairing, permissions and what crosses the network. NearClip is experimental and has not had an independent security audit.
+See the [development guide](docs/DEVELOPMENT.md) for build instructions.
 
-## Try it on your desk
+</details>
 
-Pair two devices on the same network and try a clipboard transfer before enabling pointer control. If NearClip earns a spot on your desk, a GitHub star helps others find it.
+## Security and feedback
 
-To [report a problem](https://github.com/iyk2h/nearclip/issues/new/choose), include both operating systems, both app versions and which direction you were moving. Leave out pairing codes, device names and clipboard contents.
+NearClip is experimental and has not had an independent security audit. Read the [security notes](SECURITY.md) before enabling input sharing.
 
-## License
+[Report a problem](https://github.com/iyk2h/nearclip/issues/new/choose) with both operating systems, app versions and the direction you were moving. Leave out pairing codes, device names and clipboard contents.
 
-[MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+If NearClip makes your desk a little easier to use, a GitHub star helps others find it.
 
-[All releases](https://github.com/iyk2h/nearclip/releases) · [Update feeds](updates/) Earlier downloads retain the license shipped with each build.
+[MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Update feeds](updates/). Earlier downloads retain the license shipped with each build.

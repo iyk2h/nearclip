@@ -1,6 +1,6 @@
-# NearClip for Windows · Preview 12
+# NearClip for Windows · Preview
 
-[Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip/releases/download/v0.4.4-build104/NearClip-0.4.4-build104-macOS.dmg)
+[Download NearClip.exe for Windows x64](https://github.com/iyk2h/nearclip/releases/download/windows-preview/NearClip.exe) · [Get the Mac app](https://github.com/iyk2h/nearclip#nearclip)
 
 Run the unsigned, self-contained EXE as a standard user on Windows 10 or 11 x64. No installer or separate .NET download is required. Verify the SHA-256 against the release before running. In **Preferences**, turn on **Keep running in the system tray** to share after closing the window. Double-click the tray icon to reopen NearClip. Choose **Quit** to stop sharing.
 
