@@ -14,9 +14,9 @@
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/nearclip-drop.png">
-  <img width="100%" src="docs/media/nearclip-drag.gif" alt="A pointer drags Tidepool.png from Finder on the right Mac into a draft on the left. The original stays in Finder.">
+  <img width="100%" src="docs/media/two-macs.gif" alt="Copy text on an iMac, paste on a MacBook, switch back with Control-Option-2 and drag Tidepool.png into the same draft.">
 </picture>
-<p align="center"><sub>Drag from Finder on the right Mac. Drop into the draft on the left. &nbsp; · &nbsp; <a href="docs/media/README.md">How we filmed it</a></sub></p>
+<p align="center"><a href="docs/media/two-macs.mp4">Watch the 12-second video</a> &nbsp; · &nbsp; <a href="docs/media/README.md">About the animation</a></p>
 
 <p align="center">
   Free and open source &nbsp; · &nbsp; No ads &nbsp; · &nbsp; No account &nbsp; · &nbsp; Local network
@@ -56,11 +56,10 @@ Start with a Mac and install NearClip on each device you want to use. Keep them 
 
 ## Demo
 
-Pick up a screenshot in Finder, move back across the screen edge and drop it into a draft. If the app declines the drop, NearClip keeps the transferred file available for a manual retry.
+[Watch the full walkthrough](docs/media/nearclip-connected.mp4) · 40 seconds · Earlier Mac interface (build 79)
 
-[![Two Macs pair, share text and drag Tidepool.png into a draft](docs/media/nearclip-connected.gif)](https://raw.githubusercontent.com/iyk2h/nearclip/main/docs/media/nearclip-connected.mp4)
+See how to pair two Macs, switch control and drop a file into a draft. If an app declines a drop, you can drag the received file from NearClip into the app to try again.
 
-<p align="center"><sub>40 seconds · Mac build 79 · Earlier interface · <a href="docs/media/README.md">How we made the demo</a></sub></p>
 
 ## Under the hood
 

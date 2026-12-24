@@ -1,6 +1,6 @@
 # NearClip walkthrough
 
-The [README animation](nearclip-drag.gif) zooms in on the two screens from 0:24.65 to 0:33.65. The [still image](nearclip-drop.png) shows the completed drop for readers who prefer reduced motion.
+The [12-second video](two-macs.mp4) and [README animation](two-macs.gif) combine footage from the walkthrough below with illustrated Macs, menu bars, shortcuts and a choreographed pointer. The mint outline follows the Mac under control. The [still image](nearclip-drop.png) shows the result with reduced motion.
 
 The [40-second film with sound](nearclip-connected.mp4) and the [silent preview](nearclip-connected.gif) show the same steps in NearClip 0.4.4, build 79.
 
